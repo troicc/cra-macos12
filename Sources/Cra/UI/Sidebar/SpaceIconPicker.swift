@@ -261,7 +261,8 @@ struct SpaceSymbolGrid: View {
     @State private var scope: SFSymbolCatalog.Scope
 
     /// Arc's order, then Cra's extras (`SpaceIcon.pickerSymbols`).
-    static var symbols: [String] { SpaceIcon.pickerSymbols }
+    /// Without the ones this macOS can't draw, as the search leaves them out (SFSymbolCatalog).
+    static var symbols: [String] { SpaceIcon.pickerSymbols.filter(MontereySymbols.isDrawn) }
 
     /// `cra://debug?symbolPicker=`: what the grid shows while the Icon tab is on screen, nil when no
     /// picker is. A popover's onDisappear comes late, after its window has closed or even after the
@@ -495,7 +496,7 @@ struct SpaceImageTab: View {
                     Image(nsImage: image).foregroundStyle(.primary)
                 } else {
                     VStack(spacing: 6) {
-                        Image(systemName: "photo.badge.plus").font(.system(size: 22, weight: .regular)).foregroundStyle(.secondary)
+                        Image(systemName: MontereySymbols.name("photo.badge.plus")).font(.system(size: 22, weight: .regular)).foregroundStyle(.secondary)
                         Text(L10n.tr("Drop a PNG or SVG here")).font(.system(size: 12)).foregroundStyle(.secondary)
                     }
                 }

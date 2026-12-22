@@ -124,7 +124,16 @@ echo -n "APPL????" > "$APP/Contents/PkgInfo"
 # Clear and Tinted icon styles only from the bundle's catalog (Assets.car, named by CFBundleIconName, GitHub #739); the
 # .icns actool renders from it is the icon on macOS 14 and 15, the Alerts helper's and the DMG's.
 # The stamp reads Xcode's version.plist: `xcodebuild -version` took about 12 s on a fresh CI runner, then aborted.
+# The CEF build is for macOS 12, whose Finder and Dock read the .icns only, and its Xcode can't compile Icon Composer's
+# format: it takes the committed pictures.
 ICON_OUT="build/app-icon"
+if [ "$ENGINE" = cef ]; then
+  mkdir -p "$ICON_OUT"; cp resources/AppIcon.icns "$ICON_OUT/AppIcon.icns"
+  cp resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$APP/Contents/Info.plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Delete :CFBundleIconFile" "$APP/Contents/Info.plist" 2>/dev/null || true
+  /usr/libexec/PlistBuddy -c "Add :CFBundleIconFile string AppIcon" "$APP/Contents/Info.plist"
+else
 ICON_STAMP="$({ cat "$(xcode-select -p)/../version.plist" 2>/dev/null; sw_vers -productVersion; printf '%s\n' "${CRA_RELEASE:-}"; \
   find resources/AppIcon.icon -type f | sort | while IFS= read -r f; do printf '%s\n' "$f"; cat "$f"; done; \
   cat scripts/compile-app-icon.sh scripts/render-icon-as-macos.sh scripts/icon-without-macos27-features.py; } | shasum | cut -c1-16)"
@@ -137,6 +146,7 @@ fi
 cp "$ICON_OUT/Assets.car" "$ICON_OUT/AppIcon.icns" "$APP/Contents/Resources/"
 /usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$APP/Contents/Info.plist" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleIconName string AppIcon" "$APP/Contents/Info.plist"
+fi
 # The AppleScript dictionary (Arc's, same terms and codes: Info.plist OSAScriptingDefinition).
 cp resources/Cra.sdef "$APP/Contents/Resources/Cra.sdef"
 [ -d resources/web ] && cp -R resources/web "$APP/Contents/Resources/web"
@@ -148,12 +158,14 @@ cp resources/Cra.sdef "$APP/Contents/Resources/Cra.sdef"
 [ -d resources/browsers ] && cp -R resources/browsers "$APP/Contents/Resources/browsers"
 [ -d resources/app-icons ] && cp -R resources/app-icons "$APP/Contents/Resources/app-icons"
 # Settings ▸ Icon's Segments tile on macOS 26 is the icon this build carries (#865), rendered with it above.
-cp "$ICON_OUT/segments-glass.png" "$APP/Contents/Resources/app-icons/segments-glass.png"
+[ "$ENGINE" = cef ] || cp "$ICON_OUT/segments-glass.png" "$APP/Contents/Resources/app-icons/segments-glass.png"
 # The icons Settings ▸ Icon composes from a mark and a background, every pair but Segments on sand: a bundle each that
 # macOS 26 draws in the icon style, glass included, as it draws Segments, and for the pairs without a committed
 # picture, the picture macOS 14 and 15 show (GitHub #1399). Compiled when what they are made from changed.
-LAYERED_OUT="$(scripts/layered-app-icons.sh)"
-cp -R "$LAYERED_OUT/"*.prefPane "$LAYERED_OUT/"*.png "$APP/Contents/Resources/app-icons/"
+if [ "$ENGINE" != cef ]; then
+  LAYERED_OUT="$(scripts/layered-app-icons.sh)"
+  cp -R "$LAYERED_OUT/"*.prefPane "$LAYERED_OUT/"*.png "$APP/Contents/Resources/app-icons/"
+fi
 [ -d resources/licenses ] && cp -R resources/licenses "$APP/Contents/Resources/licenses"
 # Cra's own text in other languages (#240): every language's file, shipped or not (shipped.txt says which).
 cp -R resources/l10n "$APP/Contents/Resources/l10n"
@@ -263,7 +275,9 @@ MCP_STAMP=()
 [ "${CRA_RELEASE:-}" = 1 ] || MCP_STAMP=(--stamp "$ROOT/build/.mcp-bridge-launch-passed")
 # A binary for the other CPU launches under Rosetta, which took 4-5 min on CI for this one launch. What it checks is how
 # Package.swift links (the same for both CPUs), so a debug build for the other CPU leaves it to the host's build.
-if [ "${CRA_RELEASE:-}" = 1 ] || [ "$ARCH" = "$(uname -m)" ]; then
+# On CEF the app links the framework at launch, as its helpers do, so that sandboxed bridge isn't this build's.
+if [ "$ENGINE" = cef ]; then :
+elif [ "${CRA_RELEASE:-}" = 1 ] || [ "$ARCH" = "$(uname -m)" ]; then
   scripts/check-mcp-bridge-launch.sh ${MCP_STAMP[@]+"${MCP_STAMP[@]}"} "$APP/Contents/MacOS/$EXE" & CHECK_PIDS+=($!)
 else
   echo "check-mcp-bridge-launch: not launched for a $ARCH debug build on $(uname -m) (Rosetta); the $(uname -m) build checks it"
@@ -293,6 +307,7 @@ fi
 # Every app in the bundle shows Cra's icon. macOS takes a bundle's icon from its asset catalog (CFBundleIconName)
 # before its .icns, and Chrome's alerts helpers carry Chromium's: the "Cra" notification prompt and every page's
 # notification showed Chromium's icon (0.1.44, a user's screenshot). Cra.app's own catalog is Cra's icon (#739).
+[ "$ENGINE" = cef ] && [ -s "$APP/Contents/Resources/AppIcon.icns" ] ||
 [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$APP/Contents/Info.plist" 2>/dev/null)" = AppIcon ] &&
   [ -s "$APP/Contents/Resources/Assets.car" ] || { echo "Cra.app lacks its AppIcon catalog (scripts/compile-app-icon.sh)" >&2; exit 1; }
 for plist in $(find "$APP" -path '*.app/Contents/Info.plist' | tr ' ' '\001'); do

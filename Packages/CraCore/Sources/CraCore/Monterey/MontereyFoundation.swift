@@ -4,6 +4,16 @@ import Foundation
 // (Support/Monterey/MontereyFoundation.swift is a link to this one): a module's own member wins over the SDK's.
 
 extension URL {
+    /// Parsed as it is, nothing escaped for it: CFURL's own parser, which takes no stray characters on any macOS.
+    init?(string: String, encodingInvalidCharacters: Bool) {
+        if encodingInvalidCharacters {
+            self.init(string: string)
+        } else {
+            guard let url = CFURLCreateWithString(nil, string as CFString, nil) else { return nil }
+            self = url as URL
+        }
+    }
+
     func host(percentEncoded: Bool = true) -> String? {
         let whole: String? = self.host
         guard let whole, !whole.isEmpty else { return nil }
@@ -24,5 +34,17 @@ extension URL {
     func fragment(percentEncoded: Bool = true) -> String? {
         let whole: String? = self.fragment
         return percentEncoded ? whole : whole?.removingPercentEncoding ?? whole
+    }
+}
+
+extension URLComponents {
+    init?(string: String, encodingInvalidCharacters: Bool) {
+        if !encodingInvalidCharacters, CFURLCreateWithString(nil, string as CFString, nil) == nil { return nil }
+        self.init(string: string)
+    }
+
+    var encodedHost: String? {
+        get { percentEncodedHost }
+        set { percentEncodedHost = newValue }
     }
 }

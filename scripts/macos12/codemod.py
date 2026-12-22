@@ -13,11 +13,12 @@ SUBS=[
  (re.compile(r'\.scrollIndicators\(\.(automatic|visible|hidden|never)\)'),r'.compatScrollIndicators(.\1)'),
  (re.compile(r'(?<![\w])clipsToBounds\b(?!:)'),'compatClipsToBounds'),
  (re.compile(r'\bdisplayLink\(target:'),'compatDisplayLink(target:'),
+ (re.compile(r'\bCADisplayLink\b'),'CompatDisplayLink'),
  (re.compile(r'\.onGeometryChange\(for:'),'.compatOnGeometryChange(for:'),
 ]
 files=[p for d in ('Sources','Packages/CraCore/Sources') for p in (root/d).rglob('*.swift')]
 for p in files:
-    if p.name in('MacOS12Compat.swift','LenientURLParsing.swift'): continue
+    if p.name in ('MacOS12Compat.swift', 'LenientURLParsing.swift') or 'Monterey' in str(p): continue
     s=o=p.read_text()
     for r,t in SUBS: s=r.sub(t,s)
     # Task.compatSleep(seconds: (x)) -> Task.compatSleep(seconds: x) when x has no parentheses of its own

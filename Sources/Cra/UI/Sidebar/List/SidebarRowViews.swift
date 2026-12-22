@@ -208,6 +208,28 @@ enum SidebarSymbols {
     /// corners are tight (2 pt outside, 0.5 pt inside at 45°), so the frame's middle line turns on 1.3 pt.
     static func separateFromSplit(centre c: CGPoint) -> CGPath {
         func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: c.x + x, y: c.y + y) }
+        guard #available(macOS 13.0, *) else {
+            // Without macOS 13's path arithmetic: the frame as one open line that starts and ends at the gap, and every
+            // part an outline of a stroke, which all turn the same way, so overlaps fill.
+            let frame = CGMutablePath()
+            frame.move(to: at(-7.75, 5.5))
+            for (corner, next) in [(at(-7.75, 6.75), at(7.75, 6.75)), (at(7.75, 6.75), at(7.75, -6.75)),
+                                   (at(7.75, -6.75), at(-7.75, -6.75)), (at(-7.75, -6.75), at(-7.75, -5.5))] {
+                frame.addArc(tangent1End: corner, tangent2End: next, radius: 1.3)
+            }
+            frame.addLine(to: at(-7.75, -5.5))
+            let divider = CGMutablePath()
+            divider.addLines(between: [at(0.25, -6), at(0.25, 6)])
+            let head = CGMutablePath()
+            head.addLines(between: [at(-9, 3), at(-9, -2), at(-4, -2)])
+            let tail = CGMutablePath()
+            tail.addLines(between: [at(-9, -2), at(-4, 3)])
+            let whole = CGMutablePath()
+            for (line, width) in [(frame, 1.5), (divider, 1.5), (head, 2), (tail, 2)] as [(CGPath, CGFloat)] {
+                whole.addPath(line.copy(strokingWithWidth: width, lineCap: .butt, lineJoin: .miter, miterLimit: 10))
+            }
+            return whole
+        }
         let window = CGPath(roundedRect: CGRect(x: c.x - 7.75, y: c.y - 6.75, width: 15.5, height: 13.5),
                             cornerWidth: 1.3, cornerHeight: 1.3, transform: nil)
             .copy(strokingWithWidth: 1.5, lineCap: .butt, lineJoin: .miter, miterLimit: 10)

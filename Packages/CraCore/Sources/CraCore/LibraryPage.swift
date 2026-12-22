@@ -52,8 +52,13 @@ public enum LibraryPage: String, CaseIterable, Sendable {
     /// The pages a window's Library offers, in rail order. An incognito window's has only Media, Downloads and
     /// Easels, as Arc's does (#942): its spaces, Boosts and archive belong to the normal windows.
     public static func offered(incognito: Bool) -> [LibraryPage] {
-        incognito ? [.media, .downloads, .easels] : allCases
+        let pages: [LibraryPage] = incognito ? [.media, .downloads, .easels] : allCases
+        return offersMedia ? pages : pages.filter { $0 != .media }
     }
+
+    /// Whether the Library has its Media page. The macOS 12 build leaves it out (main.swift): its user turned it off on
+    /// 21 Nov 2026, as it read the Mac's picture folders and its grid didn't scroll there.
+    nonisolated(unsafe) public static var offersMedia = true
 
     /// The page a window shows when `page` is asked for: that one, or Downloads (the page a window starts on) when
     /// the window's Library doesn't offer it.

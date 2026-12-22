@@ -19,7 +19,10 @@ enum IoniconSpaceGlyph {
     /// Arc's glyph for a stored space symbol as a template image the height an SF Symbol of `pointSize` takes; nil
     /// when the symbol is a real SF Symbol.
     static func image(forSymbol name: String, pointSize: CGFloat) -> NSImage? {
-        guard let arc = ArcSpaceIcon.ionicon(forSymbol: name), let character = characters[arc], let cgFont else { return nil }
+        // Arc's own four, and on macOS 12 the ones its SF Symbols lack (MontereySymbols).
+        let missing = MontereySymbols.name(name) == name ? nil : MontereySymbols.ionicons[name]
+        let arc = ArcSpaceIcon.ionicon(forSymbol: name) ?? name
+        guard let character = characters[arc] ?? missing, let cgFont else { return nil }
         let key = "\(arc)@\(pointSize)"
         if let hit = cache[key] { return hit }
         // Ionicons fill their em square; an SF Symbol at `pointSize` is about 1.2 times as tall.
@@ -48,7 +51,7 @@ struct SpaceSymbolImage: View {
         if let image = IoniconSpaceGlyph.image(forSymbol: name, pointSize: size) {
             Image(nsImage: image).renderingMode(.template)
         } else {
-            Image(systemName: name).font(.system(size: size, weight: weight))
+            Image(systemName: MontereySymbols.name(name)).font(.system(size: size, weight: weight))
         }
     } }
 }

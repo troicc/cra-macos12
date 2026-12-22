@@ -35,6 +35,8 @@ let pipeDescriptorsAtLaunch = DevToolsPipeDescriptors.reserve()
 LenientURLParsing.install()
 // macOS 12/13: presses in the title bar band reach Cra's buttons, and no view gets an infinite frame.
 CraMonterey.install()
+MontereySymbols.install()
+if #unavailable(macOS 13.0) { LibraryPage.offersMedia = false }
 
 // A staged update run once before it is installed, so macOS has checked the new bundle by the
 // time the user starts it (UpdatePrewarm). Nothing else of Cra runs; the exit status says whether

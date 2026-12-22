@@ -387,7 +387,7 @@ extension KeyBindingRegistry {
             // Arc: Window ▸ View Easels….
             KeyAction(id: "viewEasels", name: L10n.key("View Easels…"), section: .window, shortcuts: [], triggers: ["easels"]),
             // Arc: Window ▸ View Media….
-            KeyAction(id: "viewMedia", name: L10n.key("View Media…"), section: .window, shortcuts: [], triggers: ["media", "screenshots", "photos"]),
+            KeyAction(id: "viewMedia", name: L10n.key("View Media…"), section: .window, shortcuts: [], triggers: ["media", "screenshots", "photos"], inCommandBar: LibraryPage.offersMedia),
             // Arc: Window ▸ Stay On Top.
             KeyAction(id: "stayOnTop", name: L10n.key("Stay On Top"), section: .window, shortcuts: [], triggers: ["stay on top", "float", "always on top", "pin window"]),
             // Arc's Tabs ▸ "Open Little Arc or Peek in" (openTabIn), the Little Arc's "Open in <space>" button;

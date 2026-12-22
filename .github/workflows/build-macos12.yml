@@ -5,6 +5,11 @@ on:
   push:
     branches: [macos12, macos12-next]
 
+# A newer push makes an older build pointless; a run that tests scenarios is left to finish.
+concurrency:
+  group: build-macos12-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[scenarios]') && github.run_id || 'build' }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build Cra.app (arm64, macOS 12.6+, CEF 150)
@@ -90,7 +95,66 @@ jobs:
           path: Cra-macOS12-arm64.zip
           retention-days: 14
 
-      # After the upload, so a failing test still leaves the build to try. The proxy, WebRTC and
-      # exit IP decisions (ProxySettingTests, ExitIPTests) and the settings lists they join.
-      - name: CraCore tests (network privacy)
-        run: swift test --package-path Packages/CraCore --filter "ProxySettingTests|ExitIPTests|SharingTests|ModelFixtureTests"
+  # CraCore's own tests (every decision that needs no window), beside the app's build: they share nothing.
+  core:
+    name: CraCore tests
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: Packages/CraCore/.build
+          key: core-tests-${{ github.run_id }}
+          restore-keys: core-tests-
+      - run: swift test --package-path Packages/CraCore --parallel -Xswiftc -suppress-warnings 2>&1 | tee core.log | tail -40; exit ${PIPESTATUS[0]}
+      - if: failure()
+        run: grep -E "✘|error:|failed" core.log | sort -u | cut -c1-300 | head -150
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: Packages/CraCore/.build
+          key: core-tests-${{ github.run_id }}
+
+  # The app through upstream's user journeys, four Macs at once. For a commit whose message says [scenarios]: about an
+  # hour each. They run macOS 15, so what only Monterey does is tested on a Monterey Mac (docs/macos12.md).
+  scenarios:
+    name: Scenarios ${{ matrix.shard }}/4
+    needs: build
+    if: contains(github.event.head_commit.message, '[scenarios]')
+    runs-on: macos-15
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Cra-macOS12-arm64
+      - run: mkdir -p build && ditto -x -k Cra-macOS12-arm64.zip build && ls build
+      - name: Test display
+        run: scripts/virtual-display.sh
+      - name: Scenarios
+        env:
+          CRA_TEST_SCREEN: Cra Test Display
+          CRA_SCENARIO_SCREEN: "1"
+          CRA_SCENARIO_VM: "1"
+          CRA_TEST_REDUCE: "off"
+          CRA_BUDGETS: report
+          CRA_SCENARIO_SHARD: ${{ matrix.shard }}/4
+          CRA_LANES: "3"
+        run: |
+          scripts/scenario.sh solid-spaces > /dev/null 2>&1 || true
+          scripts/scenario.sh all 2>&1 | tee scenarios.log | grep -E "✗|Failed|passed" | cut -c1-220 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenarios-${{ matrix.shard }}
+          path: |
+            scenarios.log
+            build/scenarios/**/*.txt
+            build/scenarios/**/cra*.log
+          if-no-files-found: ignore
+          retention-days: 7
