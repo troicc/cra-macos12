@@ -533,7 +533,8 @@ struct MCPSnapshotTests {
         }
         let roles1 = noOther.omittedRoles!
         #expect(roles1.count == MCPSnapshotBudget.maxOmittedRoles)
-        #expect(roles1.values.reduce(0, +) == (1...count1).reduce(0, +) + 1)
+        let omitted: Int = roles1.values.reduce(0, +), every: Int = (1...count1).reduce(0, +)
+        #expect(omitted == every + 1)
         #expect(roles1["r01"] == 13)
         #expect(roles1["r09"] == 4)
         #expect(roles1["other"] == 3 + 2 + 1) // r10 + r11 + r12
