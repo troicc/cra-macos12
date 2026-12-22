@@ -505,8 +505,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         shell.pageBesideLibrary = { [weak self] in
             guard let self, EmbeddedPages.isEnabled, sidebarUI.libraryPage != nil || sidebarUI.libraryReveal != nil else { return nil }
             // DevTools on stock CEF take the page back into its own window, which this window doesn't cut off.
-            guard !browsers.visibleTabIDs.contains(where: { browsers.devToolsViews[$0] != nil && browsers.runtime(for: $0)?.hostWindow != nil
-                && browsers.devToolsDockedState[$0] ?? true }) else { return nil }
+            guard !devToolsTookAPageOut else { return nil }
             let width = CGFloat(store.prefs.sidebarWidth)
             if let pin = libraryPinStart {
                 let progress = 1 - pin.remaining(at: sidebarUI.libraryReveal ?? pin.reveal)

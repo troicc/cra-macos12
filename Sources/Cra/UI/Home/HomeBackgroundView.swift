@@ -98,7 +98,8 @@ enum HomeBackgroundArt {
             ctx.beginPath()
             let steps = 48
             for s in 0...steps {
-                let a = (ribbon.from + (ribbon.to - ribbon.from) * Double(s) / Double(steps)) * .pi / 180
+                let turned: Double = ribbon.from + (ribbon.to - ribbon.from) * Double(s) / Double(steps)
+                let a = CGFloat(turned * Double.pi / 180)
                 // The SVG's y runs down; this context's up.
                 let p = CGPoint(x: center.x + r * cos(a), y: center.y - r * sin(a))
                 if s == 0 { ctx.move(to: p) } else { ctx.addLine(to: p) }

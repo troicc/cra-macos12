@@ -716,20 +716,24 @@ private struct GrainDial: View {
         return SpaceStyleControls.dotLit(i, of: count, noise: value) ? SpaceStyleControls.litDotTone : SpaceStyleControls.unlitDotTone
     }
 
+    /// The point `turn` of the way round the ring, from the top.
+    private func onRing(_ turn: Double, around c: CGPoint) -> CGPoint {
+        let angle = CGFloat(turn * 2 * Double.pi - Double.pi / 2)
+        return CGPoint(x: c.x + radius * cos(angle), y: c.y + radius * sin(angle))
+    }
+
     /// Inside the dial's 41 pt centre.
     static func onCentre(_ p: CGPoint, _ c: CGPoint) -> Bool { hypot(p.x - c.x, p.y - c.y) <= 20.5 }
 
     var body: some View { WithPerceptionTracking {
         GeometryReader { geo in WithPerceptionTracking {
             let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            let knob = value * 2 * .pi - .pi / 2
             ZStack {
                 ForEach(0..<count, id: \.self) { i in WithPerceptionTracking {
-                    let a = Double(i) / Double(count) * 2 * .pi - .pi / 2
                     Circle()
                         .fill(ink.opacity(dotTone(i)))
                         .frame(width: 5, height: 5)
-                        .position(x: c.x + radius * cos(a), y: c.y + radius * sin(a))
+                        .position(onRing(Double(i) / Double(count), around: c))
                 } }
                 if enabled, centre == .grain {
                     Circle().fill(.black.opacity(0.12)).overlay(NoiseDisc(amount: value, texture: texture)).clipShape(Circle())
@@ -743,8 +747,8 @@ private struct GrainDial: View {
                 }
                 if enabled {
                     Capsule().fill(.white).frame(width: 8, height: 16)
-                        .rotationEffect(.radians(knob + .pi / 2))
-                        .position(x: c.x + radius * cos(knob), y: c.y + radius * sin(knob))
+                        .rotationEffect(.radians(value * 2 * Double.pi))
+                        .position(onRing(value, around: c))
                 }
             }
             .contentShape(Circle())

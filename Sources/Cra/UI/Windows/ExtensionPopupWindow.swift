@@ -449,14 +449,10 @@ final class ExtensionPopupWindow: NSWindow {
         bubble?.contentView?.subviews.first { NSStringFromClass(type(of: $0)).hasSuffix("ViewsCompositorSuperview") }
     }
 
-    /// The radius macOS gives a titled window's corners where AppKit doesn't say.
-    private static let systemCornerRadius = CGFloat(WindowCorners.systemRadius(
-        macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion))
-
     /// The radius macOS gives this titled window's corners.
     private var windowCornerRadius: CGFloat {
         let key = "_cornerRadius"
-        guard responds(to: NSSelectorFromString(key)), let r = value(forKey: key) as? CGFloat, r > 0 else { return Self.systemCornerRadius }
+        guard responds(to: NSSelectorFromString(key)), let r = value(forKey: key) as? CGFloat, r > 0 else { return WindowCorners.systemRadiusHere }
         return r
     }
 
@@ -1287,7 +1283,7 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         if let cv = host.contentView {
             cv.isHidden = false
             cv.wantsLayer = true
-            cv.layer?.cornerRadius = style == .popover ? ExtensionPopover.cornerRadius : min(12, Self.systemCornerRadius)
+            cv.layer?.cornerRadius = style == .popover ? ExtensionPopover.cornerRadius : min(12, WindowCorners.systemRadiusHere)
             cv.layer?.cornerCurve = .continuous
             // A popover's page has all four corners round, as its body; Arc's window's meets the title bar at the top.
             cv.layer?.maskedCorners = style == .popover ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]

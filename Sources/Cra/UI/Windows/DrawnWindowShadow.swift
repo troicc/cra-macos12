@@ -266,7 +266,7 @@ final class DrawnWindowShadow {
            let r = (window.value(forKey: "_cornerRadius") as? NSNumber).map({ CGFloat($0.doubleValue) }), r > 0, r < 64 {
             return r
         }
-        return CGFloat(WindowCorners.systemRadius(macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion))
+        return WindowCorners.systemRadiusHere
     }
 
     /// The window shape inside the cached nine-part tile needs only corner radius + blur on each side of the
@@ -331,4 +331,9 @@ final class DrawnWindowShadow {
         layer.render(in: ctx)
         return ctx.makeImage()
     }
+}
+
+extension WindowCorners {
+    /// The round this Mac's macOS gives a titled window, where AppKit doesn't say.
+    static let systemRadiusHere = CGFloat(systemRadius(macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion))
 }

@@ -35,49 +35,53 @@ final class MCPCDP {
             throw Failure(message: MCPPage.dialogMessage(dialog), dialog: dialog, code: .tabBusy)
         }
         let data = try JSONSerialization.data(withJSONObject: params)
-        let result: [String: Any] = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], any Error>) -> Void in
-            let reply = Reply(continuation)
-            if !passesDialog {
-                let browser = browser
-                let token = MCPPage.onDialog(browser) { [weak reply] in
-                    let dialog = MCPPage.dialog(of: browser) ?? [:]
-                    reply?.finish(.failure(Failure(message: MCPPage.dialogMessage(dialog), dialog: dialog, code: .tabBusy)))
-                }
-                reply.onFinish = { MCPPage.removeDialogWaiter(browser, token) }
-            }
-            reply.timer = Task { @MainActor in
-                do {
-                    try await Task.sleep(for: .seconds(timeout))
-                    reply.finish(.failure(Failure(message: "Chromium did not acknowledge \(method). Outcome may be unknown; inspect before repeating an action.", code: .timedOut)))
-                } catch {}
-            }
-            let browser = browser
-            // One capture at a time on a page: the tab's thumbnail inside a full-page one left the page small (#1180).
-            let send: (String, @escaping @Sendable (String?, String?) -> Void) -> Void = method == "Page.captureScreenshot"
-                ? { browser.captureScreenshot(params: $0, completion: $1) }
-                : { browser.sendDevToolsMethod(method, params: $0, completion: $1) }
-            send(String(decoding: data, as: UTF8.self)) { value, error in
-                Task { @MainActor in
-                    if let error { reply.finish(.failure(Failure(message: error))); return }
-                    guard let data = value?.data(using: .utf8), let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-                        reply.finish(.failure(Failure(message: "Invalid Chromium response."))); return
-                    }
-                    if reply.continuation == nil {
-                        self.discardResource(method, result: object)
-                        return
-                    }
-                    if let exception = object["exceptionDetails"] as? [String: Any] {
-                        let detail = exception["exception"] as? [String: Any]
-                        reply.finish(.failure(Failure(message: detail?["description"] as? String ?? "Page inspection failed.")))
-                    } else { reply.finish(.success(object)) }
-                }
-            }
+        let result: [String: Any] = try await withCheckedThrowingContinuation { continuation in
+            send(method, data, to: Reply(continuation), timeout: timeout, passesDialog: passesDialog)
         }
         if !cleanup {
             do { try check() }
             catch { discardResource(method, result: result); throw error }
         }
         return result
+    }
+
+    /// `call`'s request, on its own: in the continuation's closure the compiler couldn't type it.
+    private func send(_ method: String, _ data: Data, to reply: Reply, timeout: Double, passesDialog: Bool) {
+        if !passesDialog {
+            let browser = browser
+            let token = MCPPage.onDialog(browser) { [weak reply] in
+                let dialog = MCPPage.dialog(of: browser) ?? [:]
+                reply?.finish(.failure(Failure(message: MCPPage.dialogMessage(dialog), dialog: dialog, code: .tabBusy)))
+            }
+            reply.onFinish = { MCPPage.removeDialogWaiter(browser, token) }
+        }
+        reply.timer = Task { @MainActor in
+            do {
+                try await Task.sleep(for: .seconds(timeout))
+                reply.finish(.failure(Failure(message: "Chromium did not acknowledge \(method). Outcome may be unknown; inspect before repeating an action.", code: .timedOut)))
+            } catch {}
+        }
+        let browser = browser
+        // One capture at a time on a page: the tab's thumbnail inside a full-page one left the page small (#1180).
+        let send: (String, @escaping @Sendable (String?, String?) -> Void) -> Void = method == "Page.captureScreenshot"
+            ? { browser.captureScreenshot(params: $0, completion: $1) }
+            : { browser.sendDevToolsMethod(method, params: $0, completion: $1) }
+        send(String(decoding: data, as: UTF8.self)) { value, error in
+            Task { @MainActor in
+                if let error { reply.finish(.failure(Failure(message: error))); return }
+                guard let data = value?.data(using: .utf8), let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                    reply.finish(.failure(Failure(message: "Invalid Chromium response."))); return
+                }
+                if reply.continuation == nil {
+                    self.discardResource(method, result: object)
+                    return
+                }
+                if let exception = object["exceptionDetails"] as? [String: Any] {
+                    let detail = exception["exception"] as? [String: Any]
+                    reply.finish(.failure(Failure(message: detail?["description"] as? String ?? "Page inspection failed.")))
+                } else { reply.finish(.success(object)) }
+            }
+        }
     }
     /// A timed-out or cancelled print can still create a Chromium stream later.
     /// Release that orphan even though no caller remains to consume the response.

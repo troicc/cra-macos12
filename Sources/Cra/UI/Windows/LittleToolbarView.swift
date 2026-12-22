@@ -19,7 +19,7 @@ final class LittleToolbarView: NSView {
     private let actions: LittleWindowActions
     private let store: SidebarStore
     private let gradient = CAGradientLayer()
-    private let pill = NSView()
+    private let pill = LittleControlArea()
     /// The magnifier, or the open padlock for a page that isn't served over https (#330).
     private let search = NSImageView()
     private var isInsecure = false
@@ -84,7 +84,7 @@ final class LittleToolbarView: NSView {
     /// Back, left of the pill while the page has one behind (`LittleNavButtons`): an 11 pt chevron, 6 × 9.75 pt of ink
     /// as Arc's 6 × 9.5.
     private let back = LittleIconView(symbol: "chevron.left", size: 11, weight: ToolbarComposition.littleWindowGlyphWeight)
-    private let openButton = NSView()
+    private let openButton = LittleControlArea()
     private let openPart = NSView()
     private let openLabel = NSTextField.sidebarLabel(size: 13, weight: .medium)
     private let badge = NSView()
@@ -314,10 +314,9 @@ final class LittleToolbarView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override var mouseDownCanMoveWindow: Bool {
-        guard let window, let isOverControl else { return true }
-        return !isOverControl(convert(window.mouseLocationOutsideOfEventStream, from: nil))
-    }
+    /// The strip moves the window, its controls say for themselves that a press on them doesn't (LittleControlArea). An answer
+    /// by where the pointer is now came too late: macOS goes by the shape it was given at the last layout.
+    override var mouseDownCanMoveWindow: Bool { true }
 
     /// Presses on the empty strip move the window before they get here (mouseDownCanMoveWindow).
     override func mouseDown(with event: NSEvent) {}
@@ -362,6 +361,15 @@ final class LittleToolbarView: NSView {
             else { actions.openCommandBar() }
         }
     }
+}
+
+/// An area of the strip with something to press (the address, "Open in"): the press stays the strip's, which hears it up the
+/// responder chain and decides by place (LittleToolbarView.mouseUp), and never moves the window.
+private class LittleControlArea: NSView {
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    /// What is in it only draws. A label says a press on it moves the window.
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 }
 
 /// Arc's ProfileIndicatorView in the Little Arc's address field (URLField.Accessory.profileIndicator):
@@ -421,7 +429,7 @@ final class LittleProfileChip: NSView {
 }
 
 /// Icon in the pill: 26pt hover square, brighter glyph.
-private final class LittleIconView: NSView {
+private final class LittleIconView: LittleControlArea {
     private let glyph = NSImageView()
     /// The weight its glyph is drawn in.
     let weight: ToolbarComposition.GlyphWeight

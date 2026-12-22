@@ -65,5 +65,7 @@ jobs:
         if: always()
         with:
           name: errors-${{ matrix.part }}-${{ matrix.os }}
-          path: "*-errors.txt"
+          path: |
+            *-errors.txt
+            log.txt
           retention-days: 3

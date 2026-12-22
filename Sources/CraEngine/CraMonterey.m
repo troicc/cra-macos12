@@ -7,15 +7,15 @@
 
 static char kIgnoresSafeArea;
 
-/// The rect of a view in the title bar's band (the top 28 pt) that macOS leaves out of window drags. The window server
-/// starts those itself, before the app hears of the press. Since macOS 14 AppKit goes by mouseDownCanMoveWindow. On 12 and
-/// 13 it leaves out only a view that accepts first responder and handles mouseDown:, so a press on the upper part of Cra's
-/// sidebar and toolbar buttons moved the window, and they had to be clicked lower down.
+/// The rect of a view in the title bar's band (the top 28 pt) that macOS leaves out of window drags, which the window server
+/// starts itself. Since macOS 14 AppKit goes by mouseDownCanMoveWindow. On 12 and 13 it leaves out only a view that accepts
+/// first responder and handles mouseDown:. On the upper part of Cra's sidebar and toolbar buttons the window moved with the
+/// press, from the first point the pointer moved: a click nudged the window, and a drag of the bar ended as a click on it.
+/// The answer is AppKit's own for the rest of the window: nothing where mouseDownCanMoveWindow, else what shows of the view.
 static NSRect (*gOpaqueRect)(NSView *, SEL);
 static NSRect CraOpaqueRect(NSView *self, SEL _cmd) {
     NSRect own = gOpaqueRect(self, _cmd);
-    if (!NSIsEmptyRect(own) || self.mouseDownCanMoveWindow) return own;
-    return self.bounds;
+    return NSIsEmptyRect(own) ? ((NSRect (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"_opaqueRect")) : own;
 }
 
 /// macOS 12 asserts isfinite() on a view's frame, which CGRect.insetBy makes infinite when there is nothing left to inset.
@@ -197,18 +197,15 @@ static LSSharedFileListItemRef CopyLoginItem(LSSharedFileListRef list) {
 }
 #pragma clang diagnostic pop
 
-+ (BOOL)pressReachesViewAt:(NSPoint)point inWindow:(NSWindow *)window {
-    NSView *root = window.contentView.superview ?: window.contentView;
-    NSView *hit = [root hitTest:[root.superview ?: root convertPoint:point fromView:nil]];
-    if (!hit) return NO;
-    if (point.y < NSMaxY(window.contentLayoutRect)) return YES;   // below the title bar: the app's own
-    SEL opaque = NSSelectorFromString(@"_opaqueRectForWindowMoveWhenInTitlebar");
-    for (NSView *v = hit; v && v != root; v = v.superview) {
-        if (![v respondsToSelector:opaque]) continue;
-        NSRect kept = ((NSRect (*)(id, SEL))objc_msgSend)(v, opaque);
-        if (NSPointInRect([v convertPoint:point fromView:nil], kept)) return YES;
-    }
-    return NO;
++ (BOOL)dragsWindow:(NSWindow *)window at:(NSPoint)point {
+    SEL drags = NSSelectorFromString(@"_shouldZoomInDragRegionAtLocation:");
+    return [window respondsToSelector:drags] && ((BOOL (*)(id, SEL, NSPoint))objc_msgSend)(window, drags, point);
+}
+
++ (void)refreshDragShapeOf:(NSWindow *)window {
+    if (@available(macOS 14.0, *)) return;
+    SEL stale = NSSelectorFromString(@"_setNeedsToResetDragMargins:");
+    if ([window respondsToSelector:stale]) ((void (*)(id, SEL, BOOL))objc_msgSend)(window, stale, YES);
 }
 
 @end

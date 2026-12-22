@@ -29,17 +29,38 @@ static void check(BOOL ok, NSString *what) {
 @implementation ListClip
 @end
 
-static NSRect kept(NSView *view) {
-    return ((NSRect (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"_opaqueRectForWindowMoveWhenInTitlebar"));
+/// A window far off the screens: AppKit gives the window server a drag shape only for one that is ordered in.
+@interface Far : NSWindow @end
+@implementation Far
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { return frame; }
+@end
+
+static void settle(NSWindow *window) {
+    for (int i = 0; i < 3; i++) {
+        [window layoutIfNeeded];
+        [window displayIfNeeded];
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+    }
+}
+/// Every point of the part of `view` in the title bar's band, 1 pt inside its edges, keeps its press.
+static BOOL kept(NSView *view) {
+    NSRect r = NSInsetRect([view convertRect:view.bounds toView:nil], 1, 1);
+    for (CGFloat y = NSMinY(r); y <= NSMaxY(r); y += 2) for (CGFloat x = NSMinX(r); x <= NSMaxX(r); x += 2)
+        if ([CraMonterey dragsWindow:view.window at:NSMakePoint(x, y)]) return NO;
+    return YES;
 }
 
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         [CraMonterey install];
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+        NSWindow *window = [[Far alloc] initWithContentRect:NSMakeRect(-9000, -9000, 300, 200)
             styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskFullSizeContentView backing:NSBackingStoreBuffered defer:NO];
+        window.releasedWhenClosed = NO;
         window.titlebarAppearsTransparent = YES;
+        window.movableByWindowBackground = YES;
+        [window orderBack:nil];
         NSView *content = window.contentView;
         content.wantsLayer = YES;
 
@@ -47,10 +68,26 @@ int main(void) {
         Stretch *stretch = [[Stretch alloc] initWithFrame:NSMakeRect(120, 165, 100, 32)];
         [content addSubview:button];
         [content addSubview:stretch];
-        [window layoutIfNeeded];
-        check(NSEqualRects(kept(button), button.bounds), @"a button in the title band keeps its press");
-        check(NSIsEmptyRect(kept(stretch)), @"an empty stretch of the band still drags the window");
-        check([CraMonterey pressReachesViewAt:NSMakePoint(96, 194) inWindow:window], @"a press on the button's top edge reaches it");
+        settle(window);
+        check(kept(button), @"a button in the title band never moves the window, wherever it is pressed");
+        check([CraMonterey dragsWindow:window at:NSMakePoint(170, 190)], @"an empty stretch of the band still does");
+        window.movableByWindowBackground = NO;
+        settle(window);
+        [button setFrameOrigin:NSMakePoint(20, 165)];
+        [CraMonterey refreshDragShapeOf:window];
+        settle(window);
+        check(kept(button) && [CraMonterey dragsWindow:window at:NSMakePoint(96, 190)], @"nor after it moved along the band");
+        [button setFrameOrigin:NSMakePoint(80, 165)];
+        window.movableByWindowBackground = YES;
+        settle(window);
+        // What a view holds back is only what shows of it: a list scrolled up under the title bar doesn't hold the whole band.
+        NSView *peephole = [[NSView alloc] initWithFrame:NSMakeRect(230, 100, 60, 60)];
+        Button *scrolled = [[Button alloc] initWithFrame:NSMakeRect(0, 0, 60, 100)];
+        [content addSubview:peephole];
+        [peephole addSubview:scrolled];
+        settle(window);
+        check([CraMonterey dragsWindow:window at:NSMakePoint(260, 190)], @"and what is cut off below the band holds nothing in it");
+        [peephole removeFromSuperview];
 
         NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(50, 40, 100, 100)];
         [content addSubview:box];

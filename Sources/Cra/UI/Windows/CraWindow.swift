@@ -485,6 +485,9 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
         super.layoutIfNeeded()
         positionTrafficLights()
         updateTrafficLights(animated: false)
+        // While the pointer is on a row that can be dragged (isMovableByWindowBackground off), AppKit 12 misses a button that
+        // moves within the title bar's band.
+        if !isMovableByWindowBackground { CraMonterey.refreshDragShape(of: self) }
     }
 
     override func makeKeyAndOrderFront(_ sender: Any?) {

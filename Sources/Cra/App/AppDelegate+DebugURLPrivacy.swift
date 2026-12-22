@@ -45,8 +45,8 @@ extension AppDelegate {
         if let v = dict["exitIPURL"] { store.settings.exitIPLookupURL = v; return true }
         if let v = dict["matchTimeZone"] { store.settings.matchTimeZoneToExitIP = v == "on"; return true }
         if let v = dict["webRTCProxied"] { store.settings.webRTCAlwaysProxied = v == "on"; return true }
-        // titleBand=<label>: every button in the top 28 pt of the front window, and whether a press on its upper half
-        // reaches it. On macOS 12 the window server took those presses for a window drag (CraMonterey).
+        // titleBand=<label>: every button in the top 28 pt of the front window, and whether a press anywhere on that part of
+        // it moves the window instead (by the shape macOS was given). On macOS 12 it did (CraMonterey).
         if let label = dict["titleBand"] {
             CraLog.note("title band \(label): \(titleBandReadout(main.window))")
             return true
@@ -64,11 +64,15 @@ extension AppDelegate {
             let frame = view.convert(view.bounds, to: nil)
             if frame.maxY > window.contentLayoutRect.maxY, frame.height > 0, frame.height < 60, !view.mouseDownCanMoveWindow,
                !(view is NSImageView), !(view is NSTextField) {
-                // The middle of the part that is in the band.
-                let y = (max(frame.minY, window.contentLayoutRect.maxY) + min(frame.maxY, top)) / 2
-                let point = NSPoint(x: frame.midX, y: y)
-                if let hit = root.hitTest(root.superview?.convert(point, from: nil) ?? point), hit === view || hit.isDescendant(of: view) {
-                    if CraMonterey.pressReachesView(at: point, in: window) { reached += 1 } else { lost.append(String(describing: type(of: view))) }
+                // The part that is in the band: its middle, and its corners from 1 pt inside.
+                let band = NSRect(x: frame.minX, y: max(frame.minY, window.contentLayoutRect.maxY), width: frame.width,
+                                  height: min(frame.maxY, top) - max(frame.minY, window.contentLayoutRect.maxY)).insetBy(dx: 1, dy: 1)
+                guard !band.isEmpty else { view.subviews.forEach(walk); return }
+                let points = [NSPoint(x: band.midX, y: band.midY), NSPoint(x: band.minX, y: band.minY), NSPoint(x: band.maxX, y: band.minY),
+                              NSPoint(x: band.minX, y: band.maxY), NSPoint(x: band.maxX, y: band.maxY)]
+                if let hit = root.hitTest(root.superview?.convert(points[0], from: nil) ?? points[0]), hit === view || hit.isDescendant(of: view) {
+                    if points.contains(where: { CraMonterey.dragsWindow(window, at: $0) }) { lost.append(String(describing: type(of: view))) }
+                    else { reached += 1 }
                 }
             }
             view.subviews.forEach(walk)

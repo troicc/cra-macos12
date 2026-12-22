@@ -1,4 +1,5 @@
 import AppKit
+import CraEngine
 import ObjectiveC
 
 /// Experimental: Chromium's page view lives in the pane card instead of its own child window,

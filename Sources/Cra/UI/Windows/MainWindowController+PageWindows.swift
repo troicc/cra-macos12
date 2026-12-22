@@ -375,6 +375,14 @@ extension MainWindowController {
         }
     }
 
+    /// A page on screen is in a window of its own, over the window's card, for its docked DevTools (stock CEF).
+    var devToolsTookAPageOut: Bool {
+        browsers.visibleTabIDs.contains { id in
+            guard browsers.devToolsViews[id] != nil, browsers.runtime(for: id)?.hostWindow != nil else { return false }
+            return browsers.devToolsDockedState[id] ?? true
+        }
+    }
+
     /// Moves the page's view from its Chrome window into its card (EmbeddedPages). With its
     /// DevTools open the page goes back: Chrome's docked frontend lays it out in its window.
     private func embedPage(_ id: UUID, from w: NSWindow) {

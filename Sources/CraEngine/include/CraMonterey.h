@@ -12,9 +12,11 @@ __attribute__((visibility("default"))) @interface CraMonterey : NSObject
 /// macOS 12's login items list (System Preferences ▸ Users & Groups), where SMAppService does not exist yet.
 @property (class, nonatomic, readonly) BOOL launchesAtLogin;
 + (BOOL)setLaunchesAtLogin:(BOOL)on;
-/// For tests and cra://debug?titleBand=: whether a press at `point` (in `window`'s coordinates) goes to the view under
-/// it, rather than to macOS's window drag.
-+ (BOOL)pressReachesViewAt:(NSPoint)point inWindow:(NSWindow *)window;
+/// Whether macOS moves `window` for a press at `point` (in its coordinates): the shape AppKit last gave the window server.
++ (BOOL)dragsWindow:(NSWindow *)window at:(NSPoint)point;
+/// Has AppKit work that shape out again with the next display. In a window that isn't movable by its background, AppKit 12
+/// misses a view that moves within the title bar's band.
++ (void)refreshDragShapeOf:(NSWindow *)window;
 @end
 
 NS_ASSUME_NONNULL_END
