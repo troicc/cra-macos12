@@ -20,6 +20,8 @@
 # on a snapshot that differs or couldn't be compared (a 1x display) even then: the snapshots gate.
 # Without it a snapshot that differs is only noted below macOS 26, whose text and symbols the references have.
 # Logs land in build/scenarios/<name>/.
+# The macOS 12 build (docs/macos12.md) goes through these on GitHub's Macs, which are macOS 15, without the ones that need
+# Cra's own engine or a newer macOS; what it does on macOS 12 alone is looked at on such a Mac, by scripts/macos12/check.sh.
 #
 # A line starting with # is a comment, and so is the rest of a line after a space, # and a space
 # ("budget stalls50=6   # why"). A # with text right after it belongs to the line (expect-log

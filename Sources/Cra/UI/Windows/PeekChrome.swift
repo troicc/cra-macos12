@@ -1,4 +1,5 @@
 import AppKit
+import CraEngine
 import SwiftUI
 
 /// Arc's Peek card bar (1.171, 3 Nov 2026): the page card's own 32 pt toolbar, not Little Arc's

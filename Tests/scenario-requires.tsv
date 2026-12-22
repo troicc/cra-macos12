@@ -5,36 +5,7 @@
 # A row is for what the engine or the macOS can't do, never for a scenario that merely fails here. "engine chromium" is Cra's
 # own Chromium (engine/chromium), and the .patch names are its patches; docs/macos12.md says what runs where.
 # Sound, calls and media
-favorite-close-playing	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-favorite-mute	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-music-notes	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-pip-app-hidden	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-pip-cmd-tab-back	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-pip-mission-control	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-pip-press-space-elsewhere	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-pip-window-covered	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-pip-window-covered-late	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-pip-window-minimised	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-pip-window-parked	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-card-overlay-ground	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-floating-card-blurs-page	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-floating-card-ground	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-glass-floating-sidebar	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-glass-fullscreen	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-glass-reduce-transparency	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-island	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-island-click	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-island-clock	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-island-narrow	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-island-no-length	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-no-card-while-pip-opens	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-paused-tab-no-card	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-space-handoff	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-title-row-fades	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-title-text-fades	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-player-volume-accessibility	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-sidebar-player-off	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
-speaker-holds-quiet-gaps	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-skips-dings	engine chromium	a beep made with Web Audio is heard by the engine only
 meet-auto-picture-in-picture	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
 meet-auto-pip-after-tab-switch	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
 meet-auto-pip-empty-space	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
@@ -48,9 +19,8 @@ player-after-call	engine chromium	a stock CEF never says that a page uses the ca
 player-call-buttons	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
 player-call-island	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
 recording-dot	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
-pause-all-media	engine chromium	each page is asked with Cra.pauseMedia; without it only the video and audio in the page's top frame pause
+pause-all-media	engine chromium	Cra.pauseMedia reaches the page's own pause handler and other sites' frames, and says what kept playing
 player-follows-session	engine chromium	the player follows the page's media session, which only the engine reports
-player-skips-dings	engine chromium	the player follows the page's media session, which only the engine reports
 peek-autoplay	engine chromium	a Peek's page counts as opened by the click, so its video starts, only where the engine loads it (PeekClick)
 fullscreen-video-own-space	engine chromium	a page can go to a Space of its own only where Cra holds its view; on CEF it hangs on a window of Chrome's
 # Pages
@@ -65,9 +35,6 @@ translate-page-menu	engine chromium	Chrome's translation reaches Cra through Cra
 translate-page-says-english	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
 translate-with-google	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
 translate-zh-page	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
-blocked-popups	engine chromium	a stock CEF doesn't say which pop-ups it blocked (blocked-popups.patch)
-blocked-popups-open-all-order	engine chromium	a stock CEF doesn't say which pop-ups it blocked (blocked-popups.patch)
-blocked-popups-open-all-order-off	engine chromium	a stock CEF doesn't say which pop-ups it blocked (blocked-popups.patch)
 page-fullscreen-in-fullscreen-window	engine chromium	Chrome's "press Esc" notice and the key that leaves come from cra-exclusive-access-notice.patch
 page-fullscreen-keyboard-lock	engine chromium	Chrome's "press Esc" notice and the key that leaves come from cra-exclusive-access-notice.patch
 page-pointer-lock	engine chromium	Chrome's "press Esc" notice and the key that leaves come from cra-exclusive-access-notice.patch
@@ -107,8 +74,6 @@ command-bar-whole-history	engine chromium	CEF gives no way into Chromium's histo
 history-title-replaced-address	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
 yab-import-own-history	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
 yab-import-shared-history	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
-page-history-relaunch	engine chromium	a page's Back and Forward list is read and put back with Cra.getHistory and Cra.restoreHistory
-restored-tab-loads-fresh	engine chromium	a page's Back and Forward list is read and put back with Cra.getHistory and Cra.restoreHistory
 reopen-dock-minimized-web-app	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
 web-app-launch-app-window	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
 web-app-launch-no-browser-window	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
@@ -119,7 +84,6 @@ web-apps	engine chromium	web apps are Chrome's own, and CEF gives no way into it
 # Sleep, spare pages and duplicates
 freezing-live-connection	engine chromium	whether a page is frozen, and what keeps it from it, comes from Cra.getFreezingState
 keep-active-sites	engine chromium	whether a page is frozen, and what keeps it from it, comes from Cra.getFreezingState
-tab-sleep-notifications	engine chromium	whether a page is frozen, and what keeps it from it, comes from Cra.getFreezingState
 perf-runaway-sleeps	engine chromium	which process a page runs in comes from Cra.getProcessInfo
 spare-pages	engine chromium	spare pages are the engine's (Cra.setSpare)
 duplicate-session-storage	engine chromium	a duplicate takes the page's session storage along only when the engine makes it
@@ -171,8 +135,6 @@ extension-share-tab	engine chromium	on CEF a page's window is a pop-up to extens
 extension-menu-own-items	engine chromium	an extension's own menu rows and its site access come from Chrome's extension code, which CEF doesn't reach
 extension-site-access	engine chromium	an extension's own menu rows and its site access come from Chrome's extension code, which CEF doesn't reach
 extension-shortcut-command	engine chromium	an extension's shortcut that opens no popup is run by Chrome's extension code, which CEF doesn't reach
-search-engine-extension-turn-off	engine chromium	an extension is turned on and off in Chrome's extension code, which CEF doesn't reach
-ublock-origin-old-copy	engine chromium	an extension is turned on and off in Chrome's extension code, which CEF doesn't reach
 extension-download-folders	engine chromium	a stock CEF cancels a download an extension's popup starts
 extension-popup-download	engine chromium	a stock CEF cancels a download an extension's popup starts
 extension-action-updates	engine chromium	a button an extension changes later is told by extensions-action-updates.patch
@@ -198,14 +160,10 @@ extension-shared-data	engine chromium	one extension for several profiles needs C
 extension-shared-exclude	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
 extension-shared-managed	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
 tab-container-extension-data	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
-extension-side-panel	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
-extension-side-panel-active-tab	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
-extension-side-panel-focus	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
-extension-side-panel-look	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
-extension-side-panel-tab-switch	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
-extension-store-copy-install-type	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
-side-panel-closed-cursor	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
-manifest-v2-extensions	engine chromium	Chromium 150 runs no Manifest V2 extension; extensions-manifest-v2.patch brings them back
+extension-side-panel	engine chromium	to its extension a side panel is no tab on the engine (extension-side-panels.patch); on CEF its page is one
+extension-side-panel-active-tab	engine chromium	to its extension a side panel is no tab on the engine (extension-side-panels.patch); on CEF its page is one
+extension-side-panel-tab-switch	engine chromium	which panel belongs to which tab is told by extension-side-panels.patch
+extension-store-copy-install-type	engine chromium	a copied Web Store extension counts as a normal install through extension-store-copies-install-type.patch
 extensions-renderer-reused-on-exit	engine chromium	the renderer is taken again by a hook of the engine's (renderer-startup-reused-process.patch)
 # Chrome's own pages, the engine's files and hooks
 about-chromium-no-update-check	engine chromium	Chrome's own page is changed by the engine's patches (settings-like-arc.patch and its neighbours)
