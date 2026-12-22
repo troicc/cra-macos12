@@ -151,7 +151,7 @@ extension LittleWindowController {
         if let run { did += "run=\(extensionsPanel?.popover?.debugRun(run) == true ? 1 : 0) " }
         let puzzle = "puzzle=\(LittleExtensionsMenu.showsButton(extensions: state.extensionCount) ? "shown" : "hidden") "
             + ((shell.toolbarHost as? LittleToolbarView)?.debugAccessory ?? "-")
-        guard let panel = extensionsPanel, let popover = panel.popover, let window else { WithPerceptionTracking { return did + puzzle + " menu=closed" } }
+        guard let panel = extensionsPanel, let popover = panel.popover, let window else { return did + puzzle + " menu=closed" }
         let f = panel.popoverFrame
         return did + puzzle + " menu=" + popover.readout
             + String(format: " at=%.1f,%.1f puzzle=%.1f", f.minX - window.frame.minX, window.frame.maxY - f.maxY, puzzleMidX)
@@ -224,7 +224,11 @@ extension LittleWindowController {
         endDevTools(of: old)
         dropPermissionRequests(.tabGone)
         old.delegate = nil
-        if let w = old.hostWindow, w.hangs(on: window) { window?.removeChildWindow(w); w.orderOut(nil) }
+        if let w = old.hostWindow, w.hangs(on: window) {
+            EmbeddedPages.takeOut(w)
+            window?.removeChildWindow(w)
+            w.orderOut(nil)
+        }
         old.containerView.removeFromSuperview()
         let b = PageEngines.makeBrowser(frame: shell.page.bounds, url: url, delegate: self, incognito: false,
                                         profilePath: store.container(state.containerID).map(store.containerPath)
@@ -421,7 +425,7 @@ extension LittleWindowController {
     }
 
     private func owns(pageView view: NSView, of b: CraBrowser) -> Bool {
-        if view.isDescendant(of: b.containerView) { return true }
+        if view.isDescendant(of: b.pageInputView) { return true }
         guard let host = b.hostWindow else { return false }
         return view.window === host || (EmbeddedPages.pageViews(of: host)?.contains { view.isDescendant(of: $0) } ?? false)
     }

@@ -21,6 +21,14 @@ static void check(BOOL ok, NSString *what) {
 - (BOOL)mouseDownCanMoveWindow { return YES; }
 @end
 
+/// Cra's own list: what scrolls clips, whoever wrote it.
+@interface List : NSScrollView @end
+@implementation List
+@end
+@interface ListClip : NSClipView @end
+@implementation ListClip
+@end
+
 static NSRect kept(NSView *view) {
     return ((NSRect (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"_opaqueRectForWindowMoveWhenInTitlebar"));
 }
@@ -66,6 +74,37 @@ int main(void) {
         check(box.layer.masksToBounds, @"clipsToBounds = true clips");
         ((void (*)(id, SEL, BOOL))objc_msgSend)(box, setClips, NO);
         check(!box.layer.masksToBounds && NSEqualRects(button.visibleRect, button.bounds), @"clipsToBounds = false stops it, hover areas as they were");
+
+        // A shadow on a view's own layer, set before the view is in the window, as Cra's menus and preview cards do.
+        Button *menu = [[Button alloc] initWithFrame:NSMakeRect(10, 10, 60, 40)];
+        menu.wantsLayer = YES;
+        menu.layer.shadowOpacity = 0.4;
+        menu.layer.shadowRadius = 12;
+        [box addSubview:menu];
+        [window layoutIfNeeded];
+        [window displayIfNeeded];
+        check(fabs(menu.layer.shadowOpacity - 0.4) < 0.001, @"a layer's shadow is there once the view joins the window");
+        window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        [window displayIfNeeded];
+        window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        [window displayIfNeeded];
+        check(fabs(menu.layer.shadowOpacity - 0.4) < 0.001 && !menu.layer.masksToBounds, @"and after a change of appearance");
+        NSShadow *soft = [NSShadow new];
+        soft.shadowColor = NSColor.blackColor;
+        soft.shadowBlurRadius = 5;
+        menu.shadow = soft;
+        [window displayIfNeeded];
+        BOOL shown = menu.layer.shadowOpacity > 0.9;
+        menu.shadow = nil;
+        [window displayIfNeeded];
+        check(shown && menu.layer.shadowOpacity == 0 && !menu.layer.masksToBounds, @"an NSShadow comes and goes as asked, and nothing clips after it");
+        List *list = [[List alloc] initWithFrame:NSMakeRect(0, 0, 40, 40)];
+        list.contentView = [[ListClip alloc] initWithFrame:list.bounds];
+        list.documentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 400)];
+        [box addSubview:list];
+        [window layoutIfNeeded];
+        [window displayIfNeeded];
+        check(list.contentView.layer.masksToBounds, @"a list of Cra's own still cuts off what is scrolled away");
 
         card.frame = CGRectNull;
         check(isfinite(NSMinX(card.frame)) && isfinite(NSMinY(card.frame)), @"an infinite frame raises nothing");

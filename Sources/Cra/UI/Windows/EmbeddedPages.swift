@@ -79,6 +79,37 @@ enum EmbeddedPages {
         }
     }
 
+    /// `window`'s page into `area`, a card's page area (a Little Window's, a Peek's). Its Chrome window stays behind as the
+    /// clear, click-through host that Chromium's menus and pop-ups are placed by. The compositor's view first, the page's input
+    /// view last. False while Chromium hasn't made them yet.
+    @discardableResult
+    static func embed(_ window: NSWindow, in area: NSView) -> Bool {
+        guard isEnabled, let views = pageViews(of: window) else { return false }
+        markHost(window)
+        if views.contains(where: { $0.superview !== area }) { for v in views { area.addSubview(v) } }
+        place(views, in: area.bounds)
+        return true
+    }
+
+    /// The page back in its own window, where Chrome's docked DevTools lay it out.
+    static func giveBack(_ window: NSWindow) {
+        guard isHost(window), let content = window.contentView, let views = pageViews(of: window) else { return }
+        unmarkHost(window)
+        for v in views { content.addSubview(v) }
+        place(views, in: content.bounds)
+    }
+
+    /// The page out of the card it is in, its views kept for the next one.
+    static func takeOut(_ window: NSWindow) {
+        guard isHost(window), let views = pageViews(of: window) else { return }
+        for v in views where v.superview !== window.contentView { v.removeFromSuperview() }
+    }
+
+    /// A view moved here: only `place` sets its frame, any other change counts as Chromium's own layout (chromiumMoved).
+    static func isMoved(_ view: NSView) -> Bool {
+        view is ChromeBarClicks || ["ViewsCompositorSuperview", "WebContentsViewCocoa"].contains(NSStringFromClass(type(of: view)))
+    }
+
     /// Chromium's insets for a page's input view, for `cra://debug` and the log.
     static func chromiumInsets(of view: NSView) -> PageViewInsets? { watcher(of: view)?.insets }
 
@@ -143,6 +174,12 @@ enum EmbeddedPages {
             method_setImplementation(method, imp_implementationWithBlock(block))
         }
     }
+}
+
+extension CraBrowser {
+    /// The view that takes the page's clicks and keys, wherever it is: on CEF what EmbeddedPages moved out of the page's Chrome
+    /// window (its container is empty), else the container the page is in.
+    @MainActor var pageInputView: NSView { hostWindow.flatMap { EmbeddedPages.pageViews(of: $0)?.last } ?? containerView }
 }
 
 /// An embedded page's input view's watch on its own frame (EmbeddedPages.place). Owned by the

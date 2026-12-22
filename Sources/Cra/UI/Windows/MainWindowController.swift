@@ -504,6 +504,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Only an embedded page is cut off by the window; one in its own window would show past it.
         shell.pageBesideLibrary = { [weak self] in
             guard let self, EmbeddedPages.isEnabled, sidebarUI.libraryPage != nil || sidebarUI.libraryReveal != nil else { return nil }
+            // DevTools on stock CEF take the page back into its own window, which this window doesn't cut off.
+            guard !browsers.visibleTabIDs.contains(where: { browsers.devToolsViews[$0] != nil && browsers.runtime(for: $0)?.hostWindow != nil
+                && browsers.devToolsDockedState[$0] ?? true }) else { return nil }
             let width = CGFloat(store.prefs.sidebarWidth)
             if let pin = libraryPinStart {
                 let progress = 1 - pin.remaining(at: sidebarUI.libraryReveal ?? pin.reveal)
@@ -1098,8 +1101,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
         // Chrome's toolbar bubbles (a device chooser, "Save password?") go centred on the page in use, as Arc's (#1513).
         ChromiumDialogs.start(owner: { [weak app] in app?.main?.window }, page: { [weak app] window in
             guard let app else { return nil }
-            let view = app.mainWindows.first { $0.window === window }?.currentBrowser?.containerView
-                ?? app.littleWindows.first { $0.window === window }?.browser?.containerView
+            let view = app.mainWindows.first { $0.window === window }?.currentBrowser?.pageInputView
+                ?? app.littleWindows.first { $0.window === window }?.browser?.pageInputView
             return view.flatMap { v in v.window.map { $0.convertToScreen(v.convert(v.bounds, to: nil)) } }
         }, browser: { [weak app] host, window in
             guard let app else { return nil }

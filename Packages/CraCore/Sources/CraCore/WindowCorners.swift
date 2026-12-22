@@ -23,6 +23,10 @@ public struct WindowCorners: Equatable, Sendable {
         self.init(topLeft: r, topRight: r, bottomLeft: r, bottomRight: r)
     }
 
+    /// The round macOS gives a titled window, where AppKit doesn't say (`_cornerRadius`, which macOS 12 lacks): 16 pt from
+    /// macOS 26, 10 pt before.
+    public static func systemRadius(macOSMajor: Int) -> Double { macOSMajor >= 26 ? 16 : 10 }
+
     public var isUniform: Bool { topLeft == topRight && topLeft == bottomLeft && topLeft == bottomRight }
 
     /// The window's own round: the least of its corners, as macOS only ever rounds a corner more near the screen's.

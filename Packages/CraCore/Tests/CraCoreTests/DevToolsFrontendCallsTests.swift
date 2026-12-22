@@ -74,4 +74,12 @@ struct DevToolsFrontendCallsTests {
         let (engine, now) = calls.command("sources", shows: true, frontendUp: true)
         #expect(engine == "sources" && now == .init(takesKeys: true))
     }
+
+    /// The frontend's module by its whole address: from a script of the CEF bridge, whose base is about:blank, a relative
+    /// import failed and Inspect opened DevTools with the picker off.
+    @Test func thePickerFindsTheFrontendsModuleFromAnyBase() {
+        #expect(DevToolsFrontendCalls.armPicker.contains(DevToolsFrontendCalls.legacyModule))
+        #expect(!DevToolsFrontendCalls.armPicker.contains("import('./"))
+        #expect(DevToolsFrontendCalls.legacyModule.contains("location.href"))
+    }
 }

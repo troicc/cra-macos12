@@ -29,8 +29,13 @@ public enum WindowShadow {
     /// brightened whatever was behind it, instead of a dark fade (#1672), so there the window keeps the system's shadow,
     /// as Arc's does. macOS 27.3 draws it as it should, and the system's shadow brought #1068's cost back there: an idle,
     /// see-through window kept WindowServer at 30 to 65 % of the GPU (#2266). So from 27.3 on Cra draws it again.
+    ///
+    /// macOS 12 and 13 keep the system's too: there it costs WindowServer nothing (90 ms of GPU a second with it, 92 without
+    /// any, on 12.6), and the drawn one is fitted to macOS 26's rounder corners and darker edge, which showed as a second arc
+    /// inside each corner.
     public static func drawsShadow(macOSMajor: Int, macOSMinor: Int = 0) -> Bool {
-        macOSMajor < 27 || (macOSMajor, macOSMinor) >= (27, 3)
+        guard macOSMajor >= 14 else { return false }
+        return macOSMajor < 27 || (macOSMajor, macOSMinor) >= (27, 3)
     }
 }
 

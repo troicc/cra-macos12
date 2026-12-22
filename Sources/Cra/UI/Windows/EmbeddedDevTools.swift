@@ -99,6 +99,10 @@ enum EmbeddedDevTools {
             if let render = EmbeddedPages.renderView(in: holder) { window.makeFirstResponder(render) }
         } else if w.isVisible, w.styleMask.contains(.titled) {
             w.makeKeyAndOrderFront(nil)
+        } else if w.isVisible, w.canBecomeKey, NSApp.isActive, let key = NSApp.keyWindow, key === window || key.parent === window {
+            // Stock CEF: the docked frontend is a window hung on this one. Only ever from this window or its page: a Cra in
+            // the background would take the keys from another app.
+            w.makeKey()
         }
     }
 
@@ -238,10 +242,28 @@ enum EmbeddedDevTools {
         if h.frame != split.handle { h.frame = split.handle }
     }
 
+    /// The handle of a frontend in a window of its own under the page's (stock CEF): in that window, over the frontend, where
+    /// the page's window left it room. `split` and `area` (the frontend's place) are in the same coordinates.
+    static func placeHandle(_ split: DevToolsHandle.Split?, over dev: NSWindow, area: NSRect, browser: CraBrowser?) {
+        guard let content = dev.contentView else { return }
+        guard let split else {
+            handle(in: content)?.removeFromSuperview()
+            return
+        }
+        let h = handle(in: content) ?? DevToolsHandleView()
+        if content.subviews.last !== h { content.addSubview(h, positioned: .above, relativeTo: nil) }
+        h.frontend = area
+        h.onResize = { [weak browser] size in browser?.executeJavaScript(resizeScript(size), inDevTools: true) }
+        h.split = split
+        var frame = split.handle.offsetBy(dx: -area.minX, dy: -area.minY)
+        if content.isFlipped { frame.origin.y = area.height - frame.maxY }
+        if h.frame != frame { h.frame = frame }
+    }
+
     /// The frontend's own call when its divider is dragged: its sidebar (DevTools) to `size` points, within its limits
     /// and remembered (AdvancedApp's root SplitWidget, which InspectorView names its owner split).
     static func resizeScript(_ size: CGFloat) -> String {
-        "import('./ui/legacy/legacy.js').then(function(m){var s=m.InspectorView.InspectorView.instance().ownerSplit();"
+        DevToolsFrontendCalls.legacyModule + ".then(function(m){var s=m.InspectorView.InspectorView.instance().ownerSplit();"
             + "if(s)s.setSidebarSize(\(Int(size)))})"
     }
 

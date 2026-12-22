@@ -367,7 +367,7 @@ final class AgentCardView: NSView, NowPlayingCard {
 
     // The card takes every click itself: its words are a label, which took a click on them and its mouse-up for itself,
     // so a click there opened nothing, and an untaken press could drag the window instead (Victor, 5 Dec).
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
     override var mouseDownCanMoveWindow: Bool { false }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {

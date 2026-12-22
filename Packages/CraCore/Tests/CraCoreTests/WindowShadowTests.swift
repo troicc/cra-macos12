@@ -246,4 +246,14 @@ struct WindowRimTests {
             #expect(abs(body + rim.white * (255 - body) - edge) < 1.5)
         }
     }
+
+    /// macOS 12 and 13: the system's shadow, right there and free, never the one fitted to macOS 26's corners.
+    @Test func macOS12KeepsTheSystemShadow() {
+        for major in [12, 13] {
+            #expect(!WindowShadow.drawsShadow(macOSMajor: major))
+            #expect(WindowShadow.kind(seeThrough: true, powerSaving: false, fullScreen: false, macOSMajor: major) == .system)
+        }
+        #expect(WindowShadow.kind(seeThrough: true, powerSaving: false, fullScreen: false, macOSMajor: 14) == .drawn)
+        #expect(WindowCorners.systemRadius(macOSMajor: 12) == 10 && WindowCorners.systemRadius(macOSMajor: 26) == 16)
+    }
 }

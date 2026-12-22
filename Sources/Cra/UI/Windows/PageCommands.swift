@@ -295,7 +295,7 @@ extension LittleWindowController: PageCommandHost {
     }
     var commandWindow: NSWindow? { window }
     var commandPageScreenRect: NSRect? {
-        guard let view = browser?.containerView, let w = view.window, w === window, !view.isHiddenOrHasHiddenAncestor else { return nil }
+        guard let view = browser?.pageInputView, let w = view.window, w === window?.drawnIn, !view.isHiddenOrHasHiddenAncestor else { return nil }
         return w.convertToScreen(view.convert(view.bounds, to: nil))
     }
     var commandPageColor: String? { state.themeColor }

@@ -142,7 +142,8 @@ final class LittleShellView: NSView {
         page.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         page.layer?.masksToBounds = true
         page.layer?.backgroundColor = CraBrowser.pageCanvasColor.cgColor
-        page.autoresizesSubviews = true
+        // Laid out below and by EmbeddedPages, which has to tell its own changes from Chromium's.
+        page.autoresizesSubviews = false
         headerBannerView.isHidden = true
         headerStripView.isHidden = true
         addSubview(headerBannerView)
@@ -312,7 +313,7 @@ final class LittleShellView: NSView {
         let bottom: CACornerMask = shelfH > 0 ? [] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         let corners: CACornerMask = floatsBar ? bottom.union([.layerMinXMaxYCorner, .layerMaxXMaxYCorner]) : bottom
         if page.layer?.maskedCorners != corners { page.layer?.maskedCorners = corners }
-        for sub in page.subviews where sub.frame != page.bounds { sub.frame = page.bounds }
+        for sub in page.subviews where sub.frame != page.bounds && !EmbeddedPages.isMoved(sub) { sub.frame = page.bounds }
         onPageFrame?(convert(page.frame, to: nil))
     }
 
@@ -407,11 +408,16 @@ final class LittleWindow: NSPanel {
 
     func draw(in window: NSWindow) {
         guard host == nil, let content = super.contentView else { return }
+        // CEF makes the page's Chrome window with the page, before the card is drawn here: it hangs on this window, which is
+        // never ordered in, and goes over to the browser window with the card.
+        let hung = super.childWindows ?? []
+        for w in hung { super.removeChildWindow(w) }
         super.contentView = NSView()
         let h = PeekInWindowHost(content, level: .card, panel: self)
         h.alphaValue = alphaValue
         browserWindow = window
         host = h
+        for w in hung { addChildWindow(w, ordered: .above); w.orderFront(nil) }
     }
 
     override var contentView: NSView? {

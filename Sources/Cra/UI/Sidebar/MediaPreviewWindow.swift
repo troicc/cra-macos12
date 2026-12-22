@@ -62,6 +62,11 @@ private final class MediaPreviewOverlay: NSWindow {
         animationBehavior = .none
         root.wantsLayer = true
         root.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
+        // A window of its own over the browser window, whose round corners don't cut it: the dim stood out square there.
+        if !parent.styleMask.contains(.fullScreen) {
+            root.layer?.cornerRadius = LittleWindow.cornerRadius(of: parent)
+            root.layer?.cornerCurve = .continuous
+        }
         root.onClickOutside = { [weak self] in self?.close(animated: true) }
         contentView = root
         root.addSubview(panel)

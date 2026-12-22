@@ -175,13 +175,13 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// unhides; a view something else hid in between stays as it is (AppHiddenPages, #1912).
     private func appHiddenChanged(_ hidden: Bool) {
         if hidden {
-            guard let v = browser?.containerView, !v.isHidden,
+            guard let v = browser?.pageInputView, !v.isHidden,
                   AppHiddenPages.viewHidden(appHidden: true, inOwnSpace: false) else { return }
             v.isHidden = true
             pageHiddenWithApp = v
         } else if let v = pageHiddenWithApp {
             pageHiddenWithApp = nil
-            if v === browser?.containerView { v.isHidden = false }
+            if v === browser?.pageInputView { v.isHidden = false }
         }
     }
     var handoff: AgentHandoffSession?
@@ -608,7 +608,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             self?.madeLinkPreview?.refit()
         }
         finder.pageChanged()
-        if let w = b.hostWindow { attachHostWindow(w) }
+        if let w = b.hostWindow {
+            attachHostWindow(w)
+            // CEF reports the window from inside makeBrowser, before `browser` was set: its page couldn't be laid out then.
+            layoutPageWindows()
+        }
         headerOverridesChanged()
     }
 
@@ -633,8 +637,11 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // CEF handed the page window over at its own small frame: shown during a Peek's open it
         // flashed as a black block in the corner.
         // A Peek waiting on its tab shows it when it is back (unparkPeek).
-        if openingPeek || isParked || isCard { w.contentView?.isHidden = true }
-        w.ignoresMouseEvents = isParked || isCard
+        // A page that goes into the card hides and shows with it, and its window stays shown (Chromium stops drawing otherwise)
+        // and takes no clicks.
+        let embeds = EmbeddedPages.isEnabled
+        if !embeds, openingPeek || isParked || isCard { w.contentView?.isHidden = true }
+        w.ignoresMouseEvents = embeds || isParked || isCard
         window.addChildWindow(w, ordered: .above)
         syncFloatingBar()
         ChromiumChildFocus.attach(w)
@@ -645,9 +652,13 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         if commandPanel.hangs(on: window) { window.removeChildWindow(commandPanel); window.addChildWindow(commandPanel, ordered: .above) }
     }
 
-    /// Chromium's windows hung on this one: the page's and, docked, its DevTools' under it. They
-    /// hide, fade and let clicks through together.
-    var pageWindows: [NSWindow] {
+    /// Those of Chromium's windows hung on this one that draw something: the page's and, docked, its DevTools' under it. They
+    /// hide, fade and take clicks with the card. Not the empty window of a page in the card (EmbeddedPages): that one goes
+    /// with the card itself.
+    var pageWindows: [NSWindow] { hungPageWindows.filter { !EmbeddedPages.isHost($0) } }
+
+    /// All of them.
+    var hungPageWindows: [NSWindow] {
         guard let window else { return [] }
         return [devToolsView?.window, browser?.hostWindow].compactMap { $0 }.filter { $0.hangs(on: window) }
     }
@@ -672,6 +683,10 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             place(dev, at: area, corners: .bottom)
             if let hole = devToolsPlaceholder { page = hole.pageRect(in: area) }
             if let cv = dev.contentView, view.frame != cv.bounds { view.frame = cv.bounds }
+            // Arc's handle between the page and its DevTools (#1762), over their window.
+            let split = devToolsPlaceholder == nil ? nil : DevToolsHandle.split(room: page, frontend: area)
+            if let split { page = split.page }
+            EmbeddedDevTools.placeHandle(split, over: dev, area: area, browser: browser)
         }
         if besidePage, let v = browser?.containerView, let parent = v.superview {
             var frame = parent.convert(window.convertFromScreen(page), from: nil)
@@ -687,19 +702,44 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         // its edge is straight.
         // Nor above Zap's shelf, which has the window's corners.
         place(w, at: page, corners: shell.bottomBarHeight > 0 ? [] : AreaCorners.shared(by: page, with: area).intersection(.bottom))
+        embedPage(from: w)
+    }
+
+    /// Stock CEF's page goes from its Chrome window into this one's page area, as a tab's into its card (EmbeddedPages): it moves,
+    /// scales and fades with the card, and nothing of this window ends up under it. Beside docked DevTools it is in its own
+    /// window, where Chrome's frontend lays it out.
+    private func embedPage(from w: NSWindow) {
+        guard EmbeddedPages.isEnabled, let window else { return }
+        if devToolsDocked, let dev = devToolsView?.window, dev.hangs(on: window) {
+            guard EmbeddedPages.isHost(w) else { return }
+            EmbeddedPages.giveBack(w)
+            w.contentView?.isHidden = openingPeek || isParked || isCard
+            w.ignoresMouseEvents = isParked || isCard
+            syncFloatingBar()
+            return
+        }
+        let hadKeys = w.isKeyWindow, first = !EmbeddedPages.isHost(w)
+        guard EmbeddedPages.embed(w, in: shell.page), first else { return }
+        w.contentView?.isHidden = false
+        w.alphaValue = 1
+        // The bar may lie over the page now.
+        syncFloatingBar()
+        if hadKeys || wantsPageKeys {
+            wantsPageKeys = false
+            focusPage()
+        }
     }
 
     private func place(_ w: NSWindow, at onScreen: NSRect, corners: AreaCorners) {
         if w.frame != onScreen { w.setFrame(onScreen, display: true) }
-        // Chrome leaves its content view where the title bar ended (22 pt down), which
-        // showed as a strip above the page and cut off its bottom.
-        let full = NSRect(origin: .zero, size: onScreen.size)
-        if let cv = w.contentView, cv.frame != full { cv.frame = full }
         // Chromium can restore its own style mask (fullscreen, display changes).
         if w.styleMask.contains(.titled) || w.styleMask.contains(.resizable) {
             w.styleMask.remove([.titled, .resizable])
             ChromiumWindowCorners.setSquare(true, for: w)
         }
+        // Chrome leaves its content view where the title bar ended (22 pt down), which
+        // showed as a strip above the page and cut off its bottom.
+        ChromiumOwnWindow.fit(w)
         guard let cv = w.contentView else { return }
         cv.wantsLayer = true
         guard let layer = cv.layer else { return }
@@ -716,7 +756,15 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func focusPage() {
         guard let b = browser else { return }
         if let w = b.hostWindow, w.hangs(on: window) {
-            w.makeKey()
+            if EmbeddedPages.isHost(w), let window {
+                // The page is in this window, which takes the keys itself.
+                window.makeKey()
+                if let render = EmbeddedPages.renderView(in: b.pageInputView) { window.makeFirstResponder(render) }
+            } else {
+                w.makeKey()
+                // Its views come a moment later than its window; the page takes the keys again as it goes into the card.
+                wantsPageKeys = EmbeddedPages.isEnabled && !devToolsDocked
+            }
             ChromiumPageFocus.focus(w)
         } else if b.hostWindow == nil, !(b is WebKitBrowser), let window, window.holds(b.containerView) {
             // The Chromium engine: the page's view is in this window, which takes the keys itself.
@@ -736,13 +784,16 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func activatePageForContextMenu(_ event: NSEvent) {
         guard PageContextMenuFocus.isContextMenuEvent(event),
               !isParked, !isCard, let browser, browser.isMember(of: CraBrowser.self), let window else { return }
-        if window.isKeyWindow, let render = EmbeddedPages.renderView(in: browser.containerView),
+        if window.isKeyWindow, let render = EmbeddedPages.renderView(in: browser.pageInputView),
            window.firstResponder === render { return }
         let broughtForward = !TestGesture.posted(event) && PageFirstClickPatch.bringsCraForward(event)
         guard PageContextMenuFocus.targetPage(for: event, in: window, broughtCraForward: broughtForward,
-                                              pages: [(id: pageID, view: browser.containerView)]) != nil else { return }
+                                              pages: [(id: pageID, view: browser.pageInputView)]) != nil else { return }
         focusPage()
     }
+
+    /// The page was asked to take the keys before its views could go into the card (embedPage).
+    private var wantsPageKeys = false
 
     /// The browser windows another app's window covered before this window came up for a link (#607).
     var browsersBehind = BrowserWindowsBehind.none
@@ -775,7 +826,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     func rejoinPage() {
         guard let window, window.isVisible, window.isOnActiveSpace else { return }
         // DevTools first, so the page's window ends above them.
-        let away = pageWindows.filter { !$0.isOnActiveSpace }
+        let away = hungPageWindows.filter { !$0.isOnActiveSpace }
         guard !away.isEmpty else { return }
         for w in away {
             window.removeChildWindow(w)
@@ -1134,6 +1185,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         promoted = true
         page.endCaptureFreeze()
         endDevTools(of: page)
+        // Its Chrome window is the new tab's now: no longer hung there for a Peek, which would take it along as it goes.
+        if let host = page.hostWindow { PeekChildWindows.set(nil, for: host) }
         // An agent's page handed over and taken with ⌘O is the user's tab now: Chromium stops muting it, and its
         // downloads, permission prompts and app links are the user's (#1709). The agent let go of it first (onPromote).
         page.handToUser()
@@ -1327,7 +1380,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// link opens in a new window from either, as in Arc 1.178 (WindowLinkClick, #1771); it loaded in the window.
     func browser(_ browser: CraBrowser, opensPeekForURL url: String, shiftClick: Bool, newTab: Bool) -> Bool {
         if url.lowercased().hasPrefix("cra:") { return false }
-        let click = PageLastClick.last(in: browser.containerView)
+        let click = PageLastClick.last(in: browser.pageInputView)
         if let outcome = WindowLinkClick.newTabOrWindow(url, shiftClick: shiftClick, newTab: newTab, clickModifiers: click.modifiers,
                                                         clickAge: click.age, in: linkPlace, littleWindowSwitch: littleWindowSwitch) {
             follow(outcome, to: url, from: browser)

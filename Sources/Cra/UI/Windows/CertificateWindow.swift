@@ -47,7 +47,17 @@ final class CertificateWindow: NSObject {
     }
 
     private init(over window: NSWindow) {
-        overlay = NSWindow(contentRect: window.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        // Titled, so the window server rounds it as it rounds the browser window: macOS dims a sheet's whole parent, and a
+        // borderless one showed its square corners past the browser window's. In full screen those are square too.
+        let titled = !window.styleMask.contains(.fullScreen)
+        overlay = NSWindow(contentRect: window.frame, styleMask: titled ? [.titled, .fullSizeContentView] : .borderless,
+                           backing: .buffered, defer: false)
+        if titled {
+            overlay.titlebarAppearsTransparent = true
+            overlay.titleVisibility = .hidden
+            overlay.isMovable = false
+            overlay.setFrame(window.frame, display: false)
+        }
         overlay.isOpaque = false
         overlay.backgroundColor = .clear
         overlay.hasShadow = false

@@ -1753,7 +1753,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak window] in
             guard let self, let window else { return }
             guard let browser = window.browsers.runtime(for: tab)?.browser, browser.currentURL.hasPrefix("chrome://extensions"),
-                  !browser.isLoading, browser.containerView.window != nil else {
+                  !browser.isLoading, browser.pageInputView.window != nil else {
                 if tries < 60 { self.dropCrxWhenReady(file, tab: tab, in: window, tries: tries + 1) } else {
                     CraLog.note("crx install: \(file.lastPathComponent): chrome://extensions didn't load")
                 }
@@ -1762,7 +1762,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             browser.executeJavaScript("chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak browser] in
                 guard let browser else { return }
-                PageFileDrop.drop(file.path, on: browser.containerView)
+                PageFileDrop.drop(file.path, on: browser.pageInputView)
                 CraLog.note("crx install: \(file.lastPathComponent): dropped on chrome://extensions")
             }
         }

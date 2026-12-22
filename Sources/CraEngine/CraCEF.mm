@@ -991,10 +991,11 @@ private:
 
 // MARK: - Favicon download
 
-/// The icon URL a browser last got a favicon from, shared with its downloads.
+/// The icon URL a browser last got a favicon from, and the one its site said it doesn't have, shared with its downloads.
 class FaviconState : public virtual CefBaseRefCounted {
 public:
     std::string downloaded;
+    std::string missing;
     IMPLEMENT_REFCOUNTING(FaviconState);
 };
 
@@ -1005,6 +1006,9 @@ public:
 
     void OnDownloadImageFinished(const CefString& image_url, int http_status_code,
                                  CefRefPtr<CefImage> image) override {
+        // Chromium reports a page's icons again whenever its size changes. A site without one was asked for /favicon.ico at
+        // every step of a resize, a 404 in the Console each time.
+        if (http_status_code >= 400) { state_->missing = url_; return; }
         CraBrowser* owner = owner_;
         if (!owner || !image || image->IsEmpty()) return;
         int w = 0, h = 0;
@@ -1161,19 +1165,35 @@ static const char kCraDevToolsHooks[] =
     "(function(){var now=null,n=0,w=setInterval(function(){var e=find(document,'#tab-elements'),tabs=e&&e.parentNode;"
     "if(tabs){clearInterval(w);var report=function(){var t=tabs.querySelector('.tabbed-pane-header-tab.selected');"
     "var p=t&&t.id.indexOf('tab-')==0?t.id.slice(4):null;if(p&&p!==now){now=p;console.log('__cra_devtools_panel:'+p);}};"
-    "report();new MutationObserver(report).observe(tabs,{attributes:true,subtree:true,attributeFilter:['class']});return;}"
-    "if(++n>200)clearInterval(w);},150);})();"
+    "report();new MutationObserver(report).observe(tabs,{attributes:true,subtree:true,attributeFilter:['class']});picker(0);return;}"
+    "if(++n>200)clearInterval(w);},150);"
+    // An element picked in the page gives DevTools the keys, as in Chrome. The picker's action is registered a moment
+    // after the tabs show. By the module's whole address: a script run from here has about:blank for its base.
+    "function picker(k){import(new URL('./ui/legacy/legacy.js',location.href).href).then(function(UI){"
+    "var r=UI.ActionRegistry.ActionRegistry.instance();"
+    "if(!r.hasAction('elements.toggle-element-search')){if(k<50)setTimeout(function(){picker(k+1);},100);return;}"
+    "r.getAction('elements.toggle-element-search').addEventListener('Toggled',function(e){"
+    "if(!e.data)console.log('__cra_devtools_keys');});});}})();"
     "if(!/[?&]can_dock=/.test(location.search)){installClose();return;}"
-    "var sent=false;"
+    "var sent=false,asked=0;"
     "h.setInspectedPageBounds=function(b){sent=true;try{console.log('__cra_devtools_bounds:'+JSON.stringify({x:b.x,y:b.y,width:b.width,height:b.height}));}catch(e){}};"
     // Chrome never hears about docking: the shell owns the layout. The frontend only
     // needs its acknowledgement (DockController waits for it before relayout). Docked, the
     // frontend shows its own close button; undocked, the window's title bar has one.
-    "h.setIsDocked=function(d,cb){console.log('__cra_devtools_docked:'+(d?1:0));removeClose();"
+    "h.setIsDocked=function(d,cb){sent=true;console.log('__cra_devtools_docked:'+(d?1:0));removeClose();"
     "if(cb)setTimeout(function(){cb();},0);};"
-    // Docked frontends re-send the placeholder on resize; an undocked one stays silent.
+    // An element picked in the page: Chrome brings DevTools forward, with the keys.
+    "h.bringToFront=function(){console.log('__cra_devtools_keys');};"
+    // Docked frontends re-send the placeholder on resize.
     "window.dispatchEvent(new Event('resize'));"
-    "requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(function(){if(!sent)console.log('__cra_devtools_docked:0');},80);});});"
+    // Hooked after the frontend had said where it docks, it is asked, once its tabs are up (its DockController is made
+    // before them). Silence says nothing by itself: on a loaded Mac a docked frontend took longer than the 80 ms this
+    // waited, and DevTools jumped out into a window of their own and back.
+    "(function ask(){if(sent||++asked>200)return;"
+    "if(!find(document,'#tab-elements')){setTimeout(ask,100);return;}"
+    "import(new URL('./ui/legacy/legacy.js',location.href).href).then(function(m){if(sent)return;"
+    "var s=m.DockController.DockController.instance().dockSide();if(!s){setTimeout(ask,100);return;}"
+    "console.log('__cra_devtools_docked:'+(s==='undocked'?0:1));window.dispatchEvent(new Event('resize'));});})();"
     "})();";
 
 class DevToolsClient : public CefClient, public CefLifeSpanHandler, public CefLoadHandler, public CefDisplayHandler,
@@ -1255,6 +1275,11 @@ public:
         static const std::string kDocked = "__cra_devtools_docked:";
         static const std::string kPanel = "__cra_devtools_panel:";
         std::string m = message.ToString();
+        if (m == "__cra_devtools_keys") {
+            CraBrowser* o = owner_;
+            if (o && [o.delegate respondsToSelector:@selector(browserDevToolsWantsKeys:)]) [o.delegate browserDevToolsWantsKeys:o];
+            return true;
+        }
         if (m == kClose) {
             if (CraBrowser* o = owner_) [o closeDevTools];
             return true;
@@ -1716,6 +1741,7 @@ public:
         // does until this one reports its own.
         CraBrowser* o = owner_;
         if (!o || !frame->IsMain()) return;
+        favicon_->missing.clear();   // a new load asks for its icon again, as in Chrome
         o.pageBackgroundColor = 0;
         if (CefRefPtr<CefBrowserView> view = CefBrowserView::GetForBrowser(browser)) view->SetBackgroundColor(o.pageFill);
         if ([o.delegate respondsToSelector:@selector(browser:didReportBackgroundColor:)])
@@ -1960,7 +1986,7 @@ public:
         std::string chosenStr = chosen.ToString();
         // Skip only an icon that arrived: Chromium drops a download without calling back when the
         // page replaces its frame while loading (YouTube does), and the next change retries it.
-        if (chosenStr == favicon_->downloaded) return;
+        if (chosenStr == favicon_->downloaded || chosenStr == favicon_->missing) return;
         browser->GetHost()->DownloadImage(chosen, true, 64, false, new FaviconCallback(o, favicon_, chosenStr));
     }
 
@@ -2599,6 +2625,12 @@ static void PlaceNewPageWindow(CefRefPtr<CefWindow> window) {
     page.animationBehavior = NSWindowAnimationBehaviorNone;
 }
 
+// How big a page's or DevTools' window is made, before Cra lays it out: taller than a title bar. While it is made the window
+// has one, 28 pt on macOS 12, which AppKit takes off its content view: at 10 pt that one got -18 pt. Chromium's compositor view
+// in it follows that size but can't be smaller than nothing, so it stopped at 0 and stayed 18 pt taller than the window from
+// then on: pages in Little Windows and Peeks, and DevTools, were drawn 18 pt above the place that took their clicks.
+static CefRect FirstWindowBounds() { return CefRect(0, 0, 10, 40); }
+
 class CraDevToolsWindowDelegate : public CefWindowDelegate {
 public:
     CraDevToolsWindowDelegate(CraBrowser* owner, CefRefPtr<CefBrowserView> view) : owner_(owner), view_(view) {}
@@ -2617,7 +2649,7 @@ public:
     // it resizable again (MainWindowController.detachDevToolsWindow).
     bool CanResize(CefRefPtr<CefWindow> window) override { return false; }
     cef_runtime_style_t GetWindowRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
-    CefRect GetInitialBounds(CefRefPtr<CefWindow> window) override { return CefRect(0, 0, 10, 10); }
+    CefRect GetInitialBounds(CefRefPtr<CefWindow> window) override { return FirstWindowBounds(); }
 private:
     __weak CraBrowser* owner_;
     CefRefPtr<CefBrowserView> view_;
@@ -2701,7 +2733,7 @@ public:
     // (the DevTools splitter, the sidebar edge) and resizes itself instead.
     bool CanResize(CefRefPtr<CefWindow> window) override { return false; }
     cef_runtime_style_t GetWindowRuntimeStyle() override { return CEF_RUNTIME_STYLE_CHROME; }
-    CefRect GetInitialBounds(CefRefPtr<CefWindow> window) override { return CefRect(0, 0, 10, 10); }
+    CefRect GetInitialBounds(CefRefPtr<CefWindow> window) override { return FirstWindowBounds(); }
 private:
     __weak CraBrowser* owner_;
     CefRefPtr<CefBrowserView> view_;

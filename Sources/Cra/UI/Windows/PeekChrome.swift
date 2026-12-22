@@ -599,6 +599,14 @@ final class PeekTransition {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.animationBehavior = .none
+        // A child window isn't clipped by its parent: over the whole area the card and its shadow stood out past the browser
+        // window's round corners as square patches.
+        if !window.styleMask.contains(.fullScreen) {
+            view.wantsLayer = true
+            view.layer?.cornerRadius = LittleWindow.cornerRadius(of: window)
+            view.layer?.cornerCurve = .continuous
+            view.layer?.masksToBounds = true
+        }
         panel.contentView = view
         return panel
     }

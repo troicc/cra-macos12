@@ -3044,7 +3044,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// Whether the link `browser`'s page (tab `id`) asks to open behind it is a middle click that adds a
     /// pane (`LinkSplitClick.middleClickAddsPane`); the click is used up when it is.
     private func middleClickMakesPane(_ url: String, in browser: CraBrowser, tab id: UUID) -> Bool {
-        let click = PageMiddleClick.last(in: browser.containerView)
+        let click = PageMiddleClick.last(in: browser.pageInputView)
         guard LinkSplitClick.middleClickAddsPane(url, enabled: store.settings.splitMiddleClickAddsPane,
                                                  panes: store.paneTabIDs(for: id).count, limit: store.splitPaneLimit,
                                                  clickAge: click.age, modifiers: click.modifiers) else { return false }
@@ -3301,7 +3301,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// The page in front a ⇧⌘-click asked for is that tab, never a Peek, from a pinned tab or a favorite too, as in Arc 1.178
     /// (PeekPage.clickAsksForTab, #1771). The keys are the click's own (PageLastClick), used up when they ask for it.
     private func clickAsksForTab(in browser: CraBrowser) -> Bool {
-        let click = PageLastClick.last(in: browser.containerView)
+        let click = PageLastClick.last(in: browser.pageInputView)
         guard PeekPage.clickAsksForTab(clickModifiers: click.modifiers, clickAge: click.age) else { return false }
         PageLastClick.taken()
         return true
@@ -3587,7 +3587,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         guard runtimes[id]?.browser === old, store.item(id)?.isTab == true else { return }
         let visible = visibleTabIDs
         let focused = visibleTabID
-        let hadFocus = old.containerView.window?.firstResponder.map { r in (r as? NSView)?.isDescendant(of: old.containerView) ?? false } ?? false
+        let hadFocus = old.pageInputView.window?.firstResponder.map { r in (r as? NSView)?.isDescendant(of: old.pageInputView) ?? false } ?? false
         store.updateTab(id, url: url)
         unload(id)
         ensureRuntime(for: id)
@@ -3615,7 +3615,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// Chromium asks for that click as a tab or a window rather than its split view, the click's own keys tell
     /// (PageLastClick); its split view click comes to requestsSplitPaneWithURL.
     private func opensSplitForClick(_ url: String, in browser: CraBrowser, tab id: UUID) -> Bool {
-        let click = PageLastClick.last(in: browser.containerView)
+        let click = PageLastClick.last(in: browser.pageInputView)
         guard LinkSplitClick.opensSplit(clickOf: url, clickModifiers: click.modifiers, clickAge: click.age) else { return false }
         PageLastClick.taken()
         log(id, "link clicked for Split View (click keys \(click.modifiers))")
@@ -3630,7 +3630,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// link opens one. No Peek opens, and the page stays where it is, as for a Peek. The keys are the click's own
     /// (PageLastClick); the store decides (SidebarStore.groupLinkClickSlot).
     private func opensTabInGroup(_ url: String, in browser: CraBrowser, tab id: UUID) -> Bool {
-        let click = PageLastClick.last(in: browser.containerView)
+        let click = PageLastClick.last(in: browser.pageInputView)
         guard let slot = store.groupLinkClickSlot(url, from: id, clickModifiers: click.modifiers, clickAge: click.age) else { return false }
         PageLastClick.taken()
         log(id, "link ⌥⇧-clicked: a tab in its group")

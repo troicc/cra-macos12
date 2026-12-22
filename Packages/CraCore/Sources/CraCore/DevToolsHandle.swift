@@ -34,9 +34,13 @@ public enum DevToolsHandle {
 
     /// The page and the strip in `room`, the place the frontend left for the page (`DevToolsPlaceholder.pageRect`), inside
     /// `frontend`, all with the origin at the bottom left. Nil when the page fills the frontend (nothing docked beside
-    /// it) or its room is too small to give up the strip.
+    /// it), its room is too small to give up the strip, or no edge of the page's is shared with DevTools (the device toolbar
+    /// shows the page as a phone in the middle of its room, with nothing docked against it).
     public static func split(room: CGRect, frontend: CGRect) -> Split? {
         let give = thickness - overlap
+        let wholeWidth = abs(room.minX - frontend.minX) < 1 && abs(room.maxX - frontend.maxX) < 1
+        let wholeHeight = abs(room.minY - frontend.minY) < 1 && abs(room.maxY - frontend.maxY) < 1
+        guard wholeWidth || wholeHeight else { return nil }
         if room.height < frontend.height - 1 {
             guard room.height > 2 * thickness else { return nil }
             if room.minY > frontend.minY + 0.5 {

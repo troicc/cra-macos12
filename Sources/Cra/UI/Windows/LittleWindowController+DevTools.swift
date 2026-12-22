@@ -124,7 +124,9 @@ extension LittleWindowController {
             dev.contentView?.isHidden = false
             dev.alphaValue = 1
             dev.ignoresMouseEvents = false
+            EmbeddedDevTools.placeHandle(nil, over: dev, area: .zero, browser: nil)
             DevToolsWindowChrome.undock(dev, over: window, pageURL: currentURL)
+            ChromiumOwnWindow.fit(dev)
             browser?.executeJavaScript(DevToolsWindowChrome.titleBarInsetScript(for: dev), inDevTools: true)
             layoutPageWindows()
             dev.makeKeyAndOrderFront(nil)
@@ -289,6 +291,7 @@ extension LittleWindowController {
 
     func browserDidClose(_ browser: CraBrowser) {
         browser.containerView.removeFromSuperview()
+        if let host = browser.hostWindow { EmbeddedPages.takeOut(host) }
         guard self.browser === browser else { return }
         // Leave on "Leave site?", or a page with nothing to ask (#944): the window goes with it below.
         closeQuestion?.pageClosed()

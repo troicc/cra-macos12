@@ -14,6 +14,7 @@ enum MontereySymbols {
 
     static let nearest: [String: String] = [
         "pencil.and.scribble": "scribble.variable",
+        "box.truck": "car", "radicand.squareroot": "x.squareroot",
         "rectangle.portrait.on.rectangle.portrait.angled": "rectangle.portrait.on.rectangle.portrait",
         "photo.badge.plus": "photo.on.rectangle.angled",
         "chart.line.downtrend.xyaxis": "chart.line.uptrend.xyaxis",

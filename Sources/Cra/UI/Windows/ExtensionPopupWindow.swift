@@ -449,10 +449,14 @@ final class ExtensionPopupWindow: NSWindow {
         bubble?.contentView?.subviews.first { NSStringFromClass(type(of: $0)).hasSuffix("ViewsCompositorSuperview") }
     }
 
-    /// The radius macOS gives this titled window's corners; macOS 26's 16 pt if it doesn't say.
+    /// The radius macOS gives a titled window's corners where AppKit doesn't say.
+    private static let systemCornerRadius = CGFloat(WindowCorners.systemRadius(
+        macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion))
+
+    /// The radius macOS gives this titled window's corners.
     private var windowCornerRadius: CGFloat {
         let key = "_cornerRadius"
-        guard responds(to: NSSelectorFromString(key)), let r = value(forKey: key) as? CGFloat, r > 0 else { return 16 }
+        guard responds(to: NSSelectorFromString(key)), let r = value(forKey: key) as? CGFloat, r > 0 else { return Self.systemCornerRadius }
         return r
     }
 
@@ -1283,7 +1287,7 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         if let cv = host.contentView {
             cv.isHidden = false
             cv.wantsLayer = true
-            cv.layer?.cornerRadius = style == .popover ? ExtensionPopover.cornerRadius : 12
+            cv.layer?.cornerRadius = style == .popover ? ExtensionPopover.cornerRadius : min(12, Self.systemCornerRadius)
             cv.layer?.cornerCurve = .continuous
             // A popover's page has all four corners round, as its body; Arc's window's meets the title bar at the top.
             cv.layer?.maskedCorners = style == .popover ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
@@ -1303,8 +1307,7 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         let onScreen = convertToScreen(pageRect)
         if host.frame != onScreen { host.setFrame(onScreen, display: true) }
         // Chrome leaves its content view where the title bar used to end (22 pt down).
-        let full = NSRect(origin: .zero, size: onScreen.size)
-        if let cv = host.contentView, cv.frame != full { cv.frame = full }
+        ChromiumOwnWindow.fit(host)
     }
 
     // MARK: Window

@@ -67,6 +67,21 @@ final class DevToolsHandleView: NSView {
         addCursorRect(bounds, cursor: split.side == .right || split.side == .left ? .resizeLeftRight : .resizeUpDown)
     }
 
+    /// Cursor rects work in the key window only, and CEF's DevTools window, under the page's, usually isn't.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    override func cursorUpdate(with event: NSEvent) { showCursor() }
+    override func mouseMoved(with event: NSEvent) { showCursor() }
+
+    private func showCursor() {
+        guard let split else { return }
+        (split.side == .right || split.side == .left ? NSCursor.resizeLeftRight : .resizeUpDown).set()
+    }
+
     // MARK: Dragging: DevTools' size, set in the frontend
 
     /// The frontend's place in the handle's superview, for DevTools' size when a drag starts.

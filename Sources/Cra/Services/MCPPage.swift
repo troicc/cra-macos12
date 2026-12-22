@@ -1346,7 +1346,7 @@ final class MCPPage {
             let view = try await cdp.inspect("({scale:devicePixelRatio})") as? [String: Any] ?? [:]
             dpr = (view["scale"] as? NSNumber)?.doubleValue ?? 1.0
         } else if options.nativeResolution {
-            let windowBacking = (browser.containerView.window ?? browser.hostWindow).map { Double($0.backingScaleFactor) }
+            let windowBacking = (browser.pageInputView.window ?? browser.hostWindow).map { Double($0.backingScaleFactor) }
             let screenBacking = NSScreen.main.map { Double($0.backingScaleFactor) }
             if let configured = viewport?.deviceScaleFactor {
                 dpr = MCPScreenshot.viewportScale(configured: configured, windowBacking: windowBacking, screenBacking: screenBacking)

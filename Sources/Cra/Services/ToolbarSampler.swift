@@ -20,7 +20,7 @@ enum ToolbarSampler {
     /// read black.
     static func sample(_ browser: CraBrowser, background: @escaping @MainActor () -> String? = { nil }, attempt: Int = 0,
                        completion: @escaping @MainActor (String?) -> Void) {
-        let scale = Double(browser.containerView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
+        let scale = Double(browser.pageInputView.window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2)
         let scrollbar = scrollbarWidth, canvas = canvasHex
         browser.captureScreenshot(params: #"{"format":"png","optimizeForSpeed":true}"#) { [weak browser] shot, _ in
             guard let shot else { MainActor.assumeIsolated { completion(nil) }; return }

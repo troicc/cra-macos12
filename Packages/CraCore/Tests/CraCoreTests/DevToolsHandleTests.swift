@@ -67,4 +67,12 @@ struct DevToolsHandleTests {
         #expect(DevToolsHandle.stops(dark: true)[2].white > DevToolsHandle.stops(dark: true)[3].white)
         #expect(DevToolsHandle.stops(dark: false)[4].white < DevToolsHandle.stops(dark: false)[5].white)
     }
+
+    /// The device toolbar shows the page as a phone in the middle of its room (measured: {54,67,400,713} in 1062x800): no edge
+    /// of it meets DevTools, so there is no strip.
+    @Test func aPhoneInTheMiddleHasNoStrip() {
+        let frontend = CGRect(x: 0, y: 0, width: 1062, height: 800)
+        #expect(DevToolsHandle.split(room: CGRect(x: 54, y: 20, width: 400, height: 713), frontend: frontend) == nil)
+        #expect(DevToolsHandle.split(room: frontend, frontend: frontend) == nil)
+    }
 }

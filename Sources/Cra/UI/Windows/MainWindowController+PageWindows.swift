@@ -552,7 +552,7 @@ extension MainWindowController {
         // Never steal keys from a panel hanging from this window (the command bar, the find bar, a Peek).
         if let key = NSApp.keyWindow, key !== window, !EmbeddedPages.isHost(key), key.parent === window { return }
         let pages = browsers.visibleTabIDs.compactMap { id in
-            browsers.runtime(for: id).map { (id: id, view: $0.browser.containerView) }
+            browsers.runtime(for: id).map { (id: id, view: $0.browser.pageInputView) }
         }
         let broughtForward = !TestGesture.posted(event) && PageFirstClickPatch.bringsCraForward(event)
         guard let tabID = PageContextMenuFocus.targetPage(for: event, in: window,
@@ -560,11 +560,10 @@ extension MainWindowController {
                                                           pages: pages),
               !(window.isKeyWindow && tabID == browsers.visibleTabID),
               let rt = browsers.runtime(for: tabID),
-              rt.hostWindow == nil, rt.browser.isMember(of: CraBrowser.self),
-              rt.browser.containerView.window === window else { return }
+              rt.browser.isMember(of: CraBrowser.self), rt.browser.pageInputView.window === window else { return }
         window.makeKey()
-        if let render = EmbeddedPages.renderView(in: rt.browser.containerView) { window.makeFirstResponder(render) }
-        rt.browser.setFocused(true)
+        if let render = EmbeddedPages.renderView(in: rt.browser.pageInputView) { window.makeFirstResponder(render) }
+        if let host = rt.hostWindow { ChromiumPageFocus.focus(host) } else { rt.browser.setFocused(true) }
     }
 
     /// Diagnostic log shared with the bridge: `defaults write dk.kildahl.cra devToolsLog -bool YES`.
@@ -597,7 +596,12 @@ extension MainWindowController {
             let page = pageRect(forBody: body, tab: id)
             let target = window.convertToScreen(page)
             // Chrome's docked frontend spans its pane's body, under the page.
-            if devTools[id] != nil, browsers.devToolsDockedState[id] ?? true { positionDevToolsWindow(body, tab: id) }
+            if let dev = devTools[id], browsers.devToolsDockedState[id] ?? true {
+                positionDevToolsWindow(body, tab: id)
+                let room = browsers.devToolsPlaceholders[id]?.pageRect(in: body)
+                EmbeddedDevTools.placeHandle(room.flatMap { DevToolsHandle.split(room: $0, frontend: body) }, over: dev, area: body,
+                                             browser: browsers.runtime(for: id)?.browser)
+            }
             if w.frame != target { w.setFrame(target, display: live) }
             updatePageCorners(w, page: page, body: body)
             // A switch can show the page before its card exists; the card is laid out by now.
@@ -702,8 +706,7 @@ extension MainWindowController {
               browsers.devToolsDockedState[tab] ?? true,
               let p = browsers.devToolsPlaceholders[tab] else { return body }
         let room = p.pageRect(in: body)
-        // Beside Arc's handle on the engine (#1762), as EmbeddedDevTools lays the page out.
-        guard EmbeddedDevTools.applies(to: browsers.runtime(for: tab)?.browser) else { return room }
+        // Beside Arc's handle (#1762), as EmbeddedDevTools lays the page out in its card, and over its own window on CEF.
         return DevToolsHandle.split(room: room, frontend: body)?.page ?? room
     }
 
@@ -805,11 +808,7 @@ extension MainWindowController {
 
     /// Chromium lays its frameless window's content view out below a 22 pt title bar
     /// that Cra hides, leaving a blank band over the page; make it fill the window.
-    private func fillContentView(_ w: NSWindow) {
-        guard let cv = w.contentView else { return }
-        let full = NSRect(origin: .zero, size: w.frame.size)
-        if cv.frame != full { cv.frame = full }
-    }
+    private func fillContentView(_ w: NSWindow) { ChromiumOwnWindow.fit(w) }
 
     /// Shows the visible tabs' DevTools windows (each split pane keeps its own) and hides
     /// the other tabs'. Chrome-style pages get Chrome's dockable frontend: its window spans the
@@ -1191,7 +1190,9 @@ extension MainWindowController {
             return
         }
         window.removeChildWindow(w)
+        EmbeddedDevTools.placeHandle(nil, over: w, area: .zero, browser: nil)
         DevToolsWindowChrome.undock(w, over: window, pageURL: browsers.runtime(for: tab)?.browser.currentURL)
+        ChromiumOwnWindow.fit(w)
         setDevToolsTitleBarInset(w, tab: tab)
         w.makeKeyAndOrderFront(nil)
     }

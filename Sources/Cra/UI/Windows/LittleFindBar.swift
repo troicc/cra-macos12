@@ -104,8 +104,8 @@ final class LittleFindBar {
         if refocus, hadKeys, let window = window() {
             if wasKey { window.makeKey() }
             if let b = browser() {
-                if let host = b.hostWindow, host.hangs(on: window) { host.makeKey() }
-                else if let render = EmbeddedPages.renderView(in: b.containerView) { window.makeFirstResponder(render) }
+                if let host = b.hostWindow, host.hangs(on: window), !EmbeddedPages.isHost(host) { host.makeKey() }
+                else if let render = EmbeddedPages.renderView(in: b.pageInputView) { window.makeFirstResponder(render) }
                 b.setFocused(true)
             }
         }

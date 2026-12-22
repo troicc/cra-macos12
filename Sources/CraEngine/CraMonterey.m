@@ -51,8 +51,11 @@ static BOOL CraHasNewDefault(Class cls) {
     if (!known) known = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
     const void *hit = NULL;
     if (!CFDictionaryGetValueIfPresent(known, (__bridge const void *)cls, &hit)) {
-        BOOL own = cls == NSView.class;
-        for (Class c = cls; !own && c && c != NSView.class; c = class_getSuperclass(c)) {
+        BOOL own = cls == NSView.class, scrolls = NO;
+        // Clipping is the job of whatever scrolls, on every macOS.
+        for (Class s in @[NSScrollView.class, NSClipView.class, NSTableView.class, NSCollectionView.class, NSTextView.class])
+            scrolls = scrolls || [cls isSubclassOfClass:s];
+        for (Class c = cls; !own && !scrolls && c && c != NSView.class; c = class_getSuperclass(c)) {
             if (strstr(class_getName(c), "NSHostingView")) { own = YES; break; }
             // A class made at run time (a Swift generic, KVO's) has no image: its superclass says.
             const char *image = class_getImageName(c);
@@ -75,6 +78,25 @@ static void CraSetClips(NSView *self, SEL _cmd, BOOL clips) {
     self.layer.masksToBounds = clips;
 }
 
+/// A shadow set on a view's own layer (layer.shadowOpacity): AppKit 12 sets it back to 0 as the view joins a window and at
+/// every change of appearance, unless the view has an NSShadow, so menus, preview cards and the tab switcher had none. Cra's
+/// views keep theirs. `shadow = nil` still takes it off: that goes through -_updateLayerShadowFromView, whole.
+static int gShadowAsked;
+static void (*gShadowFromView)(NSView *, SEL);
+static void CraShadowFromView(NSView *self, SEL _cmd) {
+    BOOL masks = self.layer.masksToBounds;
+    gShadowAsked++;
+    gShadowFromView(self, _cmd);
+    gShadowAsked--;
+    // With the shadow gone AppKit turns the clipping on again here by itself.
+    if (CraHasNewDefault(object_getClass(self))) self.layer.masksToBounds = masks;
+}
+static void (*gShadowColorFromView)(NSView *, SEL);
+static void CraShadowColorFromView(NSView *self, SEL _cmd) {
+    if (!gShadowAsked && !self.shadow && CraHasNewDefault(object_getClass(self))) return;
+    gShadowColorFromView(self, _cmd);
+}
+
 static IMP Replace(Class cls, SEL sel, IMP with) {
     Method m = class_getInstanceMethod(cls, sel);
     return m ? method_setImplementation(m, with) : NULL;
@@ -92,6 +114,11 @@ static IMP Replace(Class cls, SEL sel, IMP with) {
         if ([NSView instancesRespondToSelector:clips] && [NSView instancesRespondToSelector:setClips]) {
             gClips = (void *)Replace(NSView.class, clips, (IMP)CraClips);
             gSetClips = (void *)Replace(NSView.class, setClips, (IMP)CraSetClips);
+        }
+        SEL shadow = NSSelectorFromString(@"_updateLayerShadowFromView"), color = NSSelectorFromString(@"_updateLayerShadowColorFromView");
+        if (class_getInstanceMethod(NSView.class, shadow) && class_getInstanceMethod(NSView.class, color)) {
+            gShadowFromView = (void *)Replace(NSView.class, shadow, (IMP)CraShadowFromView);
+            gShadowColorFromView = (void *)Replace(NSView.class, color, (IMP)CraShadowColorFromView);
         }
         gSetOrigin = (void *)Replace(NSView.class, @selector(setFrameOrigin:), (IMP)CraSetOrigin);
         gSetSize = (void *)Replace(NSView.class, @selector(setFrameSize:), (IMP)CraSetSize);

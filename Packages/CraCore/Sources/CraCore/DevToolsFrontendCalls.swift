@@ -25,9 +25,13 @@ public struct DevToolsFrontendCalls: Equatable, Sendable {
     /// The panels a command shows.
     public static let panels: Set<String> = ["console", "network", "elements"]
 
+    /// The frontend's own module. By its whole address: a script the CEF bridge runs has about:blank for its base, and a
+    /// relative import fails there (Chromium 150). The Chromium engine takes both.
+    public static let legacyModule = "import(new URL('./ui/legacy/legacy.js',location.href).href)"
+
     /// Turns the element picker on, and leaves it on when it already is; the frontend registers the action a moment
     /// after its first panel, so it waits for it (5 s at most).
-    public static let armPicker = "(function(){var n=0;function arm(){import('./ui/legacy/legacy.js').then(function(UI){"
+    public static let armPicker = "(function(){var n=0;function arm(){" + legacyModule + ".then(function(UI){"
         + "var r=UI.ActionRegistry.ActionRegistry.instance();if(!r.hasAction('elements.toggle-element-search')){"
         + "if(++n<50)setTimeout(arm,100);return;}var a=r.getAction('elements.toggle-element-search');"
         + "if(!a.toggled())a.execute();});}arm();})();"

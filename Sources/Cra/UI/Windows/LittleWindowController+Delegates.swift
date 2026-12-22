@@ -26,7 +26,7 @@ extension LittleWindowController {
             b.endCaptureFreeze()
             b.containerView.isHidden = true
             // Its DevTools close with the page, an undocked window of theirs too.
-            for w in pageWindows { sender.removeChildWindow(w); w.orderOut(nil) }
+            for w in hungPageWindows { sender.removeChildWindow(w); w.orderOut(nil) }
             b.close()  // -browserDidClose: drops the controller
         }
         return true
@@ -358,6 +358,8 @@ extension LittleWindowController {
             peekParent?.syncPeekAddress()
         }
         if committed {
+            // Chromium may not have made the page's views yet when its window came (embedPage).
+            if browser === self.browser, let host = browser.hostWindow, !EmbeddedPages.isHost(host) { layoutPageWindows() }
             browser.mainDocumentCommitted()
             if browser === self.browser { stripColor.committed() }
             pageStyle.committed(browser, settings: pageStyleSettings)

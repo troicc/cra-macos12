@@ -57,8 +57,10 @@ enum DevToolsWindowChrome {
     static func titleBarInsetScript(for w: NSWindow?) -> String {
         let inset = w.map { max(0, $0.frame.height - $0.contentLayoutRect.height) } ?? 0
         let css = inset > 0 ? "body{margin-top:\(Int(inset))px!important;height:calc(100% - \(Int(inset))px)!important}" : ""
-        return "(function(){var s=document.getElementById('cra-titlebar-inset');"
+        // The frontend says where the page goes only as it is laid out: without the resize, docked again, the page kept the
+        // place it had under the title bar, 28 pt down.
+        return "(function(){var s=document.getElementById('cra-titlebar-inset'),c='\(css)';if(!s&&!c)return;"
             + "if(!s){s=document.createElement('style');s.id='cra-titlebar-inset';document.head.appendChild(s);}"
-            + "s.textContent='\(css)';})();"
+            + "if(s.textContent===c)return;s.textContent=c;window.dispatchEvent(new Event('resize'));})();"
     }
 }

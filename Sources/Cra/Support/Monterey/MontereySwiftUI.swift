@@ -182,7 +182,8 @@ struct Spring: Hashable, Sendable {
     /// Until it stays within a thousandth of the target.
     var settlingDuration: Double {
         let slowest = ratio <= 1 ? ratio * omega : ratio * omega - omega * (ratio * ratio - 1).squareRoot()
-        return min(10, 6.9 / slowest)
+        // A critically damped one comes in slower than its rate alone says.
+        return min(10, (abs(ratio - 1) < 0.05 ? 9.3 : 6.9) / slowest)
     }
 }
 

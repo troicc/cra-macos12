@@ -99,7 +99,7 @@ extension BrowserManager {
             // Each part is written as it comes, so the top of the page reads translated while the rest is still
             // being translated (#1311); the end writes them all once more, in case a part's write was lost.
             var parts = 0
-            OnDeviceTranslator.translate(texts, from: source, to: target, in: rt.browser.containerView.window?.contentView,
+            OnDeviceTranslator.translate(texts, from: source, to: target, in: rt.browser.pageInputView.window?.contentView,
                                          progress: { [weak self, weak rt] part in
                 guard let self, let rt, current() else { return }
                 parts += 1

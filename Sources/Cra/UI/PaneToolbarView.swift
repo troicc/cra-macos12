@@ -744,6 +744,45 @@ final class PaneToolbarView: NSView {
         needsLayout = true
     }
 
+    /// Hides what the developer bar has no room for (DeveloperBarRoom) and takes it out of `trailing` and `group`; `end` is
+    /// where the bar's trailing group ends.
+    private func fitDeveloperBar(_ trailing: inout [NSView], _ group: inout [NSView], pins: [NSView], end: CGFloat,
+                                 widthOf: (NSView) -> CGFloat) {
+        let box: CGFloat = 28
+        let extras = ["blockedPopups", "translate", "reader"].compactMap { buttons[$0] }.filter { b in trailing.contains { $0 === b } }
+        let toggles = trailing.contains { $0 === buttons["toggle"] }
+        // The address runs from 8 pt after the left group to 7 pt before Copy Link: its width with every button shown.
+        let leftWidth: CGFloat = left.reduce(0) { $0 + widthOf($1) }
+        let lead: CGFloat = 8 + (left.isEmpty ? 0 : 2.5 + leftWidth + 6)
+        let trailingWidth: CGFloat = trailing.reduce(0) { $0 + widthOf($1) }
+        let after: CGFloat = trailingWidth + (trailing.isEmpty ? 0 : 16)
+        var tools: CGFloat = 0
+        for v in group { tools += v === devDivider ? 28 : v === devSecondDivider ? 17 : widthOf(v) }
+        var parts: [(part: DeveloperBarRoom.Part, width: CGFloat)] = pins.indices.map { (part: DeveloperBarRoom.Part.pin($0), width: box) }
+        parts.append((.captures, 2 * box + 17))
+        if buttons["split"] != nil { parts.append((.split, box)) }
+        parts.append((.network, box))
+        parts.append((.extensions, box * CGFloat(1 + extras.count) + (toggles ? 0 : 16)))
+        parts.append((.inspect, box))
+        parts.append((.copy, box + 28))
+        parts.append((.console, box))
+        let room: CGFloat = end - after - tools - 7 - lead
+        let gone = Set(DeveloperBarRoom.hidden(room: room, needed: urlButton.idealWidth, parts: parts))
+        for (i, pin) in pins.enumerated() { pin.isHidden = gone.contains(.pin(i)) }
+        let owners: [(DeveloperBarRoom.Part, [String])] = [
+            (.captures, ["captureWindow", "capture"]), (.split, ["split"]), (.network, ["network"]),
+            (.extensions, ["extensions", "blockedPopups", "translate", "reader"]),
+            (.inspect, ["inspect"]), (.copy, ["copy"]), (.console, ["console"])]
+        for (part, keys) in owners { for key in keys { buttons[key]?.isHidden = gone.contains(part) } }
+        // A rule stands only between two groups that both show.
+        let captures = !gone.contains(.captures), panels = !gone.isSuperset(of: [.console, .network, .inspect])
+        devDivider.isHidden = gone.contains(.copy) || !(captures || panels)
+        devSecondDivider.isHidden = !(captures && panels)
+        trailing.removeAll { $0.isHidden }
+        group.removeAll { $0.isHidden }
+        devTrailingDivider.isHidden = trailing.isEmpty || !group.contains { $0 is ToolbarGlyphButton }
+    }
+
     override func layout() {
         super.layout()
         let h = bounds.height, w = bounds.width
@@ -826,6 +865,12 @@ final class PaneToolbarView: NSView {
         settings?.isHidden = plan.hidesSettings
         let dropped: [NSView] = Array(pins.prefix(plan.hiddenPins)) + (plan.hidesSettings ? settings.map { [$0] } ?? [] : [])
         trailing.removeAll { v in dropped.contains { $0 === v } }
+        if devGroup.isEmpty {
+            // Shared with the developer bar, which may have hidden it.
+            buttons["split"]?.isHidden = false
+        } else {
+            fitDeveloperBar(&trailing, &devGroup, pins: pins, end: rx, widthOf: widthOf)
+        }
         // Left group: icons edge to edge, the first (toggle or ←) centred 21 pt from the card edge (Arc 1.171).
         var x: CGFloat = m.kind == .emptyPane ? 1 : 2.5
         let shownLeft = left.filter { !(plan.hidesReload && $0 === reload) }
@@ -1218,7 +1263,8 @@ final class ToolbarGlyphButton: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { takesClickFromChildWindow }
     /// The button takes its clicks itself: AppKit asks the hit view about the first click, and
     /// that was the glyph's image view.
-    override func hitTest(_ point: NSPoint) -> NSView? { frame.contains(point) ? self : nil }
+    /// A superview asks a hidden view too: a button the bar had no room for took the clicks on what is drawn in its place.
+    override func hitTest(_ point: NSPoint) -> NSView? { !isHidden && frame.contains(point) ? self : nil }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -1479,7 +1525,7 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
     /// Clicks land on the button, not its label (AppKit asks the hit view about the first click);
     /// the address field takes its own while editing.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard frame.contains(point) else { return nil }
+        guard !isHidden, frame.contains(point) else { return nil }
         return field == nil ? self : super.hitTest(point)
     }
 
@@ -1594,9 +1640,13 @@ final class ToolbarURLButton: NSView, NSTextFieldDelegate {
         siteFill.frame = NSRect(x: pad + iconW / 2 - box / 2, y: (h - box) / 2, width: box, height: box)
         let lh = label.intrinsicContentSize.height
         let lx = pad + iconW + gap
-        label.frame = NSRect(x: lx - SidebarText.inset, y: (h - lh) / 2 + (developer ? 2 : 0), width: max(0, bounds.width - lx - pad) + 2 * SidebarText.inset, height: lh)
+        label.frame = NSRect(x: lx - SidebarText.inset, y: (h - lh) / 2 + (developer ? Self.urlDrop : 0), width: max(0, bounds.width - lx - pad) + 2 * SidebarText.inset, height: lh)
         field?.frame = fieldFrame
     }
+
+    /// How far the developer bar's Inconsolata sits below the middle of its box: 2 pt where the label puts it that much
+    /// too high, none on macOS 12, which centres it.
+    private static let urlDrop: CGFloat = { if #available(macOS 13, *) { return 2 }; return 0 }()
 
     var isEditing: Bool { field != nil }
     /// The text in the address field while it is edited in place.

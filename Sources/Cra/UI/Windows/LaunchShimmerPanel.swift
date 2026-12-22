@@ -44,6 +44,7 @@ final class LaunchShimmerPanel {
         view.wantsLayer = true
         view.layer?.masksToBounds = true
         view.layer?.cornerRadius = window.styleMask.contains(.fullScreen) ? 0 : LittleWindow.cornerRadius(of: window)
+        view.layer?.cornerCurve = .continuous
         panel.contentView = view
         let white = NSColor.white
         band.colors = [white.withAlphaComponent(0).cgColor, white.withAlphaComponent(LaunchShimmer.peakWhite).cgColor,

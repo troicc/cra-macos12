@@ -43,7 +43,7 @@ extension LittleWindowController {
 
     /// Whether the bar floats over the page now: the switch is on and the page is this window's own view.
     func syncFloatingBar() {
-        let devToolsOpen = devToolsView != nil, pageInOwnWindow = browser?.hostWindow != nil
+        let devToolsOpen = devToolsView != nil, pageInOwnWindow = browser?.hostWindow.map { !EmbeddedPages.isHost($0) } ?? false
         let floats = isPeek
             ? ToolbarAutoHide.peekFloats(enabled: store.settings.autoHidePeekToolbar, hasBar: !shell.hidesBar, pageFullscreen: pageFullscreen,
                                          devToolsOpen: devToolsOpen, pageInOwnWindow: pageInOwnWindow)
@@ -258,7 +258,7 @@ extension LittleWindowController {
         let responder = window.firstResponder as? NSView
         let holder = EmbeddedDevTools.holder(of: browser?.devToolsWindow).flatMap { window.holds($0) ? $0 : nil }
         let focus = holder.flatMap { h in responder.map { $0.isDescendant(of: h) } } == true ? "devtools"
-            : browser.flatMap { b in responder.map { $0.isDescendant(of: b.containerView) } } == true ? "page" : "other"
+            : browser.flatMap { b in responder.map { $0.isDescendant(of: b.pageInputView) } } == true ? "page" : "other"
         return out + " pageFills=\(same(page, area) ? 1 : 0)" + String(format: " area=%.0fx%.0f", area.width, area.height)
             + " focus=\(focus) panel=\(devTools.panel ?? "-")"
     }
@@ -289,7 +289,7 @@ extension LittleWindowController {
         let grower = ReduceMotion.isOn ? nil : LittleWindowGrower(window: window, pointer: NSEvent.mouseLocation)
         // A Chrome page window is a window of its own, which the growing one's transform doesn't draw smaller: it
         // waits until the end.
-        let host = grower == nil ? nil : browser?.hostWindow.flatMap { $0.parent === window ? $0 : nil }
+        let host = grower == nil ? nil : browser?.hostWindow.flatMap { $0.parent === window && !EmbeddedPages.isHost($0) ? $0 : nil }
         host?.alphaValue = 0   // orderOut would detach the child
         window.makeKeyAndOrderFront(nil)
         opened = (window.frame.size, grower?.shrink() == true ? LittleWindowGrowth.firstScale : 1)

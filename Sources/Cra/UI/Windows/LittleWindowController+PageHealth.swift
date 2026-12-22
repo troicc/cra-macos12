@@ -44,7 +44,7 @@ extension LittleWindowController {
     /// The page's view in this window: Chromium's, or the container for a page that hasn't made one yet.
     private var pageView: NSView? {
         guard let browser else { return nil }
-        return EmbeddedPages.webContentsView(in: browser.containerView) ?? browser.containerView
+        return EmbeddedPages.webContentsView(in: browser.pageInputView) ?? browser.pageInputView
     }
 
     /// What LittlePageHealth judges, read from the window, the window server and the page (PageProbe).

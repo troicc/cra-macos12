@@ -95,7 +95,7 @@ final class BoostPageTools {
             item.isEnabled = action.isEnabled(for: pick)
             menu.addItem(item)
         }
-        let view = b.containerView
+        let view = b.pageInputView
         let p = pick.point(inViewWidth: view.bounds.width)
         menu.popUp(positioning: nil, at: NSPoint(x: p.x, y: view.isFlipped ? p.y : view.bounds.height - p.y), in: view)
     }

@@ -128,7 +128,7 @@ enum AppLinkPrompt {
                 let blockedScheme = AppLinks.agentBlockedScheme(for: url) ?? "cra:"
                 CraLog.note("agent page \(page) blocked boost link \(blockedScheme)")
                 MCPPage.noteBlocker(MCPBlocker(kind: .externalApp, state: .blocked, scheme: blockedScheme), for: browser)
-            } else if userGesture { BoostInstall.offer(url, over: browser.containerView.window, from: page) }
+            } else if userGesture { BoostInstall.offer(url, over: browser.pageInputView.window, from: page) }
             else { CraLog.note("page \(page) can't offer a boost (no click)") }
             return true
         }
@@ -139,7 +139,7 @@ enum AppLinkPrompt {
                 let blockedScheme = AppLinks.agentBlockedScheme(for: url) ?? "cra:"
                 CraLog.note("agent page \(page) blocked easel link \(blockedScheme)")
                 MCPPage.noteBlocker(MCPBlocker(kind: .externalApp, state: .blocked, scheme: blockedScheme), for: browser)
-            } else if userGesture { EaselShare.offer(url, over: browser.containerView.window, from: page) }
+            } else if userGesture { EaselShare.offer(url, over: browser.pageInputView.window, from: page) }
             else { CraLog.note("page \(page) can't offer an easel (no click)") }
             return true
         }
@@ -190,7 +190,7 @@ enum AppLinkPrompt {
             return true
         }
         // One question at a time: a page asking again while it is up gets nothing.
-        guard let window = browser.containerView.window, window.attachedSheet == nil else {
+        guard let window = browser.pageInputView.window, window.attachedSheet == nil else {
             CraLog.note("page \(page) asks for \(name) again, already asking")
             return true
         }
