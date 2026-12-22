@@ -11,6 +11,42 @@ import FoundationModels
 /// to:", Arc's SidebarBanner) with a way back; reverting says "Download name reverted!" in Cra's toast.
 @MainActor @Perceptible
 final class TidyDownloadsService {
+    /// The card on screen, if any.
+    private(set) var card: Rename?
+
+    /// Only downloads still running keep source context; inference owns its bounded snapshot.
+    @PerceptionIgnored private var sources: [Key: Source] = [:]
+
+    @PerceptionIgnored private var requests: [Key: Request] = [:]
+
+    private let moveFile: MoveFile
+
+    @PerceptionIgnored private var reverting: UUID?
+
+    private let modelAvailable: @MainActor () -> Bool
+
+    private let generate: @MainActor (TidyDownloads.Request) async -> String?
+
+    init(modelAvailable: @escaping @MainActor () -> Bool = { TidyTabsService.shared.currentModelAvailable },
+         generate: @escaping @MainActor (TidyDownloads.Request) async -> String? = { await TidyDownloadsService.ask($0) },
+         moveFile: @escaping MoveFile = { await TidyDownloadFiles.shared.move(from: $0, name: $1, identity: $2, eligible: $3) }) {
+        self.moveFile = moveFile
+        self.modelAvailable = modelAvailable
+        self.generate = generate
+    }
+
+    deinit {
+        for request in requests.values { request.task?.cancel() }
+        dismissal?.cancel()
+    }
+
+    /// When the card goes by itself, and the timer that takes it.
+    @PerceptionIgnored private var dismissAt = Date.distantFuture
+
+    @PerceptionIgnored private var dismissal: Task<Void, Never>?
+}
+
+extension TidyDownloadsService {
     static let shared = TidyDownloadsService()
 
     /// A rename the card shows: the file's path before and after, and the window it downloaded in.
@@ -25,9 +61,6 @@ final class TidyDownloadsService {
         var oldName: String { (oldPath as NSString).lastPathComponent }
         var newName: String { (newPath as NSString).lastPathComponent }
     }
-
-    /// The card on screen, if any.
-    private(set) var card: Rename?
 
     /// Arc 1.171 (27 Oct 2026): the card leaves 8 s after it comes in.
     static let cardShown: TimeInterval = 8
@@ -49,27 +82,7 @@ final class TidyDownloadsService {
         let snapshot: TidyDownloads.Source
     }
 
-    /// Only downloads still running keep source context; inference owns its bounded snapshot.
-    @PerceptionIgnored private var sources: [Key: Source] = [:]
-    @PerceptionIgnored private var requests: [Key: Request] = [:]
     typealias MoveFile = @Sendable (String, String, TidyDownloadFiles.Identity?, @escaping @MainActor @Sendable () -> Bool) async -> TidyDownloadFiles.Move?
-    private let moveFile: MoveFile
-    @PerceptionIgnored private var reverting: UUID?
-    private let modelAvailable: @MainActor () -> Bool
-    private let generate: @MainActor (TidyDownloads.Request) async -> String?
-
-    init(modelAvailable: @escaping @MainActor () -> Bool = { TidyTabsService.shared.currentModelAvailable },
-         generate: @escaping @MainActor (TidyDownloads.Request) async -> String? = { await TidyDownloadsService.ask($0) },
-         moveFile: @escaping MoveFile = { await TidyDownloadFiles.shared.move(from: $0, name: $1, identity: $2, eligible: $3) }) {
-        self.moveFile = moveFile
-        self.modelAvailable = modelAvailable
-        self.generate = generate
-    }
-
-    deinit {
-        for request in requests.values { request.task?.cancel() }
-        dismissal?.cancel()
-    }
 
     /// Called only for a running download. Terminal notifications must not recapture a source.
     func noteSource(_ id: UInt32, window: UUID, tabID: UUID, tab: TabData, referrer: TabData?) {
@@ -91,7 +104,7 @@ final class TidyDownloadsService {
     }
 
     /// Reserving a path is synchronous even if its writer has not started or finished yet.
-    /// The actor task is a barrier before the caller may give that path to CEF/WebKit.
+    /// The actor task is a barrier before the caller may give that path to Chromium/WebKit.
     func prepareDestination(_ path: String, replacing: Bool,
                             removeExisting: @escaping TidyDownloadFiles.RemoveExisting = { try TidyDownloadFiles.trash($0) }) -> Task<Bool, Never> {
         invalidate(path: path)
@@ -183,9 +196,6 @@ final class TidyDownloadsService {
         return request.task
     }
 
-    /// When the card goes by itself, and the timer that takes it.
-    @PerceptionIgnored private var dismissAt = Date.distantFuture
-    @PerceptionIgnored private var dismissal: Task<Void, Never>?
     /// After the pointer leaves, the card stays at least this long (Victor, 5 Nov 2026: it went while
     /// he was deciding whether to revert; Arc's hover behaviour wasn't seen).
     static let afterHover: TimeInterval = 3

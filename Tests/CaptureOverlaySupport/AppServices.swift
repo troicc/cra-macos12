@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 
 @MainActor
 final class MainWindowController: NSWindowController {
@@ -10,7 +10,27 @@ final class MainWindowController: NSWindowController {
     /// Where the last capture came from (page points, the page's size): an easel keeps it.
     var capturedFrom: (rect: CGRect, page: CGSize)?
 
-    func showToast(_ text: String) {}
+    var toasts: [String] = []
+    func showToast(_ text: String) { toasts.append(text) }
+
+    /// What the capture menu's Copy, Save… and Send via iMessage… ran (#2154): the action, and for Save… and Messages
+    /// the call that gives the keys back, which the test makes when it likes.
+    var captureActions: [CaptureOverlay.Action] = []
+    var copiedCaptures: [Data] = []
+    var awayDone: (() -> Void)?
+    var sheetWindow: NSWindow?
+    /// The checks before #2154 read Copy's PNG from onCaptureFinished, when Copy still ended the capture; it hears it here.
+    func copyCaptureImage(_ png: Data) {
+        captureActions.append(.copy)
+        copiedCaptures.append(png)
+        onCaptureFinished?(.copy, png)
+    }
+    func saveCapture(_ png: Data, over window: NSWindow? = nil, done: @escaping () -> Void = {}) {
+        captureActions.append(.save); sheetWindow = window; awayDone = done
+    }
+    func sendCaptureViaMessages(_ png: Data, in peek: LittleWindowController? = nil, from window: NSWindow? = nil, done: @escaping () -> Void = {}) {
+        captureActions.append(.message); sheetWindow = window; awayDone = done
+    }
 
     func captureFinished(_ action: CaptureOverlay.Action?, _ png: Data?, in peek: LittleWindowController? = nil,
                          from: (browser: CraBrowser, rect: CGRect, page: CGSize)? = nil) {
@@ -24,11 +44,16 @@ final class MainWindowController: NSWindowController {
 final class LittleWindowController: NSWindowController {
     var browser: CraBrowser?
     weak var peekParent: MainWindowController?
+    weak var captureHost: MainWindowController?
+    weak var activeCaptureHost: MainWindowController?
     var isPeek = true
+    var isCard = false
+    var hasPage = true
     var isParked = false
     var closingPeek = false
 
-    func showToast(_ text: String) {}
+    var toasts: [String] = []
+    func showToast(_ text: String) { toasts.append(text) }
 }
 
 @MainActor
@@ -46,4 +71,10 @@ final class TabRuntime {
 
 enum EmbeddedPages {
     static func pageViews(of window: NSWindow) -> [NSView]? { window.contentView?.subviews }
+}
+
+/// The app's appearance (Theme.swift's), set by the checks.
+final class SystemAppearance: @unchecked Sendable {
+    static let shared = SystemAppearance()
+    var isDark = true
 }

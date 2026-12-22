@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 
 /// The agent's cursor over its tab (AgentCursor): told where the pointer goes and when it presses.
 /// While the user is on the tab (isWatched), the pointer glides slowly enough to follow and rests
@@ -25,17 +25,25 @@ final class MCPInput {
     private let browser: CraBrowser
     private let canContinue: () -> Bool
     private let reference: (node: Int, document: String)?
+    private let targetReference: (node: Int, document: String)?
     private let discardUploads: (([String]) -> Void)?
     private let stageUploads: (([String]) async throws -> [String])?
     private let group = "cra-input-" + UUID().uuidString
     private var object: String?
     private var node: String?
     private var loader = ""
+    private var preparedInspection: [String: Any]?
     private var expired = false
     private var dispatched = false
+    private var observed: MCPInputOutcome?
+    private typealias TargetFailure = MCPInputOutcome.TargetFailure
+    private var targetFailure: TargetFailure?
+    private var errorCode: MCPError.Code?
     private var dragIntercepted = false
+    private var choosersIntercepted = false
     private var mouseDown = false
     private var heldKey: [String: Any]?
+    private(set) var touched: (node: Int, document: String, value: String)?
     private(set) var position: CGPoint
     /// The cursor the user may be watching; `watching` is read once a call.
     var pointer: MCPPointerWatcher?
@@ -45,13 +53,15 @@ final class MCPInput {
     private var button = "left"
     private var clickCount = 1
     private var mouseModifiers = 0
+    private var pressHandled = false
     /// Image pixels per CSS pixel of the tab's last screenshot (x/y arguments use them).
     private let screenshotScale: Double
 
-    init(browser: CraBrowser, position: CGPoint, reference: (node: Int, document: String)? = nil, screenshotScale: Double = 1,
+    init(browser: CraBrowser, position: CGPoint, reference: (node: Int, document: String)? = nil, targetReference: (node: Int, document: String)? = nil, screenshotScale: Double = 1,
          stageUploads: (([String]) async throws -> [String])? = nil, discardUploads: (([String]) -> Void)? = nil, canContinue: @escaping () -> Bool) {
         self.browser = browser
         self.reference = reference
+        self.targetReference = targetReference
         self.screenshotScale = screenshotScale
         self.stageUploads = stageUploads
         self.discardUploads = discardUploads
@@ -74,7 +84,9 @@ final class MCPInput {
         if name == "page_click" { mouseModifiers = (arguments["modifiers"] as? String).flatMap(MCPProtocol.modifierFlags) ?? 0 }
         let result: [String: Any]
         do {
-            if let x = (arguments["x"] as? NSNumber)?.doubleValue, let y = (arguments["y"] as? NSNumber)?.doubleValue {
+            if name == "page_drag", let points = MCPProtocol.dragPath(arguments["path"]) {
+                result = try await stroke(points.map { CGPoint(x: $0.x / screenshotScale, y: $0.y / screenshotScale) })
+            } else if let x = (arguments["x"] as? NSNumber)?.doubleValue, let y = (arguments["y"] as? NSNumber)?.doubleValue {
                 result = try await atPoint(name, CGPoint(x: x / screenshotScale, y: y / screenshotScale), arguments: arguments)
             } else if name == "page_scroll", arguments["ref"] == nil, arguments["selector"] == nil {
                 let metrics = try await call("Page.getLayoutMetrics")
@@ -83,14 +95,17 @@ final class MCPInput {
                 result = try await atPoint(name, middle, arguments: arguments)
             } else {
                 do {
-                    try await prepare(selector: arguments["selector"] as? String, scroll: name != "page_upload")
+                    let editing = name == "page_fill" || name == "page_type"
+                    try await prepare(selector: arguments["selector"] as? String, scroll: name != "page_upload", editing: editing)
                     result = try await onTarget(name, arguments: arguments)
                 } catch is OutsideDocument {
                     await cleanup()
                     if name == "page_upload" {
                         // A file input has no point to click: find the ref's same-site frame instead.
                         try await prepareInChildFrame()
-                        result = try await upload(arguments["paths"] as! [String])
+                        result = try await upload(arguments["paths"] as! [String], inFrame: true)
+                    } else if name == "page_drag" {
+                        throw Failure(message: "page_drag needs a ref or selector of the main document.")
                     } else {
                         result = try await atPoint(name, try await referencePoint(), arguments: arguments)
                     }
@@ -102,6 +117,8 @@ final class MCPInput {
                 result = content(["status": "dialog_opened", "dialog": dialog,
                                   "next": "The page opened a JavaScript dialog and waits for it. Answer it with page_dialog."])
             } else {
+                targetFailure = error as? TargetFailure
+                errorCode = (error as? MCPCDP.Failure)?.code
                 let suffix = dispatched ? " Input may be partial; inspect the page before retrying." : " No input was sent."
                 result = MCPProtocol.content(error.localizedDescription + suffix, failed: true)
             }
@@ -113,13 +130,36 @@ final class MCPInput {
     /// Input on an element of the main document (or the focused one), checked before and after.
     private func onTarget(_ name: String, arguments: [String: Any]) async throws -> [String: Any] {
         if name == "page_upload" { return try await upload(arguments["paths"] as! [String]) }
-        if name == "page_drag" { return try await drag(to: arguments["targetSelector"] as! String) }
+        if name == "page_drag" { return try await drag(to: arguments["targetSelector"] as? String) }
         let editing = name == "page_fill" || name == "page_type"
-        let initial = try await inspect(editing: editing)
+        let initial: [String: Any]
+        if let pre = preparedInspection {
+            preparedInspection = nil
+            initial = pre
+        } else {
+            initial = try await inspect(editing: editing)
+        }
         if initial["kind"] as? String == "frame", let src = initial["src"] as? String, !src.isEmpty, !Self.isWeb(src) { throw Self.notWeb }
+        if ["page_click", "page_type"].contains(name),
+           arguments["ref"] != nil || arguments["selector"] != nil,
+           MCPFieldReadback.qualifies(kind: initial["kind"] as? String ?? "", inputType: initial["inputType"] as? String ?? ""),
+           !MCPFieldReadback.browserFillable(autocomplete: initial["autocomplete"] as? String ?? "", autofilled: initial["autofilled"] as? Bool == true) {
+            let identity: Int?
+            if let reference { identity = reference.node }
+            else {
+                let nodeID = try await ensureNode()
+                let described = try? await call("DOM.describeNode", ["objectId": nodeID])
+                identity = (described?["node"] as? [String: Any])?["backendNodeId"] as? Int
+            }
+            if let identity { touched = (identity, loader, initial["value"] as? String ?? "") }
+        }
         if name == "page_hover" || name == "page_scroll" {
             // A hovered element may grow or move (a menu opens): that's the point of hovering.
-            try await move(editing: false, settle: false)
+            let initialHit = MCPInputPlan.canReusePreparedHitPoint(
+                hasHitPoint: initial["hasHitPoint"] as? Bool == true,
+                covered: initial["covered"] as? Bool == true
+            ) ? initial : nil
+            try await move(editing: false, settle: false, initial: initialHit)
             if name == "page_scroll" {
                 try await wheel(dx: arguments["dx"] as? Int ?? 0, dy: arguments["dy"] as? Int ?? 0)
                 let observed = try await function("function(){return this.counts.wheel || 0}")
@@ -136,8 +176,28 @@ final class MCPInput {
         if name == "page_press", clicked, initial["editable"] as? Bool != true {
             throw Failure(message: "An unfocused non-editable target would be activated by clicking. Use page_press without a target for current focus, or focus it explicitly first.")
         }
-        if clicked { try await click(editing: editing) }
-        if editing, clicked, try await followReplacement() { retargeted = true }
+        if clicked {
+            // Clicking can make Chromium fill a saved value before any agent keystrokes.
+            let pending = touched
+            touched = nil
+            let initialHit = MCPInputPlan.canReusePreparedHitPoint(
+                hasHitPoint: initial["hasHitPoint"] as? Bool == true,
+                covered: initial["covered"] as? Bool == true
+            ) ? initial : nil
+            try await click(editing: editing, initial: initialHit)
+            // A field the page replaced on focus can't be inspected again: no touch, and
+            // followReplacement below takes the input to its replacement.
+            if let pending, let after = try? await inspect(editing: editing) {
+                if after["value"] as? String == initial["value"] as? String,
+                   !MCPFieldReadback.browserFillable(autocomplete: after["autocomplete"] as? String ?? "", autofilled: after["autofilled"] as? Bool == true) {
+                    touched = pending
+                }
+            }
+        }
+        if editing, clicked, try await followReplacement() {
+            retargeted = true
+            touched = nil
+        }
         if name == "page_click" { return try await finish(.none) }
         if name == "page_press" {
             if !untargeted { _ = try await inspect(focused: true) }
@@ -148,7 +208,7 @@ final class MCPInput {
         // page_type and page_fill.
         let kind = initial["kind"] as? String ?? "none"
         var state = try await inspect(editing: true, focused: true)
-        if name == "page_type", clicked, kind != "frame" {
+        if name == "page_type", clicked || touched != nil, kind != "frame" {
             try await key(key: "End", code: "End", virtual: 35, modifiers: 4, commands: ["moveToEndOfDocument"])
             state = try await inspect(editing: true, focused: true)
         }
@@ -156,17 +216,20 @@ final class MCPInput {
         // In a one-line field a newline is the Enter key: "query\n" searches, as typing it would.
         let submits = text.contains("\n") && kind == "field" && state["multiline"] as? Bool != true
         if name == "page_fill" {
-            try await key(key: "a", code: "KeyA", virtual: 65, modifiers: 4, commands: ["selectAll"])
-            state = try await inspect(editing: true, focused: true)
-            if kind == "field" {
-                let count = (state["value"] as? String ?? "").utf16.count
-                if let selectionStart = state["start"] as? Int, selectionStart != 0 || state["end"] as? Int != count {
-                    throw Failure(message: "Chromium did not select the entire field. Nothing will be erased.")
+            let existingValue = state["value"] as? String ?? ""
+            if MCPInputPlan.needsClearBeforeFill(existingValue: existingValue) {
+                try await key(key: "a", code: "KeyA", virtual: 65, modifiers: 4, commands: ["selectAll"])
+                state = try await inspect(editing: true, focused: true)
+                if kind == "field" {
+                    let count = (state["value"] as? String ?? "").utf16.count
+                    if let selectionStart = state["start"] as? Int, selectionStart != 0 || state["end"] as? Int != count {
+                        throw Failure(message: "Chromium did not select the entire field. Nothing will be erased.")
+                    }
                 }
+                try await press("Backspace")
+                state = try await inspect(editing: true, focused: true)
+                guard (state["value"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure(message: "The field did not clear.") }
             }
-            try await press("Backspace")
-            state = try await inspect(editing: true, focused: true)
-            guard (state["value"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure(message: "The field did not clear.") }
         }
         if name == "page_type", kind == "field", !(state["start"] is Int), state["value"] as? String != "" {
             throw Failure(message: "This field does not expose its caret. Use page_fill to replace its content.")
@@ -212,9 +275,9 @@ final class MCPInput {
                            "month": "2026-11", "week": "2026-W45", "color": "#3b82f6", "range": "a number"]
             throw Failure(message: "A \(type) input takes \(formats[type] ?? "its own format"), not \"\(text.prefix(60))\". Nothing was changed.")
         }
-        guard let node else { throw Failure(message: "No target node.") }
+        let nodeID = try await ensureNode()
         dispatched = true
-        _ = try await call("DOM.focus", ["objectId": node])
+        _ = try await call("DOM.focus", ["objectId": nodeID])
         let response = try await function("""
         function(value) {
           const n = this.node, old = n.value;
@@ -331,6 +394,17 @@ final class MCPInput {
     }
 
     private func cdp() -> MCPCDP { MCPCDP(browser, canContinue: canContinue) }
+
+    /// Lazily resolves `this.node`'s remote `objectId` only when a CDP DOM method needs it.
+    private func ensureNode() async throws -> String {
+        if let node { return node }
+        let element = try await function("function(){return this.node}", value: false)
+        guard let resolved = (element["result"] as? [String: Any])?["objectId"] as? String else {
+            throw Failure(message: "No target node.")
+        }
+        node = resolved
+        return resolved
+    }
 
     /// Frames agents may act in: web pages, and the blank frames pages write into themselves.
     private static func isWeb(_ url: String) -> Bool {
@@ -452,7 +526,7 @@ final class MCPInput {
     }
 
     /// Locates the target in the main document, or with `frame` the ref's node in that child frame.
-    private func prepare(selector: String?, scroll: Bool = true, frame child: String? = nil) async throws {
+    private func prepare(selector: String?, scroll: Bool = true, frame child: String? = nil, editing: Bool = false) async throws {
         let tree = try await call("Page.getFrameTree")
         guard let frameTree = tree["frameTree"] as? [String: Any], let frame = frameTree["frame"] as? [String: Any],
               let frameID = frame["id"] as? String, let loaderID = frame["loaderId"] as? String else {
@@ -484,27 +558,39 @@ final class MCPInput {
           let active = document.activeElement;
           while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
           const matches = target ? [target] : selector ? document.querySelectorAll(selector) : [active || document.body];
-          if (matches.length !== 1) throw Error('Selector must match exactly one element; found ' + matches.length);
+          if (matches.length !== 1) {
+            // Return a primitive by value. Only a successful lookup needs a remote object.
+            const allowed = \(TargetFailure.tags), tags = [];
+            for (let i = 0; i < Math.min(matches.length, \(TargetFailure.candidateLimit)); ++i) {
+              const tag = matches[i].localName;
+              tags.push(allowed.includes(tag) ? tag : 'other');
+            }
+            return JSON.stringify({count: matches.length, tags});
+          }
           const node = matches[0];
           if (!(node instanceof Element) || node.ownerDocument !== document || !node.isConnected) {
             if (node && node.ownerDocument && node.ownerDocument !== document) throw Error('OUTSIDE_DOCUMENT');
             throw Error('Stale or unsupported target; take a new snapshot.');
           }
-          const state = {node, counts:{}, downKeys:new Set()};
-          const types = ['mousemove','mousedown','mouseup','click','dblclick','auxclick','contextmenu','keydown','keyup','beforeinput','input','wheel','change','dragstart','dragover','drop','pointermove','pointerup'];
+          const state = {node, proxy: null, initialExpanded: node.getAttribute('aria-expanded'), counts:{}, downKeys:new Set()};
+          const types = ['mousemove','mousedown','mouseup','click','dblclick','auxclick','contextmenu','keydown','keyup','beforeinput','input','wheel','change','dragstart','dragover','drop','pointerdown','pointermove','pointerup'];
           // An event that isn't composed (change) stops at the shadow root it started in, so the
           // target's root is watched too; an event both see counts once.
           const seen = new WeakSet(), roots = new Set();
           const observe = event => {
             if (!event.isTrusted || seen.has(event)) return;
             seen.add(event);
-            const target = event.composedPath().includes(state.node);
+            const path = event.composedPath();
+            const target = path.includes(state.node) || (state.proxy && path.includes(state.proxy));
             if (event.type === 'keyup' && state.downKeys.has(event.key)) {
               state.counts.keyup = (state.counts.keyup || 0) + 1; state.downKeys.delete(event.key); return;
             }
             if (!target) return;
             if (event.type === 'keydown') state.downKeys.add(event.key);
             state.counts[event.type] = (state.counts[event.type] || 0) + 1;
+            if (event.type === 'change' && state.node instanceof HTMLInputElement && state.node.type === 'file') {
+              state.changeFiles = Array.from(state.node.files, f=>({name:f.name,size:f.size}));
+            }
           };
           for (const type of types) window.addEventListener(type, observe, true);
           state.watch = el => {
@@ -541,22 +627,37 @@ final class MCPInput {
             } else {
                 made = try await call("Runtime.evaluate", ["expression": script + "()", "contextId": context, "objectGroup": group])
             }
-        } catch let failure as MCPCDP.Failure where failure.message.contains("OUTSIDE_DOCUMENT") { throw OutsideDocument() }
-        object = (made["result"] as? [String: Any])?["objectId"] as? String
+        } catch let failure as MCPCDP.Failure where failure.message.contains("OUTSIDE_DOCUMENT") {
+            throw OutsideDocument()
+        }
+        let result = made["result"] as? [String: Any]
+        if let text = result?["value"] as? String,
+           let matches = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+           let count = matches["count"] as? Int, let tags = matches["tags"] as? [String] {
+            throw TargetFailure.selector(count: count, tags: tags)
+        }
+        object = result?["objectId"] as? String
         guard object != nil else { throw Failure(message: "Could not retain target identity.") }
-        let element = try await function("function(){return this.node}", value: false)
-        node = (element["result"] as? [String: Any])?["objectId"] as? String
-        guard let node else { throw Failure(message: "No target node.") }
+        node = nil
+        preparedInspection = nil
         if scroll {
-            _ = try await inspect()
-            if watching { try? await reveal() }  // best effort: scrollIntoViewIfNeeded follows
-            do { _ = try await call("DOM.scrollIntoViewIfNeeded", ["objectId": node]) }
-            catch let failure as MCPCDP.Failure where failure.message.contains("layout object") {
-                throw Failure(message: "That element isn't shown on the page (it has no box): something may reveal it, like a menu or a search icon. Take a screenshot or snapshot.")
+            let pre = try await inspect(editing: editing)
+            let inViewport = pre["inViewport"] as? Bool == true
+            let hasHit = pre["hasHitPoint"] as? Bool == true
+            if !MCPInputPlan.needsScrollIntoView(scrollRequested: scroll, inViewport: inViewport, hasHitPoint: hasHit) {
+                // Element is already fully within the viewport with a valid hit point: no scroll and no 2-rAF wait.
+                preparedInspection = pre
+            } else {
+                let nodeID = try await ensureNode()
+                if watching { try? await reveal() }  // best effort: scrollIntoViewIfNeeded follows
+                do { _ = try await call("DOM.scrollIntoViewIfNeeded", ["objectId": nodeID]) }
+                catch let failure as MCPCDP.Failure where failure.message.contains("layout object") {
+                    throw Failure(message: "That element isn't shown on the page (it has no box): something may reveal it, like a menu or a search icon. Take a screenshot or snapshot.")
+                }
+                // The compositor applies a scroll a frame later; input sent sooner hits what was there.
+                _ = try? await call("Runtime.evaluate", ["expression": "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))",
+                                                        "awaitPromise": true, "contextId": context, "timeout": 500])
             }
-            // The compositor applies a scroll a frame later; input sent sooner hits what was there.
-            _ = try? await call("Runtime.evaluate", ["expression": "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))",
-                                                    "awaitPromise": true, "contextId": context, "timeout": 500])
         }
     }
 
@@ -584,14 +685,24 @@ final class MCPInput {
           const n = this.node, start = performance.now();
           n.scrollIntoView({behavior: 'smooth', block: 'center', inline: 'nearest'});
           return new Promise(done => {
-            let last = '', still = 0, moved = false;
-            setTimeout(() => done(false), limit);
+            let last = '', still = 0, moved = false, finished = false, timer;
+            const finish = (ok, stop) => {
+              if (finished) return;
+              finished = true;
+              clearTimeout(timer);
+              if (stop) n.scrollIntoView({behavior: 'instant', block: 'center', inline: 'nearest'});
+              done(ok);
+            };
+            timer = setTimeout(() => finish(false, true), limit);
             const tick = () => {
+              if (finished) return;
               const r = n.getBoundingClientRect(), now = r.left + ',' + r.top, waited = performance.now() - start;
               if (last && now !== last) moved = true;
               still = now === last ? still + 1 : 0;
               last = now;
-              if (moved && still >= 3 || !moved && waited > 250 || waited > limit) return done(moved);
+              if (moved && still >= 3) return finish(true, false);
+              if (!moved && waited > 250) return finish(false, false);
+              if (waited > limit) return finish(moved, true);
               requestAnimationFrame(tick);
             };
             requestAnimationFrame(tick);
@@ -626,33 +737,75 @@ final class MCPInput {
                             "arguments": arguments.map { ["value": $0] }, "returnByValue": value, "objectGroup": group])
     }
 
-    private func inspect(editing: Bool = false, focused: Bool = false, hit: Bool = false) async throws -> [String: Any] {
-        let response = try await function("""
-        function(editing, focused, hit) {
-          const n = this.node;
-          let active = document.activeElement;
-          while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
-          if (!n.isConnected || n.ownerDocument !== document) throw Error('Target was detached or replaced. Resolve it again.');
-          if (n.matches(':disabled') || n.closest('[inert],button:disabled,[aria-disabled="true"]')) throw Error('Target is disabled or inert.');
-          for (let a = n; a; a = a.parentElement || (a.getRootNode() instanceof ShadowRoot ? a.getRootNode().host : null)) {
-            const style = getComputedStyle(a);
-            if (style.visibility !== 'visible' || Number(style.opacity) === 0) throw Error('Target is not visible.');
-          }
+    // Both paths must classify and normalize the same field identically.
+    static let fieldInspection = """
           const plain = n.isContentEditable && Array.from(n.children).every(c => c.tagName === 'BR');
           const field = plain || n instanceof HTMLTextAreaElement || n instanceof HTMLInputElement && ['text','search','email','url','tel','password','number'].includes(n.type);
           const typed = n instanceof HTMLInputElement && ['date','time','datetime-local','month','week','color','range'].includes(n.type);
           const kind = field ? 'field' : typed ? 'typed' : n.isContentEditable ? 'rich' : (n instanceof HTMLIFrameElement || n instanceof HTMLFrameElement) ? 'frame' : 'none';
-          if (editing && kind === 'none') throw Error('Nothing editable here. Click a field or editor first, or pass its ref or selector.');
-          if (editing && n.readOnly) throw Error('Target is read-only.');
-          if (focused && active !== n) throw Error('Focus changed; refusing to type into another element.');
-          const rects = Array.from(n.getClientRects()).map(r => ({left:Math.max(0,r.left),top:Math.max(0,r.top),right:Math.min(innerWidth,r.right),bottom:Math.min(innerHeight,r.bottom)}));
-          const r = rects.filter(r => r.right > r.left && r.bottom > r.top).sort((a,b) => (b.right-b.left)*(b.bottom-b.top)-(a.right-a.left)*(a.bottom-a.top))[0];
-          if (hit && !r) throw Error('Target has no visible hit area.');
-          const x = r ? (r.left+r.right)/2 : 0, y = r ? (r.top+r.bottom)/2 : 0;
-          let top = r && document.elementFromPoint(x,y);
-          while (top && top.shadowRoot) { const inner = top.shadowRoot.elementFromPoint(x,y); if (!inner || inner === top) break; top = inner; }
-          const inside = (outer, inner) => { for (let p = inner; p; p = p.parentNode || p.host) if (p === outer) return true; return false; };
-          if (hit && !inside(n, top)) throw Error('Target is covered by another element.');
+          const inputType = n instanceof HTMLInputElement ? n.type : '';
+          const autocomplete = n.getAttribute('autocomplete') || '';
+          let autofilled;
+          try { autofilled = n.matches(':autofill'); } catch { autofilled = n.matches(':-webkit-autofill'); }
+          const value = plain ? n.textContent.replace(/\\u00a0/g,' ') : field ? n.value || '' : kind === 'rich' ? n.innerText : '';
+    """
+
+    /// The read-only wait and input must test the same point. Keep field values out of this probe.
+    static let pointerChecks = """
+          const disabled = n => {
+            return n.matches(':disabled') || n.closest('[inert],button:disabled,[aria-disabled="true"]');
+          };
+          \(MCPTargetVisibility.script)
+          \(MCPTargetVisibility.labelProxyScript)
+          const hitPoint = (n, allowLabels = false) => {
+            const rects = Array.from(n.getClientRects()).map(r => ({left:Math.max(0,r.left),top:Math.max(0,r.top),right:Math.min(innerWidth,r.right),bottom:Math.min(innerHeight,r.bottom)}));
+            const r = rects.filter(r => r.right > r.left && r.bottom > r.top).sort((a,b) => (b.right-b.left)*(b.bottom-b.top)-(a.right-a.left)*(a.bottom-a.top))[0];
+            if (!r) return null;
+            const x = (r.left+r.right)/2, y = (r.top+r.bottom)/2;
+            let top = document.elementFromPoint(x,y);
+            while (top && top.shadowRoot) { const inner = top.shadowRoot.elementFromPoint(x,y); if (!inner || inner === top) break; top = inner; }
+            const labels = allowLabels && n.labels ? Array.from(n.labels) : [];
+            for (let p = top; p; p = p.parentNode || p.host) if (p === n || labels.includes(p)) return {x, y, covered: false};
+            return {x, y, covered: true};
+          };
+    """
+
+    private func inspect(editing: Bool = false, focused: Bool = false, hit: Bool = false) async throws -> [String: Any] {
+        let response = try await function("""
+        function(editing, focused, hit) {
+          const refuse = (reason, message) => ({reason, message: 'Error: ' + message});
+          const n = this.node;
+          let active = document.activeElement;
+          while (active && active.shadowRoot && active.shadowRoot.activeElement) active = active.shadowRoot.activeElement;
+          if (!n.isConnected || n.ownerDocument !== document) return refuse('detached', 'Target was detached or replaced. Resolve it again.');
+          \(Self.pointerChecks)
+          if (disabled(n)) return refuse('disabled', 'Target is disabled or inert.');
+          let boxNode = n;
+          let point = visible(n) ? hitPoint(n, !editing) : null;
+          if (!editing && (!point || point.covered)) {
+            const proxy = labelProxy(n);
+            if (proxy) {
+              const proxyPoint = hitPoint(proxy);
+              if (proxyPoint && !proxyPoint.covered) {
+                this.proxy = proxy;
+                this.watch(proxy);
+                boxNode = proxy;
+                point = proxyPoint;
+              }
+            }
+          }
+          if (boxNode === n && !visible(n)) return refuse('not_visible', 'Target is not visible.');
+          \(Self.fieldInspection)
+          if (editing && kind === 'none') return refuse('not_editable', 'Nothing editable here. Click a field or editor first, or pass its ref or selector.');
+          if (editing && n.readOnly) return refuse('read_only', 'Target is read-only.');
+          if (focused && active !== n) return refuse('focus_changed', 'Focus changed; refusing to type into another element.');
+          if (hit && !point) return refuse('no_hit_area', 'Target has no visible hit area.');
+          if (hit && point.covered) return refuse('covered', 'Target is covered by another element.');
+          const {x, y} = point || {x: 0, y: 0};
+          const br = boxNode.getBoundingClientRect(), vw = document.documentElement.clientWidth || innerWidth, vh = document.documentElement.clientHeight || innerHeight;
+          const inX = (br.left >= -0.5 && br.right <= vw + 0.5) || (br.width > vw && br.left <= 0 && br.right >= vw);
+          const inY = (br.top >= -0.5 && br.bottom <= vh + 0.5) || (br.height > vh && br.top <= 0 && br.bottom >= vh);
+          const inViewport = (br.width > 0 || br.height > 0) && inX && inY;
           let start = n.selectionStart, end = n.selectionEnd;
           if (plain) {
             const selection = getSelection();
@@ -663,18 +816,22 @@ final class MCPInput {
               start = Math.min(a.toString().length, b.toString().length); end = Math.max(a.toString().length, b.toString().length);
             } else if (!n.textContent) { start = 0; end = 0; }
           }
-          const value = plain ? n.textContent.replace(/\\u00a0/g,' ') : field ? n.value || '' : kind === 'rich' ? n.innerText : '';
-          return {x,y,kind,editable:kind !== 'none',value,start,end,multiline:n instanceof HTMLTextAreaElement || kind === 'rich',focused:active === n,src:kind === 'frame' ? n.src : '',inputType:n instanceof HTMLInputElement ? n.type : ''};
+          return {x,y,hasHitPoint:!!point,covered:point ? point.covered : true,inViewport,counts:this.counts,kind,editable:kind !== 'none',value,start,end,multiline:n instanceof HTMLTextAreaElement || kind === 'rich',focused:active === n,src:kind === 'frame' ? n.src : '',inputType,autocomplete,autofilled};
         }
         """, arguments: [editing, focused, hit])
         guard let value = (response["result"] as? [String: Any])?["value"] as? [String: Any] else {
             throw Failure(message: "Target inspection returned no value.")
         }
+        if let raw = value["reason"] as? String, let reason = TargetFailure.Reason(rawValue: raw),
+           let message = value["message"] as? String {
+            throw TargetFailure.inspection(reason, message)
+        }
         return value
     }
 
-    private func move(editing: Bool, settle: Bool = true) async throws {
-        let target = try await inspect(editing: editing, hit: true)
+    private func move(editing: Bool, settle: Bool = true, retryIfMoved: Bool = false, initial: [String: Any]? = nil) async throws {
+        let target: [String: Any]
+        if let initial { target = initial } else { target = try await inspect(editing: editing, hit: true) }
         let end = CGPoint(x: target["x"] as? Double ?? 0, y: target["y"] as? Double ?? 0)
         for move in path(to: end) {
             try await step(move)
@@ -683,24 +840,63 @@ final class MCPInput {
             position = move.point
         }
         guard settle else { return }
-        let current = try await inspect(editing: editing, hit: true)
-        guard abs((current["x"] as? Double ?? -100) - end.x) < 2,
-              abs((current["y"] as? Double ?? -100) - end.y) < 2 else {
-            throw Failure(message: "Target moved during pointer movement. No click was sent.")
+        let clock = ContinuousClock()
+        let startedAt = clock.now
+        var previous = end
+        while true {
+            let current = try await inspect(editing: editing, hit: true)
+            let observed = CGPoint(x: current["x"] as? Double ?? .nan, y: current["y"] as? Double ?? .nan)
+            let elapsed = startedAt.duration(to: clock.now)
+            let elapsedMs = elapsed >= .milliseconds(MCPInputPlan.moveSettleBudgetMs)
+                ? MCPInputPlan.moveSettleBudgetMs
+                : max(0, Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
+            switch MCPInputPlan.moveSettleStep(aimedAt: end, previous: previous, observed: observed,
+                                               elapsedMs: elapsedMs, allowRetry: retryIfMoved) {
+            case let .settled(point, realign):
+                if realign {
+                    pointer?.moved(to: point, duration: 0)
+                    dispatched = true
+                    _ = try await call("Input.dispatchMouseEvent", ["type": "mouseMoved", "x": point.x, "y": point.y, "buttons": 0])
+                    position = point
+                }
+                return
+            case let .retry(delayMs):
+                previous = observed
+                try await pause(Double(delayMs) / 1000)
+            case .fail:
+                throw TargetFailure.inspection(.moved, "Target moved during pointer movement. No click was sent.")
+            }
         }
     }
 
-    private func click(editing: Bool) async throws {
-        try await move(editing: editing)
+    private func click(editing: Bool, initial: [String: Any]? = nil) async throws {
+        pressHandled = false
+        try await move(editing: editing, retryIfMoved: true, initial: initial)
         try await pressMouse(at: position) { [self] in
             // The press can run page code. Never release over a newly substituted target. A field
-            // the page replaced on focus is released where it was (followReplacement() then checks).
-            if editing, let gone = try? await function("function(){return !this.node.isConnected}"),
-               (gone["result"] as? [String: Any])?["value"] as? Bool == true { return }
-            let released = try await inspect(editing: editing, hit: true)
+            // the page replaced on focus, or a pointerdown trigger that unmounted or opened an overlay
+            // over itself (e.g. Radix menus), is released where it was without sending Escape.
+            if let state = (try? await function("function(){return {gone:!this.node.isConnected,pressed:(this.counts.pointerdown||0)>0||(this.counts.mousedown||0)>0}}"))?["result"] as? [String: Any],
+               let val = state["value"] as? [String: Any],
+               val["gone"] as? Bool == true {
+                if !editing && val["pressed"] as? Bool == true { pressHandled = true }
+                return
+            }
+            let released: [String: Any]
+            do {
+                released = try await inspect(editing: editing, hit: true)
+            } catch let failure as TargetFailure {
+                if !editing, case .inspection(let reason, _) = failure, reason == .covered || reason == .notVisible,
+                   let counts = ((try? await function("function(){return this.counts}"))?["result"] as? [String: Any])?["value"] as? [String: Int],
+                   (counts["pointerdown"] ?? 0) > 0 || (counts["mousedown"] ?? 0) > 0 {
+                    pressHandled = true
+                    return
+                }
+                throw failure
+            }
             guard abs((released["x"] as? Double ?? -100) - position.x) < 2,
                   abs((released["y"] as? Double ?? -100) - position.y) < 2 else {
-                throw Failure(message: "Target moved while the mouse button was held.")
+                throw TargetFailure.inspection(.moved, "Target moved while the mouse button was held.")
             }
         }
     }
@@ -756,15 +952,16 @@ final class MCPInput {
           return {done:false, prefix, value:option.value};
         }
         """, arguments: [value ?? NSNull(), label ?? NSNull()])
-        guard let state = (response["result"] as? [String: Any])?["value"] as? [String: Any], let target = state["value"] as? String, let node else {
+        guard let state = (response["result"] as? [String: Any])?["value"] as? [String: Any], let target = state["value"] as? String else {
             throw Failure(message: "Select options unavailable.")
         }
         if state["done"] as? Bool == true { return content(["status": "completed", "input": "chromium", "note": "Already selected."]) }
         guard let prefix = state["prefix"] as? String else { throw Failure(message: "Select label unavailable.") }
+        let nodeID = try await ensureNode()
         // macOS' native popup consumes arrow keys differently. Native focus plus the select's
         // built-in type-ahead avoids the popup and still emits trusted input/change events.
         dispatched = true
-        _ = try await call("DOM.focus", ["objectId": node])
+        _ = try await call("DOM.focus", ["objectId": nodeID])
         _ = try await inspect(focused: true)
         try await press("Escape")
         // Blink keeps select type-ahead for one second, including between tool calls.
@@ -901,6 +1098,7 @@ final class MCPInput {
 
     private func finish(_ verify: Verify, keyboard: Bool = false, inserted: Bool = false, mouse: Bool = true) async throws -> [String: Any] {
         do {
+            var preCounts: [String: Int]?
             switch verify {
             case .none: break
             case .exact(let expected):
@@ -908,24 +1106,31 @@ final class MCPInput {
                 guard state["value"] as? String == expected else {
                     throw Failure(message: "The field value differs from the requested edit (the page may have transformed or rejected input).")
                 }
+                preCounts = state["counts"] as? [String: Int]
             case .contains(let text):
                 let state = try await inspect(editing: true)
                 let squash = { (s: String) in s.replacingOccurrences(of: "\u{a0}", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ") }
                 guard squash(state["value"] as? String ?? "").contains(squash(text)) else {
                     throw Failure(message: "The editor doesn't show the typed text (the page may have transformed or rejected input).")
                 }
+                preCounts = state["counts"] as? [String: Int]
             }
             // Instant input can be read back before the page has handled all of it: wait up to
             // half a second for the events to arrive (a dialog opening meanwhile ends the wait).
             var counts: [String: Int] = [:]
             var confirmed = false
+            var reacted = pressHandled
             for attempt in 0..<11 {
-                if attempt > 0 { try await pause(0.05) }
-                let response = try await function("function(){return this.counts}")
-                counts = (response["result"] as? [String: Any])?["value"] as? [String: Int] ?? [:]
-                let clicked = button == "right" ? (counts["contextmenu"] ?? 0) > 0 : button == "middle" ? true : (counts["click"] ?? 0) > 0
-                confirmed = (!mouse || (counts["mousedown"] ?? 0) > 0 && (counts["mouseup"] ?? 0) > 0 && clicked)
-                    && (!mouse || clickCount < 2 || (counts["dblclick"] ?? 0) > 0)
+                if attempt == 0, let initial = preCounts {
+                    counts = initial
+                } else {
+                    if attempt > 0 { try await pause(0.05) }
+                    let response = try await function("function(){return {counts:this.counts,detached:!this.node.isConnected,expandedChanged:this.node.getAttribute('aria-expanded')!==this.initialExpanded}}")
+                    let info = (response["result"] as? [String: Any])?["value"] as? [String: Any] ?? [:]
+                    counts = info["counts"] as? [String: Int] ?? [:]
+                    if info["detached"] as? Bool == true || info["expandedChanged"] as? Bool == true { reacted = true }
+                }
+                confirmed = (!mouse || MCPInputPlan.mouseConfirmed(counts: counts, button: button, clickCount: clickCount, pressHandled: reacted))
                     && (!keyboard || (counts["keydown"] ?? 0) > 0 && counts["keydown"] == counts["keyup"])
                     && (!inserted || (counts["input"] ?? 0) > 0)
                 if confirmed { break }
@@ -969,26 +1174,34 @@ final class MCPInput {
           // The shadow components around n, nearest first: the root it is in (then its host's),
           // or a host it is slotted into. The document itself is not one.
           const scopes = [];
-          for (let a = n; scopes.length < 12;) {
+          let submitsForm = false, formAction = false;
+          // A component can submit its outer form even when its inner button has no form owner.
+          for (let a = n; a;) {
+            if (a instanceof HTMLButtonElement && a.form && a.type !== 'button') submitsForm = true;
+            if (a instanceof Element && a.shadowRoot && /^(submit|reset)$/i.test(a.getAttribute('type') || '')) formAction = true;
+            if (a instanceof HTMLFormElement && formAction) submitsForm = true;
             const up = a.parentNode;
             if (!up || up.nodeType === Node.DOCUMENT_NODE) break;
-            if (up instanceof ShadowRoot) { scopes.push(up); a = up.host; continue; }
-            if (up.shadowRoot) scopes.push(up);
+            if (up instanceof ShadowRoot) { if (scopes.length < 12) scopes.push(up); a = up.host; continue; }
+            if (up.shadowRoot && scopes.length < 12) scopes.push(up);
             a = up;
           }
+          const button = n.closest('button,[role="button"]');
           this.uploadCandidates = {label: control, inside: inputs(n), components: scopes.map(inputs)};
           return {isFileInput: isFile(n), labelsFileInput: isFile(control), isOtherField: isField(n) && !isFile(n) || !!control && !isFile(control),
-                  inside: this.uploadCandidates.inside.length, components: this.uploadCandidates.components.map(c => c.length)};
+                  inside: this.uploadCandidates.inside.length, components: this.uploadCandidates.components.map(c => c.length),
+                  isButton: !!button, submitsForm};
         }
         """)
         let seen = (response["result"] as? [String: Any])?["value"] as? [String: Any] ?? [:]
         let choice = MCPUploadTarget.choose(.init(
             isFileInput: seen["isFileInput"] as? Bool == true, labelsFileInput: seen["labelsFileInput"] as? Bool == true,
-            isOtherField: seen["isOtherField"] as? Bool == true, inside: seen["inside"] as? Int ?? 0, components: seen["components"] as? [Int] ?? []))
+            isOtherField: seen["isOtherField"] as? Bool == true, inside: seen["inside"] as? Int ?? 0, components: seen["components"] as? [Int] ?? [],
+            isButton: seen["isButton"] as? Bool == true, submitsForm: seen["submitsForm"] as? Bool == true))
         let level: Int
         switch choice {
         case .refused(let message): throw Failure(message: message)
-        case .itself: return choice
+        case .itself, .chooser: return choice
         case .component(let index): level = index
         case .label, .inside: level = 0
         }
@@ -1006,9 +1219,13 @@ final class MCPInput {
         return choice
     }
 
-    private func upload(_ paths: [String]) async throws -> [String: Any] {
+    private func upload(_ paths: [String], inFrame: Bool = false) async throws -> [String: Any] {
         let choice = try await uploadTarget()
-        guard let node else { throw Failure(message: "Upload target is unavailable.") }
+        if choice == .chooser {
+            guard !inFrame else { throw Failure(message: "That ref is in a frame. Pass the file input of its uploader.") }
+            return try await uploadThroughChooser(paths)
+        }
+        let nodeID = try await ensureNode()
         _ = try await function("""
         function(count) {
           const n=this.node;
@@ -1028,15 +1245,16 @@ final class MCPInput {
         dispatched = true
         // From this point a timeout/cancellation can hide a successful selection. Preserve
         // its files conservatively; deleting them could break a File already held by the page.
-        _ = try await rawCall("DOM.setFileInputFiles", ["objectId": node, "files": files])
+        _ = try await rawCall("DOM.setFileInputFiles", ["objectId": nodeID, "files": files])
         try check()
         let observed = try await function("""
         function() { if (!this.node.isConnected) throw Error('Upload target was replaced. Inspect the page before retrying.');
-          return {files:Array.from(this.node.files, f=>({name:f.name,size:f.size})),counts:this.counts}; }
+          return {files:this.changeFiles || [],counts:this.counts}; }
         """)
         guard let value = (observed["result"] as? [String: Any])?["value"] as? [String: Any],
-              let files = value["files"] as? [[String: Any]], files.count == paths.count,
-              let counts = value["counts"] as? [String: Int], (counts["change"] ?? 0) > 0 else {
+              let files = value["files"] as? [[String: Any]],
+              let counts = value["counts"] as? [String: Int],
+              MCPUploadTarget.selectionConfirmed(requested: paths.count, changeEvents: counts["change"] ?? 0, filesAtChange: files.count) else {
             throw Failure(message: "Chromium did not confirm the file selection and trusted change event.")
         }
         var result: [String: Any] = ["status": "completed", "input": "chromium", "files": files, "trustedEvents": counts]
@@ -1047,11 +1265,88 @@ final class MCPInput {
         return content(result)
     }
 
-    private func drag(to selector: String) async throws -> [String: Any] {
-        let target = MCPInput(browser: browser, position: position, canContinue: canContinue)
+    /// A button that makes its file input only when clicked (GitHub's comment uploader): click it
+    /// with file choosers intercepted, and give the chooser the page opens the files, as a person
+    /// picking them in the open panel would. No chooser within two seconds is refused.
+    private func uploadThroughChooser(_ paths: [String]) async throws -> [String: Any] {
+        guard let stageUploads else { throw Failure(message: "Upload staging is unavailable.") }
+        let id = ObjectIdentifier(browser)
+        MCPPage.fileChoosers[id] = nil
+        choosersIntercepted = true
+        _ = try await call("Page.setInterceptFileChooserDialog", ["enabled": true])
+        // page_upload didn't scroll (an input has no point to click), but this button is clicked.
+        if let nodeID = try? await ensureNode() { _ = try await call("DOM.scrollIntoViewIfNeeded", ["objectId": nodeID]) }
+        if let isolatedContext {
+            _ = try? await call("Runtime.evaluate", ["expression": "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))",
+                                                    "awaitPromise": true, "contextId": isolatedContext, "timeout": 500])
+        }
+        _ = try await inspect(editing: false)
+        try await click(editing: false)
+        var chooser: (node: Int, multiple: Bool)?
+        for _ in 0..<40 {
+            if let opened = MCPPage.fileChoosers.removeValue(forKey: id) { chooser = opened; break }
+            try await pause(0.05)
+        }
+        guard let chooser else { throw Failure(message: "Clicking it opened no file chooser. Pass the file input, or the button, label or drop zone of its uploader.") }
+        if paths.count > 1 && !chooser.multiple { throw Failure(message: "This file chooser does not accept multiple files.") }
+        guard let isolatedContext else { throw Failure(message: "No isolated inspection world.") }
+        let resolved = try await call("DOM.resolveNode", ["backendNodeId": chooser.node, "executionContextId": isolatedContext, "objectGroup": group])
+        guard let input = (resolved["object"] as? [String: Any])?["objectId"] as? String else {
+            throw Failure(message: "Upload target is unavailable.")
+        }
+        // Detached inputs never reach the window observer; capture before the page clears its files.
+        _ = try await call("Runtime.callFunctionOn", ["objectId": input, "functionDeclaration": """
+        function() {
+          // A page may reuse its detached input: one listener, whatever the number of calls.
+          if (this.craUploadListener) this.removeEventListener('change', this.craUploadListener, true);
+          this.craUpload = {files: [], counts: {change: 0}};
+          this.craUploadListener = event => {
+            if (!event.isTrusted) return;
+            this.craUpload.counts.change++;
+            this.craUpload.files = Array.from(this.files, f => ({name: f.name, size: f.size}));
+          };
+          this.addEventListener('change', this.craUploadListener, true);
+        }
+        """])
+        let files = try await stageUploads(paths)
+        do { try check() } catch { discardUploads?(files); throw error }
+        // From here a cancellation can hide a successful selection; keep the staged files, as upload() does.
+        _ = try await rawCall("DOM.setFileInputFiles", ["backendNodeId": chooser.node, "files": files])
+        try check()
+        let observed = try await call("Runtime.callFunctionOn", ["objectId": input, "returnByValue": true,
+                                                               "functionDeclaration": "function(){return this.craUpload}"])
+        guard let value = (observed["result"] as? [String: Any])?["value"] as? [String: Any],
+              let files = value["files"] as? [[String: Any]],
+              let counts = value["counts"] as? [String: Int],
+              MCPUploadTarget.selectionConfirmed(requested: paths.count, changeEvents: counts["change"] ?? 0, filesAtChange: files.count) else {
+            throw Failure(message: "Chromium did not confirm the file selection and trusted change event.")
+        }
+        let result: [String: Any] = ["status": "completed", "input": "chromium", "files": files, "trustedEvents": counts,
+                                   "fileInput": "The file chooser this button opened."]
+        return content(result)
+    }
+
+    private func drag(to targetSelector: String?) async throws -> [String: Any] {
+        guard targetReference != nil || targetSelector != nil else {
+            throw Failure(message: "page_drag needs targetRef or targetSelector, or a path.")
+        }
+        let target = MCPInput(browser: browser, position: position, reference: targetReference, canContinue: canContinue)
         do {
-            try await target.prepare(selector: selector, scroll: false)
-            try await move(editing: false)
+            do {
+                try await target.prepare(selector: targetSelector, scroll: false)
+            } catch is OutsideDocument {
+                throw Failure(message: "page_drag needs targetRef or targetSelector of the main document.")
+            }
+            guard target.loader == loader else { throw Failure(message: "Stale ref: document changed. Take a new snapshot.") }
+            // Validate both source and drop target before moving the pointer so invalid or occluded targets send zero pointer events.
+            let initialSource = try await inspect(editing: false, hit: true)
+            if initialSource["kind"] as? String == "frame", let src = initialSource["src"] as? String, !src.isEmpty, !Self.isWeb(src) { throw Self.notWeb }
+            let initialDestination = try await target.inspect(hit: true)
+            if initialDestination["kind"] as? String == "frame", let src = initialDestination["src"] as? String, !src.isEmpty, !Self.isWeb(src) { throw Self.notWeb }
+            let start = CGPoint(x: initialSource["x"] as? Double ?? 0, y: initialSource["y"] as? Double ?? 0)
+            let initialEnd = CGPoint(x: initialDestination["x"] as? Double ?? 0, y: initialDestination["y"] as? Double ?? 0)
+            guard hypot(start.x - initialEnd.x, start.y - initialEnd.y) > 8 else { throw Failure(message: "Drag targets must have distinct hit areas.") }
+            try await move(editing: false, initial: initialSource)
             let destination = try await target.inspect(hit: true)
             let end = CGPoint(x: destination["x"] as? Double ?? 0, y: destination["y"] as? Double ?? 0)
             guard hypot(position.x - end.x, position.y - end.y) > 8 else { throw Failure(message: "Drag targets must have distinct hit areas.") }
@@ -1070,7 +1365,7 @@ final class MCPInput {
                 try await self.step(step)
                 let current = try await target.inspect(hit: true)
                 guard abs((current["x"] as? Double ?? -100) - end.x) < 2, abs((current["y"] as? Double ?? -100) - end.y) < 2 else {
-                    throw Failure(message: "Drop target moved. Drag aborted; cleanup sends Escape and releases the button.")
+                    throw TargetFailure.inspection(.moved, "Drop target moved. Drag aborted; cleanup sends Escape and releases the button.")
                 }
                 if dragData == nil, let text = browser.interceptedDragData, let bytes = text.data(using: .utf8) {
                     dragData = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
@@ -1110,11 +1405,78 @@ final class MCPInput {
         } catch { await target.cleanup(); throw error }
     }
 
+    /// A page_drag along points (page CSS pixels): the pointer goes to the first, presses, moves
+    /// through each in small steady steps (a stroke, not a glide per point) and releases at the last.
+    /// A native HTML drag isn't a stroke: if one starts, the drag stops and cleanup cancels it.
+    private func stroke(_ points: [CGPoint]) async throws -> [String: Any] {
+        let metrics = try await call("Page.getLayoutMetrics")
+        let viewport = metrics["cssVisualViewport"] as? [String: Any] ?? [:]
+        let width = viewport["clientWidth"] as? Double ?? 0, height = viewport["clientHeight"] as? Double ?? 0
+        guard points.allSatisfy({ $0.x < width && $0.y < height }) else {
+            throw Failure(message: "A path point is outside the viewport (\(Int(width * screenshotScale))×\(Int(height * screenshotScale)) screenshot pixels). Scroll first or take a new screenshot.")
+        }
+        try await prepare(selector: "html", scroll: false)
+        let hit = await describe(points[0])
+        if let frame = hit["frame"] as? String, !Self.isWeb(frame) { throw Self.notWeb }
+        for step in path(to: points[0]) {
+            try await self.step(step)
+            dispatched = true
+            _ = try await call("Input.dispatchMouseEvent", ["type": "mouseMoved", "x": step.point.x, "y": step.point.y, "buttons": 0])
+            position = step.point
+        }
+        browser.interceptedDragData = nil
+        dragIntercepted = true
+        _ = try await call("Input.setInterceptDrags", ["enabled": true])
+        if watching { try await pause(MCPAgentPresence.dwell) }
+        pointer?.pressed()
+        mouseDown = true; dispatched = true
+        _ = try await call("Input.dispatchMouseEvent", ["type": "mousePressed", "x": position.x, "y": position.y, "button": "left", "buttons": 1, "clickCount": 1])
+        func refuseHTMLDrag() async throws {
+            guard let text = browser.interceptedDragData else { return }
+            // End the page's HTML drag where it is, as Chromium would on Escape, so the page isn't left mid-drag.
+            if let data = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] {
+                _ = try? await rawCall("Input.dispatchDragEvent", ["type": "dragCancel", "x": position.x, "y": position.y, "data": data])
+            }
+            _ = try? await rawCall("Input.cancelDragging")
+            _ = try? await rawCall("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": position.x, "y": position.y, "button": "left", "buttons": 0, "clickCount": 1])
+            mouseDown = false
+            throw Failure(message: "The page started an HTML drag, not a stroke, so it was cancelled. Use page_drag with ref/selector and targetRef/targetSelector.")
+        }
+        for point in points.dropFirst() {
+            pointer?.moved(to: point, duration: Self.strokeStep)
+            if humanize || watching { try await pause(Self.strokeStep) } else { try check() }
+            _ = try await call("Input.dispatchMouseEvent", ["type": "mouseMoved", "x": point.x, "y": point.y, "button": "left", "buttons": 1])
+            position = point
+            try await refuseHTMLDrag()
+        }
+        // As in drag(): the last move can start an HTML drag whose notification arrives just after it.
+        try await pause(0.08)
+        try await refuseHTMLDrag()
+        _ = try await call("Input.dispatchMouseEvent", ["type": "mouseReleased", "x": position.x, "y": position.y, "button": "left", "buttons": 0, "clickCount": 1])
+        mouseDown = false
+        let response = try await function("function(){return this.counts}")
+        let counts = (response["result"] as? [String: Any])?["value"] as? [String: Int] ?? [:]
+        var result: [String: Any] = ["status": "completed", "input": "chromium", "kind": "path", "points": points.count,
+                                     "from": ["x": points[0].x * screenshotScale, "y": points[0].y * screenshotScale],
+                                     "to": ["x": position.x * screenshotScale, "y": position.y * screenshotScale], "target": hit, "trustedEvents": counts]
+        if (counts["mousedown"] ?? 0) == 0 {
+            result["note"] = "The path starts inside a frame, whose events Cra doesn't count. Check the result with page_screenshot."
+        }
+        return content(result)
+    }
+
+    /// A stroke's pause between points when paced or watched: about one frame.
+    private static let strokeStep = 0.016
+
     private func cleanup() async {
         if browser.suppressesContextMenu {
             // Chromium asks for the menu just after the press; keep refusing it a little longer.
             let browser = browser
             Task { @MainActor in try? await Task.compatSleep(milliseconds: 600); browser.suppressesContextMenu = false }
+        }
+        if choosersIntercepted {
+            _ = try? await rawCall("Page.setInterceptFileChooserDialog", ["enabled": false])
+            MCPPage.fileChoosers.removeValue(forKey: ObjectIdentifier(browser))
         }
         if dragIntercepted {
             _ = try? await rawCall("Input.cancelDragging")
@@ -1130,14 +1492,32 @@ final class MCPInput {
                                                                "button": "left", "buttons": 0, "clickCount": 1])
         }
         if let heldKey { _ = try? await rawCall("Input.dispatchKeyEvent", heldKey) }
-        if let object {
-            _ = try? await rawCall("Runtime.callFunctionOn", ["objectId": object, "functionDeclaration": "function(){this.stop()}"])
+        // CDP executes commands FIFO on the page's DevTools channel, so sending listener removal
+        // and object-group release without awaiting their ACKs guarantees they complete before any
+        // subsequent tool call while avoiding two extra round-trip waits per input.
+        if !browser.isClosed {
+            if let object,
+               let stopParams = try? JSONSerialization.data(withJSONObject: ["objectId": object, "functionDeclaration": "function(){this.stop()}"]) {
+                browser.sendDevToolsMethod("Runtime.callFunctionOn", params: String(decoding: stopParams, as: UTF8.self)) { _, _ in }
+            }
+            if let releaseParams = try? JSONSerialization.data(withJSONObject: ["objectGroup": group]) {
+                browser.sendDevToolsMethod("Runtime.releaseObjectGroup", params: String(decoding: releaseParams, as: UTF8.self)) { _, _ in }
+            }
         }
-        _ = try? await rawCall("Runtime.releaseObjectGroup", ["objectGroup": group])
+    }
+
+    /// Add the outcome after the server has appended changes or a fresh ref.
+    func reportingOutcome(in result: [String: Any]) -> [String: Any] {
+        let reported = MCPInputOutcome.adding(to: result, dispatched: dispatched, observed: observed, target: targetFailure)
+        if let errorCode, (errorCode == .timedOut || errorCode == .tabBusy), reported["isError"] as? Bool == true {
+            return MCPError.adding(to: reported, code: errorCode, overwrite: true)
+        }
+        return reported
     }
 
     private func content(_ value: [String: Any]) -> [String: Any] {
-        let data = try! JSONSerialization.data(withJSONObject: value)
+        observed = (value["status"] as? String).flatMap(MCPInputOutcome.init(rawValue:))
+        let data = try! JSONSerialization.data(withJSONObject: value, options: [.withoutEscapingSlashes])
         return MCPProtocol.content(String(decoding: data, as: UTF8.self))
     }
 }

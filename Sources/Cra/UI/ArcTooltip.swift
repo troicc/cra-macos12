@@ -1,4 +1,5 @@
 import AppKit
+import CraEngine
 import SwiftUI
 import Perception
 
@@ -54,7 +55,7 @@ final class ArcTooltipController {
         let mouse = NSEvent.mouseLocation
         hovered.removeAll { a in
             guard let v = a.view, v.hostWindow != nil else { return true }
-            return !Self.pointerArea(of: v).contains(mouse)
+            return !Self.ownsTip(v, at: mouse)
         }
         guard let target = hovered.compactMap(\.view).min(by: { $0.screenFrame.width * $0.screenFrame.height < $1.screenFrame.width * $1.screenFrame.height }),
               !target.text.isEmpty else {
@@ -67,21 +68,39 @@ final class ArcTooltipController {
     }
 
     private func startTip(for view: any ArcTooltipTarget) {
-        if panel != nil || Date().timeIntervalSince(lastHiddenAt) < Self.warmWindow {
+        if view.alwaysWaits {
+            // A tab's tip waits whatever was up before it: the last tab's goes as the pointer leaves it (#944).
+            if panel != nil { hide() }
+        } else if panel != nil || Date().timeIntervalSince(lastHiddenAt) < Self.warmWindow {
             show(for: view)
             return
         }
         // On mouse idle: every move restarts the wait.
         pendingFor = view
         timer?.invalidate()
+        let activeWhenWaitBegan = NSApp.isActive
         timer = Timer.scheduledTimer(withTimeInterval: view.idleDelay, repeats: false) { [weak self, weak view] _ in
             Task { @MainActor in
                 guard let self, let view, self.pendingFor === view, !self.paused else { return }
-                // Its control went from under a resting pointer without an exit: no tip by the pointer (#527).
-                guard Self.pointerArea(of: view).contains(NSEvent.mouseLocation) else { self.cancelPending(); return }
+                // Checked again as the wait ends, as Arc does (#1732): its control went from under a resting pointer
+                // without an exit (#527), another app's window came over it (a capture tool's), or Cra lost the focus.
+                let mouse = NSEvent.mouseLocation
+                guard TooltipGate.mayShow(pointerOnControl: Self.ownsTip(view, at: mouse),
+                                          ownWindowFrontmost: Self.craWindowFrontmost(at: mouse),
+                                          activeWhenWaitBegan: activeWhenWaitBegan, activeNow: NSApp.isActive) else {
+                    self.cancelPending()
+                    return
+                }
                 self.show(for: view)
             }
         }
+    }
+
+    /// Whether the frontmost window under a screen point is one of Cra's, not another app's (#1732). With none found
+    /// there is nothing over Cra's.
+    static func craWindowFrontmost(at mouse: NSPoint) -> Bool {
+        let number = NSWindow.windowNumber(at: mouse, belowWindowWithWindowNumber: 0)
+        return number <= 0 || NSApp.window(withWindowNumber: number) != nil
     }
 
     /// Where the pointer is on `view`: its frame on screen, for an AppKit control only the part of
@@ -91,6 +110,30 @@ final class ArcTooltipController {
     static func pointerArea(of view: any ArcTooltipTarget) -> NSRect {
         guard let v = view as? NSView, let w = v.window else { return view.screenFrame }
         return view.screenFrame.intersection(w.convertToScreen(v.convert(v.shownRect, to: nil)))
+    }
+
+    /// Whether the pointer is on `view`'s control and not on a view of its window drawn over it: Library's
+    /// downloads over the tab list showed the names of the tabs under them (#770). An anchor takes no clicks:
+    /// the control it fills is what the pointer is on.
+    static func isUncovered(_ view: any ArcTooltipTarget, at mouse: NSPoint) -> Bool {
+        guard let v = view as? NSView else { return true }
+        return ((v is ArcTooltipAnchorView ? v.superview : nil) ?? v).isUncovered(atScreenPoint: mouse)
+    }
+
+    /// A pointer at `mouse` is in `view`'s area and on it, not on something over it: its tip may show.
+    static func ownsTip(_ view: any ArcTooltipTarget, at mouse: NSPoint) -> Bool {
+        if let anchor = view as? ArcTooltipAnchorView, !anchor.allowsPresentation() { return false }
+        return pointerArea(of: view).contains(mouse) && isUncovered(view, at: mouse)
+    }
+
+    /// Withdraw this anchor's pending and displayed tip, without affecting other windows.
+    func withdraw(_ view: any ArcTooltipTarget) {
+        hovered.removeAll { $0.view === view || $0.view == nil }
+        if pendingFor === view { cancelPending() }
+        if shownFor === view {
+            removePanel()
+            lastHiddenAt = .distantPast
+        }
     }
 
     func mouseExited(_ view: any ArcTooltipTarget) {
@@ -117,6 +160,34 @@ final class ArcTooltipController {
 
     /// Testing: whether a tip is on screen.
     var debugShown: Bool { panel != nil }
+    /// The tones of the tip on screen, for scenarios: light or dark by its fill, little for Little Arc's (#1100).
+    var debugTones: String {
+        guard panel != nil else { return "none" }
+        guard let t = shownTones else { return "little" }
+        return 0.2126 * t.fill.r + 0.7152 * t.fill.g + 0.0722 * t.fill.b > 0.5 ? "light" : "dark"
+    }
+    private var shownTones: TooltipTones?
+    /// Testing: the shown tip's pointed corner (#944), "none" for a tip with every corner round.
+    var debugPointing: String { (panel?.contentView as? ArcTooltipLabel)?.pointing.map { "\($0)" } ?? "none" }
+    /// Testing: whether the pointed outline covers the shown tip (ArcTooltipLabel.debugOutline).
+    var debugOutline: String { (panel?.contentView as? ArcTooltipLabel)?.debugOutline ?? "none" }
+
+    /// Testing: what the shown tip reads (#944), "none" without one.
+    var debugText: String { (panel?.contentView as? ArcTooltipLabel)?.debugText ?? "none" }
+
+    /// Testing: `target`'s own tip, without a pointer, and its size once shown.
+    /// The tip of a target that follows the pointer hangs from the middle of the target, as when the pointer rests
+    /// there, not from wherever the Mac's own pointer is: off the test window's screen, that put the tip above it,
+    /// pointed at its bottom (#1119's scenario).
+    func debugShow(for target: any ArcTooltipTarget) -> NSSize {
+        debugPointer = NSPoint(x: target.screenFrame.midX, y: target.screenFrame.midY)
+        defer { debugPointer = nil }
+        show(for: target)
+        return panel?.frame.size ?? .zero
+    }
+
+    /// Testing: the pointer a tip shown by `debugShow(for:)` hangs from.
+    private var debugPointer: NSPoint?
 
     /// Testing: the tip for `help` over a rect of `view`, without a pointer.
     func debugShow(_ help: String, in view: NSView, at rect: NSRect) {
@@ -143,11 +214,14 @@ final class ArcTooltipController {
     private func show(for view: any ArcTooltipTarget) {
         cancelPending()
         guard let window = view.hostWindow, !view.text.isEmpty else { return }
+        if let anchor = view as? ArcTooltipAnchorView, !anchor.allowsPresentation() { return }
         removePanel()
         guard !Self.blockedBySheet(window) else { return }
         let p = LittleTooltipPanel()
         let option = NSEvent.modifierFlags.contains(.option) ? view.optionText : nil
-        let colors = tones(window).map(ArcTooltipLabel.Colors.init) ?? .little
+        let spaceTones = tones(window)
+        shownTones = spaceTones
+        let colors = spaceTones.map(ArcTooltipLabel.Colors.init) ?? .little
         let label = ArcTooltipLabel(text: option ?? view.text, keys: option == nil ? view.keys : [],
                                     subtitle: option == nil ? view.subtitle : nil, badge: option == nil ? view.badge : nil,
                                     colors: colors)
@@ -158,7 +232,7 @@ final class ArcTooltipController {
         // Space icons: centred, its bottom 19.75 pt above the icon's centre. The Library button:
         // 19.5 pt right of its centre, centred on it (Arc 1.171, 2x, 3 Nov 2026).
         let r = view.screenFrame
-        let mouse = NSEvent.mouseLocation
+        let mouse = debugPointer ?? NSEvent.mouseLocation
         var origin: NSPoint
         switch view.placement {
         case .above: origin = NSPoint(x: r.midX - size.width / 2, y: r.midY + 19.75)
@@ -167,13 +241,25 @@ final class ArcTooltipController {
             let anchor = view.followsCursor ? NSPoint(x: mouse.x + 13, y: mouse.y - 14) : NSPoint(x: r.midX + 8, y: r.midY - 7)
             origin = NSPoint(x: anchor.x, y: anchor.y - size.height)
         }
+        var above = false
         if let screen = window.screen?.visibleFrame {
             origin.x = min(max(origin.x, screen.minX + 4), screen.maxX - size.width - 4)
-            if origin.y < screen.minY + 4 { origin.y = (view.followsCursor ? mouse.y : r.midY) + 7 }
+            if origin.y < screen.minY + 4 { origin.y = (view.followsCursor ? mouse.y : r.midY) + 7; above = true }
         }
+        if view.followsCursor, view.placement == .corner { label.pointing = above ? .bottomLeading : .topLeading }
         p.setFrame(NSRect(origin: origin, size: size), display: true)
-        window.addChildWindow(p, ordered: .above)
-        p.orderFront(nil)
+        // Through Objective-C, which can catch: a remote view (ViewBridge) in the window's group threw while AppKit
+        // ordered a tip in on a macOS 27.0 beta, past blockedBySheet, and quit Cra (crash-tooltip-attach-exception,
+        // 0.1.59). No tip that time; the next hover tries again.
+        armAttachThrow(p)
+        let thrown = craAttachChildWindow(window, p, ordered: .above)
+        disarmAttachThrow()
+        if let thrown {
+            window.removeChildWindow(p)
+            p.orderOut(nil)
+            CraLog.note("tooltip: AppKit threw showing it: \(thrown)")
+            return
+        }
         panel = p
         shownFor = view
         view.onShow?()
@@ -209,6 +295,28 @@ final class ArcTooltipController {
         })
     }
 
+    /// `cra://debug?tooltipAttachThrows=<n>`: the next `n` tips throw while AppKit orders them in, as a macOS 27.0
+    /// beta's remote view did (crash-tooltip-attach-exception): from an observer of the notification AppKit posts
+    /// inside `addChildWindow(_:ordered:)` before the window shows, as PictureInPictureChrome's hook does.
+    private var attachThrows = 0
+    private var attachThrowObserver: NSObjectProtocol?
+    func debugAttachThrows(_ count: Int) { attachThrows = max(count, 0) }
+
+    private func armAttachThrow(_ tip: NSWindow) {
+        guard attachThrows > 0 else { return }
+        attachThrows -= 1
+        attachThrowObserver = NotificationCenter.default.addObserver(forName: NSNotification.Name("_NSWindowWillBecomeVisible"),
+                                                                     object: tip, queue: nil) { _ in
+            NSException(name: .internalInconsistencyException, reason: "tooltipAttachThrows: a view threw as its window showed",
+                        userInfo: nil).raise()
+        }
+    }
+
+    private func disarmAttachThrow() {
+        attachThrowObserver.map(NotificationCenter.default.removeObserver)
+        attachThrowObserver = nil
+    }
+
     private func removePanel() {
         guard let p = panel else { return }
         panel = nil
@@ -233,12 +341,15 @@ protocol ArcTooltipTarget: AnyObject {
     var badge: String? { get }
     /// How long the pointer rests before the tip shows.
     var idleDelay: TimeInterval { get }
+    /// Waits its delay even when another tip was just up (Arc's tab tips, #944); other controls' tips show at once then.
+    var alwaysWaits: Bool { get }
     var placement: ArcTooltipPlacement { get }
 }
 
 extension ArcTooltipTarget {
     var badge: String? { nil }
     var idleDelay: TimeInterval { ArcTooltipController.idleDelay }
+    var alwaysWaits: Bool { false }
     var placement: ArcTooltipPlacement { .corner }
 }
 
@@ -254,13 +365,22 @@ enum ArcTooltipPlacement {
 
 /// Tracks the pointer over an AppKit control without taking its clicks.
 final class ArcTooltipAnchorView: NSView, ArcTooltipTarget {
+    /// For scenarios (#1172): how many anchors have left their window, each one ending its tip's wait.
+    static var debugDetaches = 0
     var text = ""
+    var allowsPresentation: () -> Bool = { true }
+
+    func withdrawTip() { MainActor.assumeIsolated { ArcTooltipController.shared.withdraw(self) } }
     var keys: [String] = []
     var followsCursor = false
     /// A second, dimmer line (Arc's SidebarCellTooltipView subtitle, e.g. "Double-click to rename").
     var subtitle: String?
     /// Shown instead while ⌥ is held (the split close button un-splits on ⌥-click).
     var optionText: String?
+    /// How long the pointer rests before the tip shows, when it isn't the usual wait: the (i) on
+    /// Arc's Create a Space page shows its tip as the pointer arrives.
+    var delay: TimeInterval?
+    var idleDelay: TimeInterval { delay ?? ArcTooltipController.idleDelay }
     var onShow: (() -> Void)?
     var placement = ArcTooltipPlacement.corner
 
@@ -284,7 +404,10 @@ final class ArcTooltipAnchorView: NSView, ArcTooltipTarget {
         // activeAlways: the key window is usually a Chromium page window, not the sidebar's.
         var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect]
         // Rebuilt under the pointer (its control moved): no mouseEntered comes, so only this gets the mouseExited.
-        if let w = window, visibleRect.contains(convert(w.mouseLocationOutsideOfEventStream, from: nil)) { options.insert(.assumeInside) }
+        // Its bounds too: a view's visible rect can reach past them (Clear's, #1748).
+        if let w = window, case let p = convert(w.mouseLocationOutsideOfEventStream, from: nil), bounds.contains(p), visibleRect.contains(p) {
+            options.insert(.assumeInside)
+        }
         addTrackingArea(NSTrackingArea(rect: .zero, options: options, owner: self, userInfo: nil))
     }
 
@@ -294,7 +417,10 @@ final class ArcTooltipAnchorView: NSView, ArcTooltipTarget {
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         // Row buttons vanish when the row loses hover; their tip goes with them.
-        if newWindow == nil { MainActor.assumeIsolated { ArcTooltipController.shared.mouseExited(self) } }
+        if newWindow == nil, window != nil {
+            Self.debugDetaches += 1
+            MainActor.assumeIsolated { ArcTooltipController.shared.mouseExited(self) }
+        }
         super.viewWillMove(toWindow: newWindow)
     }
 }
@@ -435,6 +561,8 @@ final class ArcTooltipLabel: NSView {
 
     private let title = NSTextField(wrappingLabelWithString: "")
     private let sub = NSTextField.sidebarLabel(size: 11)
+    /// What it reads, for scenarios: the title, then " / " and the subtitle when it has one.
+    var debugText: String { title.stringValue + (sub.superview == nil ? "" : " / " + sub.stringValue) }
     private var caps: [NSView] = []
     private var pill: ProfilePill?
     private let multiline: Bool
@@ -494,7 +622,66 @@ final class ArcTooltipLabel: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        layer?.borderWidth = 1 / (window?.backingScaleFactor ?? 2)
+        layer?.borderWidth = pointing == nil ? 1 / (window?.backingScaleFactor ?? 2) : 0
+        applyPointing()
+    }
+
+    /// The panel sizes the tip after its outline is cut (contentView = takes the panel's first 120 x 28 pt, the
+    /// pointed corner is set, then the panel takes the tip's size): the outline follows every resize, or a wider tip
+    /// loses its end and a wrapped one its top lines.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        if pointing != nil { applyPointing() }
+    }
+
+    /// The corner by the pointer of a tip that follows it (a tab's): nearly square, the others round, as Arc's tab
+    /// tips are (#944: giladgd's screenshot, 4 pt at 1x). Top leading below the pointer, bottom leading above it.
+    enum Pointing { case topLeading, bottomLeading }
+    static let pointedRadius: CGFloat = 4
+    var pointing: Pointing? { didSet { applyPointing() } }
+    private let edge = CAShapeLayer()
+
+    /// Testing: "fits" when the pointed outline covers the whole tip, else the outline's size against the tip's
+    /// ("none" with every corner round).
+    var debugOutline: String {
+        guard pointing != nil, let box = (layer?.mask as? CAShapeLayer)?.path?.boundingBox else { return "none" }
+        let off = [box.minX - bounds.minX, box.minY - bounds.minY, box.maxX - bounds.maxX, box.maxY - bounds.maxY]
+        if off.allSatisfy({ abs($0) < 0.5 }) { return "fits" }
+        return "\(Int(box.width))x\(Int(box.height)) of \(Int(bounds.width))x\(Int(bounds.height))"
+    }
+
+    private func applyPointing() {
+        guard let layer else { return }
+        guard let pointing else {
+            layer.mask = nil
+            edge.removeFromSuperlayer()
+            return
+        }
+        let path = Self.outline(bounds, radius: layer.cornerRadius, pointed: pointing)
+        let mask = CAShapeLayer()
+        mask.path = path
+        layer.mask = mask
+        layer.borderWidth = 0
+        edge.path = path
+        edge.fillColor = nil
+        edge.strokeColor = layer.borderColor
+        // Half the stroke falls outside the mask: twice the hairline leaves one.
+        edge.lineWidth = 2 / (window?.backingScaleFactor ?? 2)
+        if edge.superlayer == nil { layer.addSublayer(edge) }
+    }
+
+    /// The tip's outline in its layer (y up): `radius` at every corner but the pointed one.
+    static func outline(_ r: CGRect, radius: CGFloat, pointed: Pointing) -> CGPath {
+        let tl = pointed == .topLeading ? pointedRadius : radius
+        let bl = pointed == .bottomLeading ? pointedRadius : radius
+        let p = CGMutablePath()
+        p.move(to: CGPoint(x: r.minX + tl, y: r.maxY))
+        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: r.maxX, y: r.minY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.minX, y: r.minY), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.minY), tangent2End: CGPoint(x: r.minX, y: r.maxY), radius: bl)
+        p.addArc(tangent1End: CGPoint(x: r.minX, y: r.maxY), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: tl)
+        p.closeSubpath()
+        return p
     }
 
     private var titleSize: NSSize {
@@ -596,19 +783,35 @@ final class ProfileAvatarView: NSView {
 
     override var isFlipped: Bool { true }
 
+    /// The profile face on its own, for the Create a Space form.
+    static func faceImage(side: CGFloat) -> NSImage {
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: true) { rect in
+            // Without the disc, the features can use more of the icon's frame.
+            drawFace(in: rect.insetBy(dx: -side / 8, dy: -side / 8), ink: .black)
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        let k = bounds.width / 14
         ink.withAlphaComponent(26 / 255).setFill()
         NSBezierPath(ovalIn: bounds).fill()
+        Self.drawFace(in: bounds, ink: ink)
+    }
+
+    private static func drawFace(in rect: NSRect, ink: NSColor) {
+        let k = rect.width / 14
+        func at(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: rect.minX + x * k, y: rect.minY + y * k) }
         ink.setFill()
         for x in [4.5, 8.0] {
-            NSBezierPath(roundedRect: NSRect(x: x * k, y: 3 * k, width: 1.5 * k, height: 4 * k), xRadius: 0.75 * k, yRadius: 0.75 * k).fill()
+            let eye = NSRect(origin: at(x, 3), size: NSSize(width: 1.5 * k, height: 4 * k))
+            NSBezierPath(roundedRect: eye, xRadius: 0.75 * k, yRadius: 0.75 * k).fill()
         }
         // Fitted to the image's alpha at 1x and 2x (RMS 1.7/255): a quadratic, control point (7, 11.2).
         let smile = NSBezierPath()
-        smile.move(to: NSPoint(x: 4.1 * k, y: 9.6 * k))
-        smile.curve(to: NSPoint(x: 9.9 * k, y: 9.6 * k), controlPoint1: NSPoint(x: 6.03 * k, y: 10.67 * k),
-                    controlPoint2: NSPoint(x: 7.97 * k, y: 10.67 * k))
+        smile.move(to: at(4.1, 9.6))
+        smile.curve(to: at(9.9, 9.6), controlPoint1: at(6.03, 10.67), controlPoint2: at(7.97, 10.67))
         smile.lineWidth = 1.35 * k
         smile.lineCapStyle = .round
         ink.setStroke()

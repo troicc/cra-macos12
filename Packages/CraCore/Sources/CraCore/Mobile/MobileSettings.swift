@@ -1,5 +1,21 @@
 import Foundation
 
+/// A sheet's resting heights, as UIKit's detents: half the screen, or all of it.
+public enum MobileSheetHeight {
+    case medium, large
+}
+
+/// How tall App Settings (the tab switcher's gear) and the App Icon picker from the
+/// Change App Icon quick action open.
+public enum MobileSettingsSheet {
+    /// On iPhone Arc Search's half sheet that drags up to full; on iPad the form sheet's full height only,
+    /// where half of it showed two rows and left the rest of the card empty (#674). `onPad` is any screen that opens
+    /// sheets full (MobileScreenClass.opensSheetsFull): the open iPhone Duo too, where half showed 4–6 rows (#866).
+    public static func appSettingsHeights(onPad: Bool) -> [MobileSheetHeight] {
+        onPad ? [.large] : [.medium, .large]
+    }
+}
+
 /// What Arc Search's Site Settings sheet switches: the three blockers, then how the page behaves.
 /// Each has a value for every site (Global Site Settings) that a single site can override.
 public struct MobileSiteOptions: Codable, Equatable {
@@ -35,8 +51,8 @@ public enum MobileSwipeToNavigate: String, Codable, CaseIterable, Identifiable {
 
     public var label: String {
         switch self {
-        case .fromAnywhere: return "From Anywhere"
-        case .fromEdges: return "From Edges"
+        case .fromAnywhere: return L10n.tr("From Anywhere")
+        case .fromEdges: return L10n.tr("From Edges")
         }
     }
 }
@@ -85,7 +101,7 @@ public enum MobileAppLinks: String, Codable, CaseIterable, Identifiable {
     public var label: String {
         switch self {
         case .browser: return "Cra"
-        case .nativeApp: return "Native App"
+        case .nativeApp: return L10n.tr("Native App")
         }
     }
 }
@@ -112,6 +128,11 @@ public struct MobileSettings: Codable, Equatable {
     public var archiveAfter: MobileArchiveAfter = .oneDay
     /// Arc Search comes up ready to type.
     public var opensKeyboardOnLaunch = true
+    /// App Settings ▸ Open To (Reddit, u/VonkOne 14 Dec 2026, not in Arc Search): the search sheet, or the Mac's Spaces.
+    public var opensTo: MobileOpenTo = .search
+    /// App Settings ▸ Send Tabs to Your Mac (u/VonkOne, not in Arc Search): tabs left on the phone go to Today on the Mac
+    /// (`MobileMacToday`). Off until switched on, or until Open To ▸ Spaces is picked (`pickOpenTo`).
+    public var sendsTabsToMac = false
     public var openAppLinksIn: MobileAppLinks = .nativeApp
     /// Global Site Settings.
     public var siteDefaults = MobileSiteOptions()
@@ -138,12 +159,28 @@ public struct MobileSettings: Codable, Equatable {
     /// Default Site Settings ▸ Block Lists (#507, not in Arc Search): addresses of lists added on top
     /// of Cra's own, blocked where Block Ads is on (CustomBlocklist).
     public var customBlocklists: [String] = []
+    /// App Settings ▸ Apple Intelligence (#792, not in Arc Search): off hides Browse for Me and Summarize
+    /// (`MobileAIState.shown(userWantsThem:)`).
+    public var appleIntelligence = true
+    /// App Settings ▸ Dark Websites (Discussion #751, not in Arc Search): while the iPhone is dark, pages with only a
+    /// light look are drawn dark (`MobileDarkWebsites`). Off until switched on.
+    public var darkWebsites = false
+    /// The pages swiped away from under the empty search field, by `MobileSuggestions.pageKey`, and when (#1407,
+    /// `MobileRecentTabs.dismissing`).
+    public var dismissedRecentTabs: [String: Date] = [:]
+    /// App Settings ▸ Duo Layout (#1734, not in Arc Search): on an iPhone Duo, Cra's buttons in a column beside the
+    /// camera (#1682) or in the bar along the bottom with pages the full width (`MobileDuoLayout`).
+    public var duoLayout: MobileDuoLayout = .sideColumn
+    /// App Settings ▸ Kagi Session Link (GitHub #1284, not in Arc Search): the token from Kagi's private session link.
+    /// Never in settings.json (it isn't among the coding keys): the app keeps it in a file of its own
+    /// (`KagiSessionLink.fileName`), as the Mac keeps it in the profile's folder.
+    public var kagiToken: String?
 
     public init() {}
 
     /// Where searches go now.
     public var search: MobileSearch {
-        MobileSearch(searchEngine, customTemplate: searchesWithCustom ? customSearchURL : nil)
+        MobileSearch(searchEngine, customTemplate: searchesWithCustom ? customSearchURL : nil, kagiToken: kagiToken)
     }
 
     /// The Search Engine row's value.
@@ -159,7 +196,7 @@ public struct MobileSettings: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case searchEngine, archiveAfter, opensKeyboardOnLaunch, openAppLinksIn, siteDefaults, siteOverrides, hasSeenOnboarding, searchesWithBrowseForMe, answerLanguage, customSearchURL, searchesWithCustom, hasSearched, hasSeenBlockTip, hasDismissedSyncCard, hasSeenSharePrompt, customBlocklists
+        case searchEngine, archiveAfter, opensKeyboardOnLaunch, opensTo, sendsTabsToMac, openAppLinksIn, siteDefaults, siteOverrides, hasSeenOnboarding, searchesWithBrowseForMe, answerLanguage, customSearchURL, searchesWithCustom, hasSearched, hasSeenBlockTip, hasDismissedSyncCard, hasSeenSharePrompt, customBlocklists, appleIntelligence, darkWebsites, dismissedRecentTabs, duoLayout
     }
 
     public init(from decoder: Decoder) throws {
@@ -167,6 +204,8 @@ public struct MobileSettings: Codable, Equatable {
         searchEngine = (try? c.decodeIfPresent(MobileSearchEngine.self, forKey: .searchEngine)) ?? .google
         archiveAfter = (try? c.decodeIfPresent(MobileArchiveAfter.self, forKey: .archiveAfter)) ?? .oneDay
         opensKeyboardOnLaunch = try c.decodeIfPresent(Bool.self, forKey: .opensKeyboardOnLaunch) ?? true
+        opensTo = (try? c.decodeIfPresent(MobileOpenTo.self, forKey: .opensTo)) ?? .search
+        sendsTabsToMac = (try? c.decodeIfPresent(Bool.self, forKey: .sendsTabsToMac)) ?? false
         openAppLinksIn = (try? c.decodeIfPresent(MobileAppLinks.self, forKey: .openAppLinksIn)) ?? .nativeApp
         siteDefaults = try c.decodeIfPresent(MobileSiteOptions.self, forKey: .siteDefaults) ?? MobileSiteOptions()
         siteOverrides = try c.decodeIfPresent([String: MobileSiteOverride].self, forKey: .siteOverrides) ?? [:]
@@ -179,7 +218,17 @@ public struct MobileSettings: Codable, Equatable {
         hasDismissedSyncCard = (try? c.decodeIfPresent(Bool.self, forKey: .hasDismissedSyncCard)) ?? false
         hasSeenSharePrompt = (try? c.decodeIfPresent(Bool.self, forKey: .hasSeenSharePrompt)) ?? false
         customBlocklists = (try? c.decodeIfPresent([String].self, forKey: .customBlocklists)) ?? []
+        appleIntelligence = (try? c.decodeIfPresent(Bool.self, forKey: .appleIntelligence)) ?? true
+        darkWebsites = (try? c.decodeIfPresent(Bool.self, forKey: .darkWebsites)) ?? false
+        dismissedRecentTabs = (try? c.decodeIfPresent([String: Date].self, forKey: .dismissedRecentTabs)) ?? [:]
+        duoLayout = (try? c.decodeIfPresent(MobileDuoLayout.self, forKey: .duoLayout)) ?? .sideColumn
         answerLanguage = (try? c.decodeIfPresent(String.self, forKey: .answerLanguage)).flatMap { MobileLanguages.codes.contains($0) ? $0 : nil }
+    }
+
+    /// Clear Browsing Data ▸ Clear History: what the settings keep of the pages visited goes with the archive, the
+    /// pages swiped away from under the empty field (#1407) among them.
+    public mutating func forgetHistory() {
+        dismissedRecentTabs = [:]
     }
 
     /// What applies on `host`: the site's own choices over the global ones.

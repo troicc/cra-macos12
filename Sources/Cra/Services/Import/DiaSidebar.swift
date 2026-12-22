@@ -22,6 +22,16 @@ enum DiaSidebar {
         }
     }
 
+    /// The Dia profile whose spaces stay on Cra's Default (#1913): the first of Local State's
+    /// profiles_order that has a sidebar, else the first folder. Dia names even its only profile
+    /// "Profile <n>", so a Dia with one profile imports onto Default as before.
+    static func mainProfile(userData: URL, among folders: [String]) -> String? {
+        let data = try? Data(contentsOf: userData.appendingPathComponent("Local State"))
+        let root = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        let order = (root?["profile"] as? [String: Any])?["profiles_order"] as? [String] ?? []
+        return order.first { folders.contains($0) } ?? folders.first
+    }
+
     /// HKDF-SHA256 of Chromium's Safe Storage key, salted with HMAC-SHA256(saltKey, label);
     /// the label is "profile/<profile folder>/<database name>" (Dia's DatabaseController).
     static func key(rootKey: Data, label: String) -> Data {
@@ -84,7 +94,10 @@ enum DiaSidebar {
 
     /// Every profile's spaces; empty when no database opens with the key.
     static func spaces(userData: URL, rootKey: Data) -> [ImportedSpace] {
-        databases(userData: userData).flatMap { db -> [ImportedSpace] in
+        let dbs = databases(userData: userData)
+        let main = mainProfile(userData: userData, among: dbs.map(\.profile))
+        let names = ChromiumImporter.profileNames(userData: userData)
+        return dbs.flatMap { db -> [ImportedSpace] in
             guard let plain = decrypt(db.url, key: key(rootKey: rootKey, label: "profile/\(db.profile)/tabs")) else {
                 CraLog.note("Dia import: \(db.profile)/tabs.db did not decrypt")
                 return []
@@ -97,7 +110,14 @@ enum DiaSidebar {
                 CraLog.note("Dia import: \(db.profile)/tabs.db could not be opened")
                 return []
             }
-            let found = spaces(in: snapshot)
+            var found = spaces(in: snapshot)
+            // The first profile's spaces land on Default, another profile's on a Cra profile of its own (#1913);
+            // what was typed in this Dia profile comes with them (#809).
+            let profile = db.profile == main ? nil : ImportedProfile(folder: db.profile, name: names[db.profile] ?? db.profile)
+            for i in found.indices {
+                found[i].historyFolder = db.profile
+                found[i].profile = profile
+            }
             CraLog.note("Dia import: \(db.profile)/tabs.db has \(found.count) spaces")
             return found
         }
@@ -116,6 +136,8 @@ enum DiaSidebar {
         let groups = byID("SELECT id, title FROM tab_groups")
         let tabs = byID("SELECT id, creation_date FROM tabs")
         let panes = byID("SELECT p.id, p.custom_title, w.url, w.title FROM content_panes p JOIN web_contents w ON w.content_pane_id = p.id")
+        // What `items` leaves out, taken by the space and list being read.
+        var refused: [ImportSkip] = []
 
         func items(_ node: [String: Any], created: Date) -> [ImportedItem] {
             let id = node["entity_id"] as? String ?? ""
@@ -125,8 +147,12 @@ enum DiaSidebar {
                 let created = date(tabs[id]?["creation_date"]) ?? created
                 return kids.flatMap { items($0, created: created) }
             case "content_pane":
-                guard let p = panes[id], let url = p["url"] as? String, !url.isEmpty else { return [] }
+                guard let p = panes[id], let url = p["url"] as? String else { return [] }
                 let custom = (p["custom_title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                guard ImportedAddress.keeps(url) else {
+                    ImportSkip.leftOut(url, title: custom ?? p["title"] as? String ?? "").map { refused.append($0) }
+                    return []
+                }
                 return [ImportedItem(customTitle: custom, pageTitle: p["title"] as? String ?? "", url: url, createdAt: created)]
             case "group":
                 let title = groups[id]?["title"] as? String ?? "Folder"
@@ -145,9 +171,13 @@ enum DiaSidebar {
         return db.rows("SELECT id, title, theme FROM spaces ORDER BY creation_date").map { row in
             let id = row["id"] as? String ?? ""
             var space = ImportedSpace(title: row["title"] as? String ?? "Space", emoji: "🗂️", theme: theme(row["theme"] as? String))
+            refused = []
             space.favorites = contents(of: "favorites", in: id)
+            space.skipped = refused.map { var s = $0; s.kind = .favorites; return s }
+            refused = []
             space.pinned = contents(of: "pinned_container", in: id)
             space.today = contents(of: "window", in: id)
+            space.skipped += refused
             return space
         }
     }

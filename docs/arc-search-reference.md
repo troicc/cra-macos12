@@ -15,6 +15,7 @@ Compiled 11 Nov 2026 from published material only (the app was not run). App Sto
 Vendor
 - RN: https://resources.arc.net/hc/en-us/articles/23528454620311-Arc-Search-for-iOS-Release-Notes (read via https://resources.arc.net/api/v2/help_center/en-us/articles/23528454620311.json)
 - HC: https://resources.arc.net/hc/en-us/articles/25482329571479-Arc-for-iOS-Android-Arc-Search (sunset-era FAQ; via the same API)
+- HC-LINKS: "How Do I Open Links in New Tabs Using Arc Search?", https://resources.arc.net/hc/en-us/articles/25481689976343 (deleted by Nov 2026, API answers RecordNotFound; read 19 Nov 2026 from a search engine's copy: "Touch and hold a link. Tap \"Open in New Tab\"", and "This only applies to Arc Search for iOS … long press the link and select \"Open in Background Tab\" from the menu")
 - MACRN: https://resources.arc.net/hc/en-us/articles/20498293324823 (Arc for macOS release notes; entries that mention Arc Search)
 - ANDRN: https://resources.arc.net/hc/en-us/articles/27306904379031-Arc-Search-for-Android-Release-Notes (Android only; used for cross-reference, never as evidence for iOS)
 - AS: https://apps.apple.com/us/app/arc-search-find-it-faster/id6472513080 (version history, last 25 entries; also read on the gb and ca storefronts)
@@ -286,7 +287,7 @@ Each entry: how it is reached, what it does, options. Version tags say when a so
 30. **Translate** (1.19.0): page menu, "Translate", allow once or always; uses Google Translate [RN]. A Google Translate permission modal exists [SD].
 31. **Pinch to Summarize.** Pinch in on a page as if zooming out; the page folds down and a summary appears [X-JM3][ALT]. Also the "Summarize" tile in the page menu [img ANT-4]. Per-site switch "Pinch to Summarize" [img SD-10]. Summary has copy and share buttons in late builds [SD].
 32. **Ad, tracker and cookie-banner blocking.** On by default; per-site switches "Block Ads", "Block Cookie Banners", "Block Trackers" and global defaults [img ANT-4][img TB1-5][img SD-10]. Page menu footer "Problems?" with "Reload without ad blockers" (Apr 2024) [img ATH3-4]. Count of blocked ads and trackers in the menu footer (1.13.0) [RN]. A tracker-blocked notification appears on article pages in late builds [SD]. Cookie prompts are auto-denied from 1.38.0 [RN].
-33. **Link long-press.** Shows a website preview in the popup menu (1.16.0) [RN]. Menu items: not found.
+33. **Link long-press.** Shows a website preview in the popup menu (1.16.0) [RN]. Menu items: "Open in New Tab" (iOS and Android) and, on iOS only, "Open in Background Tab", whose tab waits in the tab switcher [HC-LINKS]. The rest of the menu, its order, its icons and any "Open in Incognito" row: not found. Searched again on 19 Nov 2026 for #572: web search for the menu's wording, the help centre (the article is gone; no other article names the rows), and the vendor's "not-so-obvious features" video [YT-KRX1EXj6LaI], whose 0:58 "Pinning links" segment pins from the page menu, not from a link. A screenshot of Arc Search's menu (21 Dec 2026, #2269) shows the rest: a Liquid Glass panel over the page, not blurred, headed by the link's address without scheme or www. (`iana.org/help/example-domains`), then Open Link (compass), Open in New Tab, Open in Background Tab, Copy Link (chain) and Share Link (paper plane), each symbol left of its title; no Open in Incognito row, which is Cra's (#572). One unverified forum post says links opened from an incognito tab stay incognito.
 34. **Text selection.** Start a Browse for Me query from highlighted text (1.23.0) [RN].
 35. **Native app banners / App Links.** Banner to open in the native app (1.24.0); setting "Open App Links in..." with "Arc Search" and "Native App" (1.25.0); native by default (1.36.0) [RN][AS].
 36. **Downloads.** "Downloads" button in Settings (Apr 2024) [img ATH3-3]; numbered duplicates (1.16.0); Wallet passes, .ics, .mobileconfig handling [RN]. Downloads list UI: not found.
@@ -747,3 +748,31 @@ holds one frame a second at 1 px per point (frame N is second N − 1). The best
 | 2:50–3:20 | Site Settings ("GOOGLE.COM SETTINGS"), App Settings (full list, 1.49.0 (68824.2)), Default Site Settings, empty Archive, Downloads (Files browser). |
 | 3:20–3:30 | "Did it fix the issue?" thumbs pill, "Blockers disabled for google.com" pill. |
 | 3:30–4:00 | Tab row in dark with the "Every tab, anywhere. Sync with Arc Desktop" card; Spaces button opens "Sync with Arc Desktop" (Sign in with Arc / I don't have an account), "Sign up on your computer first", "← Go back"; Arc's farewell page. |
+
+## Paul's recordings, 25 and 26 November 2026 (Arc Search 1.50.0, a 390 pt iPhone)
+
+Two screen recordings of the tab row dragged slowly both ways, 1170 × 2532 px = 390 × 844 pt
+at 3 px per point: four tabs on the 25th, six on the 26th (the clip in the pull request that
+centred the row's ends). Each card's favicon was followed through the frames by template
+matching, and how strongly the favicon and the title show was read against the same pixels at
+rest.
+
+- **Where the row rests.** Cards are 274 pt wide. Left edges, card in focus first:
+
+  | In focus | Itself | Behind | Next |
+  |---|---|---|---|
+  | First of four | 58 | | 234 |
+  | Second | 83 | 10 | 276 |
+  | Third | 82 | 12 | 300 |
+  | Last | 58 | 6 | |
+
+  The first and the last card rest in the middle of the screen. The next card's place differs
+  with the card in focus; Cra keeps the one pitch measured in 2024 (the third row here).
+- **Titles.** Only the card in focus shows its title in full. It fades in a straight line with
+  the card's travel, both ways from the first point: gone about 55 pt to the left (three
+  quarters of the way to the place behind) and about 110 pt to the right (half the way to the
+  next card's place). A card waiting on the right shows no title. A title is at most 181 pt
+  wide and ends in an ellipsis. The next card's favicon is drawn over it: over the ellipsis
+  where the next card is 276 pt in, over the middle of the title on the first card (234 pt).
+- **Favicons.** Whole on the card in focus and on every card right of it. Going left a favicon
+  fades in a straight line to 0.48 on the card behind, and further on the one behind that.

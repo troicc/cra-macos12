@@ -1,0 +1,54 @@
+name: Port check (compile errors only)
+# Every compile error of the macOS 12 port at once, for the merge of a new upstream. No app is made.
+on:
+  workflow_dispatch:
+  push:
+    branches: [macos12-check]
+concurrency:
+  group: port-check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      CRA_ENGINE: cef
+      CRA_ALLOW_STOCK_CEF: "1"
+      CEF_SHA256: "0343233fc462384c2f1f58a4222028bc6171f05948a822241f89df2faa7cee8d"
+      MACOSX_DEPLOYMENT_TARGET: "12.6"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore CEF 150 cache
+        uses: actions/cache/restore@v4
+        with:
+          path: vendor/cef
+          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6
+      - name: Sparkle
+        run: scripts/fetch-sparkle.sh
+      - name: CraCore
+        run: |
+          set -o pipefail
+          swift build --package-path Packages/CraCore -Xswiftc -suppress-warnings -Xswiftc -continue-building-after-errors 2>&1 | tee core.log | grep -E "error:|Compiling|Build complete" | tail -5 || true
+          grep -E "error:" core.log | sort -u > core-errors.txt || true
+          wc -l core-errors.txt; cut -c1-260 core-errors.txt | head -150
+      - name: Bridge
+        if: always()
+        run: |
+          swift build --target CraEngine 2>&1 | tee bridge.log | grep -E "error:|warning: (method|incomplete)" | sort -u | cut -c1-260 | head -80 || true
+          grep -E "error:" bridge.log | sort -u > bridge-errors.txt || true
+      - name: App
+        if: always()
+        run: |
+          swift build --product Cra -Xswiftc -suppress-warnings -Xswiftc -continue-building-after-errors 2>&1 | tee app.log | tail -3 || true
+          grep -E "error:" app.log | sort -u > app-errors.txt || true
+          wc -l app-errors.txt; cut -c1-260 app-errors.txt | head -400
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: errors
+          path: |
+            core-errors.txt
+            bridge-errors.txt
+            app-errors.txt
+            app.log
+          retention-days: 3

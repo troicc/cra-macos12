@@ -8,6 +8,10 @@ import AppKit
 // same zen* fields, in Firefox's session store.
 
 enum ZenImporter {
+    /// CRA_ZEN_DIR points a test instance at a made-up profile (Tests/Fixtures/Zen).
+    static let supportDir = ProcessInfo.processInfo.environment["CRA_ZEN_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/zen", isDirectory: true)
+
     static func plan(root: URL) throws -> ImportPlan {
         guard let profile = FirefoxImporter.defaultProfile(root: root) else { throw ImportError.notFound("Zen") }
         let sidebar = sidebar(profile: profile)
@@ -40,16 +44,20 @@ enum ZenImporter {
             return chain
         }
 
-        var essentials: [ImportedItem] = []
+        // An Essential's container (userContextId): with "separate Essentials" a workspace shows only its own.
+        var essentials: [(item: ImportedItem, context: Int)] = [], essentialsSkipped: [(skip: ImportSkip, context: Int)] = []
         // Per space: pinned and Today trees, built in the session's tab order.
         let trees = spaces.map { _ in (pinned: ImportTree(), today: ImportTree()) }
         for t in sidebar.tabs {
-            guard let item = tabItem(t) else { continue }
+            let i = (t["zenWorkspace"] as? String).flatMap { spaceIndex[$0] } ?? 0
+            // An Essential left out is listed on the favorites tile, with every space that shows that Essential.
+            let context = number(t["userContextId"])
+            guard let item = tabItem(t, skip: { var s = $0
+                if flag(t["zenEssential"]) { s.kind = .favorites; essentialsSkipped.append((s, context)) } else { spaces[i].skipped.append(s) } }) else { continue }
             if flag(t["zenEssential"]) {
-                if !essentials.contains(where: { $0.url == item.url }) { essentials.append(item) }
+                if !essentials.contains(where: { $0.item.url == item.url && $0.context == context }) { essentials.append((item, context)) }
                 continue
             }
-            let i = (t["zenWorkspace"] as? String).flatMap { spaceIndex[$0] } ?? 0
             let chain = folderChain(t["groupId"] as? String)
             if flag(t["pinned"]) || !chain.isEmpty {
                 trees[i].pinned.insert(item, path: chain.map { ($0, folders[$0]!.name) })
@@ -58,40 +66,40 @@ enum ZenImporter {
             }
         }
 
-        // Essentials sit above every space in Zen; Cra's favorites belong to a space.
+        // Essentials sit above every space in Zen; Cra's favorites belong to a space. With "separate
+        // Essentials" on, a workspace shows those of its default container (containerTabId), and one
+        // without a container those of no workspace's container (ZenSpaceManager's tab visibility, 1.25).
+        let separate = separateEssentials(profile: profile)
+        let containers = spaceData.map { number($0["containerTabId"]) }
+        let claimed = Set(containers.filter { $0 != 0 })
+        func shows(_ context: Int, in i: Int) -> Bool {
+            guard separate, i < containers.count else { return true }
+            return containers[i] != 0 ? context == containers[i] : context == 0 || !claimed.contains(context)
+        }
         for i in spaces.indices {
-            spaces[i].favorites = essentials
+            var seen = Set<String>()
+            spaces[i].favorites = essentials.filter { shows($0.context, in: i) && seen.insert($0.item.url ?? "").inserted }.map(\.item)
+            let list = separate && i < containers.count && containers[i] != 0 ? "essentials-\(containers[i])" : "essentials"
+            spaces[i].favoritesList = list
+            spaces[i].skipped += essentialsSkipped.filter { shows($0.context, in: i) }.map { var s = $0.skip; if separate { s.favoritesList = list }; return s }
             spaces[i].pinned = trees[i].pinned.items
             spaces[i].today = trees[i].today.items
         }
-        let bookmarks = FirefoxImporter.bookmarks(profile: profile)
+        let bookmarks = FirefoxImporter.bookmarks(profile: profile, skip: { spaces[0].skipped.append($0) })
         if !bookmarks.isEmpty {
             spaces[0].pinned.append(ImportedItem(customTitle: "Bookmarks", pageTitle: "Bookmarks", url: nil, isFolder: true, children: bookmarks))
         }
 
-        // Favicons from favicons.sqlite.
-        ImportFavicons.attach(to: &spaces, folder: "cra-zen-favicons") { FirefoxImporter.favicons(root: root, hosts: $0) }
-
         plan.spaces = spaces.filter { !$0.favorites.isEmpty || !$0.pinned.isEmpty || !$0.today.isEmpty }
+        plan.skipped = spaces.filter { $0.favorites.isEmpty && $0.pinned.isEmpty && $0.today.isEmpty }.flatMap(\.skipped).filter { $0.kind != .favorites }
+            + (plan.spaces.isEmpty ? essentialsSkipped.map(\.skip) : [])
+        // Favicons from favicons.sqlite.
+        ImportFavicons.attach(to: &plan, folder: "cra-zen-favicons", from: ImportSource.Kind.zen.iconStores(dataDir: root))
         return plan
     }
 
-    /// A favicon as PNG, at most 64 px on its long side. Firefox's widest icon is often an SVG,
-    /// which can declare any size: tiffRepresentation drew it at that size and ran a 0.1.43
-    /// import out of memory.
-    static func faviconPNG(_ img: NSImage, side: CGFloat = 64) -> Data? {
-        guard img.size.width > 0, img.size.height > 0 else { return nil }
-        let scale = min(1, side / max(img.size.width, img.size.height))
-        let w = max(1, Int((img.size.width * scale).rounded())), h = max(1, Int((img.size.height * scale).rounded()))
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h, bitsPerSample: 8, samplesPerPixel: 4,
-                                         hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        img.draw(in: NSRect(x: 0, y: 0, width: w, height: h), from: .zero, operation: .copy, fraction: 1)
-        NSGraphicsContext.restoreGraphicsState()
-        return rep.representation(using: .png, properties: [:])
-    }
+    /// FaviconCache.png(_:side:), under the name the crash-zen-favicon-size and #673 tests lock.
+    static func faviconPNG(_ img: NSImage, side: CGFloat = 64) -> Data? { FaviconCache.png(img, side: side) }
 
     /// Zen's own session file, else its backup, else Firefox's session store plus
     /// the spaces table of older Zen versions.
@@ -130,19 +138,47 @@ enum ZenImporter {
         return try? JSONSerialization.jsonObject(with: raw) as? [String: Any]
     }
 
+    /// Zen's "separate Essentials" switch, from the profile's prefs.js: zen.workspaces.separate-essentials, or
+    /// zen.workspaces.container-specific-essentials-enabled in profiles from before it (ZenUIMigration copies it over).
+    private static func separateEssentials(profile: URL) -> Bool {
+        guard let prefs = try? String(contentsOf: profile.appendingPathComponent("prefs.js"), encoding: .utf8) else { return false }
+        var value: [String: Bool] = [:]
+        for line in prefs.split(whereSeparator: \.isNewline) where line.hasPrefix("user_pref(") {
+            for name in ["zen.workspaces.separate-essentials", "zen.workspaces.container-specific-essentials-enabled"]
+            where line.contains("\"\(name)\"") {
+                value[name] = line.replacingOccurrences(of: " ", with: "").hasSuffix(",true);")
+            }
+        }
+        return value["zen.workspaces.separate-essentials"] ?? value["zen.workspaces.container-specific-essentials-enabled"] ?? false
+    }
+
+    /// A number Zen may have written as an integer, a double or a string; 0 when absent.
+    private static func number(_ v: Any?) -> Int {
+        if let n = v as? Int { return n }
+        if let d = v as? Double { return Int(exactly: d.rounded(.towardZero)) ?? 0 }
+        return (v as? String).flatMap { Int($0) } ?? 0
+    }
+
     /// Older Zen wrote some flags as the strings "true"/"false".
     private static func flag(_ v: Any?) -> Bool { (v as? Bool) ?? ((v as? String) == "true") }
 
-    /// A pinned tab keeps the URL it was pinned with (Arc's savedURL), not where it navigated.
-    private static func tabItem(_ t: [String: Any]) -> ImportedItem? {
+    /// A pinned tab keeps the URL it was pinned with (Arc's savedURL), not where it navigated, unless
+    /// that page can't be imported: then it comes at the page it shows. `skip` hears of a tab left
+    /// out; an empty or glance tab was never one.
+    private static func tabItem(_ t: [String: Any], skip: (ImportSkip) -> Void) -> ImportedItem? {
         if flag(t["zenIsEmpty"]) || flag(t["zenIsGlance"]) { return nil }
         let entries = t["entries"] as? [[String: Any]] ?? []
         let current = entries.isEmpty ? nil : entries[min(max((t["index"] as? Int ?? entries.count) - 1, 0), entries.count - 1)]
         let home = (t["_zenPinnedInitialState"] as? [String: Any])?["entry"] as? [String: Any]
-        let entry = (flag(t["pinned"]) || flag(t["zenEssential"]) ? home : nil) ?? current
-        guard let url = entry?["url"] as? String, url.hasPrefix("http") else { return nil }
+        let pages = [flag(t["pinned"]) || flag(t["zenEssential"]) ? home : nil, current].compactMap { $0 }
         let label = (t["zenStaticLabel"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-        let title = (entry?["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? current?["title"] as? String ?? ""
+        guard let entry = pages.first(where: { ($0["url"] as? String).map(ImportedAddress.keeps) ?? false }),
+              let url = entry["url"] as? String else {
+            let left = pages.first { ($0["url"] as? String).flatMap(ImportedAddress.leftOut) != nil }
+            ImportSkip.leftOut(left?["url"] as? String, title: label ?? left?["title"] as? String ?? "").map(skip)
+            return nil
+        }
+        let title = (entry["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? current?["title"] as? String ?? ""
         return ImportedItem(customTitle: label, pageTitle: title, url: url)
     }
 

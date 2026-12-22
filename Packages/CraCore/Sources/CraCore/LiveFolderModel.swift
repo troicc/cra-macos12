@@ -13,7 +13,7 @@ public enum LiveFolderSource: String, Codable {
     case gitlab
     case plugin
 
-    public var title: String { self == .github ? "GitHub" : self == .gitlab ? "GitLab" : "Live Folder" }
+    public var title: String { self == .github ? "GitHub" : self == .gitlab ? "GitLab" : L10n.tr("Live Folder") }
 }
 
 /// Which pull requests a GitHub live folder shows. Arc saves `attributes` as a bit mask (7 = all three).
@@ -62,9 +62,9 @@ public enum GitLabLiveCategory: String, Codable, CaseIterable {
 
     public var title: String {
         switch self {
-        case .authored: return "My Merge Requests"
-        case .review: return "Review Requests"
-        case .assigned: return "Assigned to Me"
+        case .authored: return L10n.tr("My Merge Requests")
+        case .review: return L10n.tr("Review Requests")
+        case .assigned: return L10n.tr("Assigned to Me")
         }
     }
 
@@ -86,6 +86,8 @@ public struct LiveFolderData: Codable, Equatable {
     /// Items closed out of the folder; they don't come back (Arc: hiddenItems).
     public var hiddenItems: [String] = []
     public var lastFetch: Date?
+    /// Per-folder refresh interval override in seconds; nil uses the app/plugin default.
+    public var refreshInterval: TimeInterval?
     /// Why the last refresh failed; nil once one succeeds.
     public var lastError: LiveFolderError?
     /// Organizations that want a SAML sign-in before their pull requests show up (Arc: needsSSO).
@@ -135,6 +137,7 @@ public struct LiveFolderData: Codable, Equatable {
         filter = try c.decodeIfPresent(GitHubLiveFilter.self, forKey: .filter) ?? GitHubLiveFilter()
         hiddenItems = try c.decodeIfPresent([String].self, forKey: .hiddenItems) ?? []
         lastFetch = try c.decodeIfPresent(Date.self, forKey: .lastFetch)
+        refreshInterval = try c.decodeIfPresent(TimeInterval.self, forKey: .refreshInterval)
         lastError = try? c.decodeIfPresent(LiveFolderError.self, forKey: .lastError)
         ssoOrganizations = try c.decodeIfPresent([String].self, forKey: .ssoOrganizations) ?? []
         enterprise = try c.decodeIfPresent(String.self, forKey: .enterprise)
@@ -181,10 +184,39 @@ extension LiveFolderData {
             return .signIn(help: warning, url: plugin.signIn?.url)
         }
         if let lastError { return .failed(lastError) }
-        if let snapshot = plugin?.snapshot, let warning = snapshot.warning {
-            return .singleSignOn(help: warning, url: snapshot.actions.first?.url)
+        if let plugin, let warning = plugin.heldBackWarning {
+            return .singleSignOn(help: warning, url: plugin.heldBackActions.first?.url)
         }
         return nil
+    }
+
+    /// The service asked for a sign-in, or the plugin's last answer holds some items back until one
+    /// (GitHub: SSO for an organization, unless its switch is off).
+    public var waitsForSignIn: Bool {
+        lastError == .notSignedIn || plugin?.heldBackWarning != nil
+    }
+
+    public func effectiveRefreshInterval(default defaultInterval: TimeInterval) -> TimeInterval {
+        guard let refreshInterval, refreshInterval.isFinite, refreshInterval > 0 else { return defaultInterval }
+        return refreshInterval
+    }
+
+    public func isRefreshDue(now: Date, defaultInterval: TimeInterval, retryInterval: TimeInterval) -> Bool {
+        let last = lastFetch ?? .distantPast
+        let interval = effectiveRefreshInterval(default: defaultInterval)
+        let failing = lastError != nil || waitsForSignIn
+        return now.timeIntervalSince(last) >= (failing ? min(interval, retryInterval) : interval)
+    }
+}
+
+public enum LiveFolderRefreshInterval {
+    public static func title(for seconds: TimeInterval) -> String {
+        let totalMinutes = max(1, Int((seconds / 60).rounded()))
+        if totalMinutes < 60 {
+            return totalMinutes == 1 ? "1 minute" : L10n.tr("\(totalMinutes) minutes")
+        }
+        let hours = totalMinutes / 60
+        return hours == 1 ? "1 hour" : L10n.tr("\(hours) hours")
     }
 }
 
@@ -222,4 +254,23 @@ public struct LivePullRequest: Codable, Equatable, Identifiable {
     public var id: String { url }
     public var url: String { webURL ?? "https://github.com/\(owner)/\(repo)/pull/\(number)" }
     public var repository: String { "\(owner)/\(repo)" }
+}
+
+/// Whether a live tab's page is still its item (a pull request, merge request or issue) or has gone
+/// somewhere else. A page under the item's address counts: its Files changed or Commits page, a comment
+/// link, a query, and owner and repository in another case (GitHub's own links don't always keep it).
+/// Another item whose number starts the same (pull/90 for pull/9) does not. A tab on its item leaves the
+/// folder when the item closes or merges; one on another page stays, as in Arc (#697).
+public enum LiveItemPage {
+    public static func shows(_ pageURL: String, item itemURL: String) -> Bool {
+        guard let page = URLComponents(string: pageURL), let item = URLComponents(string: itemURL),
+              let scheme = page.scheme?.lowercased(), scheme == item.scheme?.lowercased(),
+              page.host?.lowercased() == item.host?.lowercased(), page.port == item.port else { return false }
+        let path = trimmed(page.percentEncodedPath.lowercased()), base = trimmed(item.percentEncodedPath.lowercased())
+        return !base.isEmpty && (path == base || path.hasPrefix(base + "/"))
+    }
+
+    private static func trimmed(_ path: String) -> String {
+        path.hasSuffix("/") ? String(path.dropLast()) : path
+    }
 }

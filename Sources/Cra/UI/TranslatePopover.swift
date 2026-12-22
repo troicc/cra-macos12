@@ -13,7 +13,7 @@ struct TranslateActions {
 /// content with 10 pt insets. A 32 pt badge (`textformat.alt`) 11 pt from the top, the question in
 /// 14 pt from 50 pt in, centred on it, and two 104 × 32 pt buttons 7 pt apart: Options, flat (a
 /// menu: Choose Another Language ▸, Never Translate This Site | Language Settings), and Translate,
-/// raised (Show Original on a translated page). Arc opens it only from its button.
+/// raised (Use Original on a translated page, #942). Arc opens it only from its button.
 @MainActor
 final class TranslatePopover: NSObject, NSPopoverDelegate {
     private var popover: NSPopover?
@@ -79,13 +79,13 @@ final class TranslatePopoverView: NSView {
     init(state: PageTranslation, actions: TranslateActions) {
         self.state = state
         self.actions = actions
-        options = TranslatePopoverButton(title: "Options", prominent: false)
-        primary = TranslatePopoverButton(title: state.translated ? "Show Original" : "Translate", prominent: true)
+        options = TranslatePopoverButton(title: L10n.tr("Options"), prominent: false)
+        primary = TranslatePopoverButton(title: state.primaryButton, prominent: true)
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         wantsLayer = true
         badge.wantsLayer = true
         badge.layer?.cornerRadius = 16
-        glyph.image = NSImage(systemSymbolName: "textformat.alt", accessibilityDescription: "Text Formatting")?
+        glyph.image = NSImage(systemSymbolName: "textformat.alt", accessibilityDescription: L10n.tr("Text Formatting"))?
             .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
         badge.addSubview(glyph)
         label.stringValue = state.prompt
@@ -145,7 +145,7 @@ final class TranslatePopoverView: NSView {
     func optionsMenu() -> NSMenu {
         let m = NSMenu()
         m.autoenablesItems = false
-        let choose = NSMenuItem(title: "Choose Another Language", action: nil, keyEquivalent: "")
+        let choose = NSMenuItem(title: L10n.tr("Choose Another Language"), action: nil, keyEquivalent: "")
         let sub = NSMenu()
         for code in state.otherLanguages {
             let item = BlockMenuItem(title: PageTranslation.name(of: code)) { [actions] in actions.translate(code) }
@@ -154,9 +154,9 @@ final class TranslatePopoverView: NSView {
         choose.submenu = sub
         choose.isEnabled = !sub.items.isEmpty
         m.addItem(choose)
-        m.addItem(BlockMenuItem(title: "Never Translate This Site") { [actions] in actions.neverTranslateSite() })
+        m.addItem(BlockMenuItem(title: L10n.tr("Never Translate This Site")) { [actions] in actions.neverTranslateSite() })
         m.addItem(.separator())
-        m.addItem(BlockMenuItem(title: "Language Settings") { [actions] in actions.languageSettings() })
+        m.addItem(BlockMenuItem(title: L10n.tr("Language Settings")) { [actions] in actions.languageSettings() })
         return m
     }
 
@@ -194,6 +194,9 @@ final class TranslatePopoverButton: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     var title: String { label.stringValue }
+
+    /// The words on the button; its accessibility label stays as it was made, for a menu button whose label is its job.
+    func setTitle(_ title: String) { label.stringValue = title }
 
     /// White on the dark material, black on the light one.
     static func ink(for view: NSView) -> NSColor {

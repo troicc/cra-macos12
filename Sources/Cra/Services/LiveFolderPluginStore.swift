@@ -1,10 +1,32 @@
 import AppKit
-import CraCEF
+import CraEngine
 import Perception
 
 @MainActor
 @Perceptible
 final class LiveFolderPluginStore {
+    private(set) var entries: [String: Entry] = [:]
+
+    private(set) var packages: [LiveFolderPluginPackage] = []
+
+    private(set) var failures: [String] = []
+
+    private(set) var loaded = false
+
+    private(set) var reloading = false
+
+    private(set) var disabled: Set<String>
+
+    @PerceptionIgnored private let disabledFile = JSONStore<[String]>("disabled-live-folder-plugins.json")
+
+    private init() { disabled = Set(disabledFile.load(or: { [] })) }
+
+    @PerceptionIgnored private var reloadTask: Task<Void, Never>?
+
+    @PerceptionIgnored private var reloadAgain = false
+}
+
+extension LiveFolderPluginStore {
     struct Entry {
         let package: LiveFolderPluginPackage
         let presentation: LiveFolderPluginPresentation
@@ -12,15 +34,6 @@ final class LiveFolderPluginStore {
     }
 
     static let shared = LiveFolderPluginStore()
-    private(set) var entries: [String: Entry] = [:]
-    private(set) var packages: [LiveFolderPluginPackage] = []
-    private(set) var failures: [String] = []
-    private(set) var loaded = false
-    private(set) var reloading = false
-    private(set) var disabled: Set<String>
-    @PerceptionIgnored private let disabledFile = JSONStore<[String]>("disabled-live-folder-plugins.json")
-
-    private init() { disabled = Set(disabledFile.load(or: { [] })) }
 
     func isEnabled(_ id: String) -> Bool { !disabled.contains(id) }
 
@@ -85,9 +98,6 @@ final class LiveFolderPluginStore {
         Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("CraPluginHost")
     }
 
-    @PerceptionIgnored private var reloadTask: Task<Void, Never>?
-    @PerceptionIgnored private var reloadAgain = false
-
     /// Reads both plugin folders again. A call while one runs waits for a second pass that starts
     /// after it, so an install or a toggle never returns before its plugin is (or isn't) loaded.
     func reload() async {
@@ -148,7 +158,7 @@ final class LiveFolderPluginStore {
         entries = loadedEntries
         KeyBindingRegistry.shared.setPluginActions(loadedEntries.values.sorted { $0.package.manifest.name < $1.package.manifest.name }.map { entry in
             let manifest = entry.package.manifest
-            return KeyAction(id: Self.commandID(entry), name: manifest.command?.title ?? "Add \(manifest.name) Live Folder",
+            return KeyAction(id: Self.commandID(entry), name: manifest.command?.title ?? L10n.tr("Add \(manifest.name) Live Folder"),
                              section: .file, shortcuts: [], triggers: manifest.command?.triggers ?? [manifest.name])
         })
         failures = errors
@@ -176,6 +186,7 @@ final class LiveFolderPluginStore {
     }
 
     nonisolated private static let queue = DispatchQueue(label: "cra.live-folder-plugins", qos: .utility, attributes: .concurrent)
+
     /// CRA_LIVE_FOLDER_DEBUG=1 writes every session response a plugin gets to <data dir>/live-folder-debug/.
     nonisolated private static let debug = ProcessInfo.processInfo.environment["CRA_LIVE_FOLDER_DEBUG"] == "1"
 
@@ -204,7 +215,7 @@ final class LiveFolderPluginStore {
                     pending.resolve(LiveFolderPluginResponse(status: 0, url: target, body: ""))
                     return
                 }
-                CraCEFRuntime.fetchPluginURL(target, headers: request.headers, profilePath: profile) { status, finalURL, _, body in
+                CraEngineRuntime.fetchPluginURL(target, headers: request.headers, profilePath: profile) { status, finalURL, _, body in
                     pending.resolve(LiveFolderPluginResponse(status: Int(status), url: finalURL, body: body))
                 }
             }

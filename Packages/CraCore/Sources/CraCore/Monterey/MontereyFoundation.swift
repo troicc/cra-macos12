@@ -1,0 +1,28 @@
+import Foundation
+
+// macOS 13's spellings of what Foundation always had, for the macOS 12 build. The app has the same file
+// (Support/Monterey/MontereyFoundation.swift is a link to this one): a module's own member wins over the SDK's.
+
+extension URL {
+    func host(percentEncoded: Bool = true) -> String? {
+        let whole: String? = self.host
+        guard let whole, !whole.isEmpty else { return nil }
+        return percentEncoded ? whole : whole.removingPercentEncoding ?? whole
+    }
+
+    func path(percentEncoded: Bool = true) -> String {
+        let decoded: String = self.path
+        guard percentEncoded else { return decoded }
+        return URLComponents(url: self, resolvingAgainstBaseURL: true)?.percentEncodedPath ?? decoded
+    }
+
+    func query(percentEncoded: Bool = true) -> String? {
+        let whole: String? = self.query
+        return percentEncoded ? whole : whole?.removingPercentEncoding ?? whole
+    }
+
+    func fragment(percentEncoded: Bool = true) -> String? {
+        let whole: String? = self.fragment
+        return percentEncoded ? whole : whole?.removingPercentEncoding ?? whole
+    }
+}

@@ -58,42 +58,79 @@ final class OnboardingModel: ObservableObject {
 struct OnboardingView: View {
     @ObservedObject var model: OnboardingModel
 
+    // Start with a two-line heading so the first demo frame already fits.
+    @State private var headingHeight: CGFloat = 66
+    @State private var iconTitleHeight: CGFloat = 0
+    @State private var iconGridHeight: CGFloat = 0
+    /// The buttons along the bottom with the space under them: Next's 50 pt and 18 pt at the default text size, more
+    /// as the text grows (#1211). A step that scrolls ends above them.
+    @State private var buttonsHeight: CGFloat = 68
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     private var tried: Bool { model.progress == .done }
 
     var body: some View {
         ZStack {
             VividBackdrop().ignoresSafeArea().opacity(MobileOnboarding.isVivid(model.step) ? 1 : 0)
             PaleBackdrop().ignoresSafeArea().opacity(MobileOnboarding.isVivid(model.step) ? 0 : 1)
-            content
+            GeometryReader { geometry in
+                // Geometry offers the safe content area; the mock follows the whole window's aspect.
+                let insets = geometry.safeAreaInsets
+                let window = CGSize(width: geometry.size.width + insets.leading + insets.trailing,
+                                    height: geometry.size.height + insets.top + insets.bottom)
+                let mock = MobileOnboarding.mock(window: window, safeLeft: insets.leading, safeRight: insets.trailing)
+                layout(in: geometry, mock: mock)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+            }
+        }
+        .animation(.easeInOut(duration: 0.5), value: MobileOnboarding.isVivid(model.step))
+    }
+
+    private func layout(in geometry: GeometryProxy, mock: MobileOnboarding.Mock) -> some View {
+        ZStack {
+            content(in: geometry, mock: mock)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 30)), removal: .opacity))
                 .id(model.step)
             VStack(spacing: 0) {
                 Spacer()
-                Button(action: model.next) {
-                    Text(MobileOnboarding.buttonTitle(for: model.step))
-                        .scaledFont(size: 17, weight: .medium, relativeTo: .body)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .background(OnboardingColors.button, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(spacing: 0) {
+                    let next = Button(action: model.next) {
+                        // 50 pt tall, taller when the text needs it: "Set as Default Browser" was cut off at the largest
+                        // text sizes (#1211).
+                        Text(MobileOnboarding.buttonTitle(for: model.step))
+                            .scaledFont(size: 17, weight: .medium, relativeTo: .body)
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(OnboardingColors.button, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 24)
+                    .opacity(MobileOnboarding.showsNext(model.step, tried: tried) && model.progress != .working ? 1 : 0)
+                    .disabled(!MobileOnboarding.showsNext(model.step, tried: tried) || (model.step == .blocking && tried))
+                    .accessibilityIdentifier("onboarding-next")
+                    // No wider than SheetHost's content on a wide screen (the open iPhone Duo, #866); a phone is narrower anyway.
+                    if mock.shape == .phone {
+                        next.frame(maxWidth: MobileScreenClass.contentCap)
+                    } else {
+                        next.frame(maxWidth: min(mock.size.width, MobileScreenClass.contentCap))
+                    }
+                    if model.step == .defaultBrowser {
+                        Button(MobileOnboarding.defaultBrowserSkip) { model.later() }
+                            .scaledFont(size: 17, weight: .medium, relativeTo: .body)
+                            .foregroundStyle(OnboardingColors.ink)
+                            .padding(.top, 16)
+                            .accessibilityIdentifier("onboarding-skip")
+                    }
+                    Spacer().frame(height: 18)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 24)
-                .opacity(MobileOnboarding.showsNext(model.step, tried: tried) && model.progress != .working ? 1 : 0)
-                .disabled(!MobileOnboarding.showsNext(model.step, tried: tried) || (model.step == .blocking && tried))
-                .accessibilityIdentifier("onboarding-next")
-                if model.step == .defaultBrowser {
-                    Button(MobileOnboarding.defaultBrowserSkip) { model.later() }
-                        .scaledFont(size: 17, weight: .medium, relativeTo: .body)
-                        .foregroundStyle(OnboardingColors.ink)
-                        .padding(.top, 16)
-                        .accessibilityIdentifier("onboarding-skip")
-                }
-                Spacer().frame(height: 18)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { buttonsHeight = $0 }
             }
             if MobileOnboarding.showsSkip(model.step, tried: tried) && model.progress == .idle {
-                Button("Skip") { model.advance() }
+                Button(L10n.tr("Skip")) { model.advance() }
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 20)
@@ -109,69 +146,82 @@ struct OnboardingView: View {
                     .transition(.move(edge: .bottom))
             }
         }
-        .animation(.easeInOut(duration: 0.5), value: MobileOnboarding.isVivid(model.step))
     }
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(in geometry: GeometryProxy, mock: MobileOnboarding.Mock) -> some View {
         switch model.step {
         case .welcome:
             WelcomeStep()
         case .meet:
-            VStack(spacing: 26) {
-                OnboardingTitle(text: MobileOnboarding.meetTitle)
-                VStack(spacing: 10) {
-                    ForEach(Array(MobileOnboarding.cards.enumerated()), id: \.offset) { index, card in
-                        HStack(spacing: 12) {
-                            Image(systemName: card.symbol)
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(Self.cardColors[index % Self.cardColors.count], in: Circle())
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(card.title).scaledFont(size: 15, weight: .bold, relativeTo: .body).foregroundStyle(OnboardingColors.pillText)
-                                Text(card.detail).scaledFont(size: 14, weight: .regular, relativeTo: .subheadline).foregroundStyle(OnboardingColors.pillDetail)
+            // Scrolls when the cards don't fit above Next: at the largest text sizes they were cut off, the last one
+            // under Next (#1211).
+            ScrollView {
+                    VStack(spacing: 26) {
+                        OnboardingTitle(text: MobileOnboarding.meetTitle)
+                        VStack(spacing: 10) {
+                            ForEach(Array(MobileOnboarding.cards.enumerated()), id: \.offset) { index, card in
+                                HStack(spacing: 12) {
+                                    Image(systemName: card.symbol)
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 28, height: 28)
+                                        .background(Self.cardColors[index % Self.cardColors.count], in: Circle())
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(card.title).scaledFont(size: 15, weight: .bold, relativeTo: .body).foregroundStyle(OnboardingColors.pillText)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Text(card.detail).scaledFont(size: 14, weight: .regular, relativeTo: .subheadline).foregroundStyle(OnboardingColors.pillDetail)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .background(.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                             }
-                            Spacer(minLength: 0)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .background(.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .padding(.horizontal, 24)
+                        .environment(\.colorScheme, .light)
                     }
-                }
-                .padding(.horizontal, 24)
-                .environment(\.colorScheme, .light)
+                    .padding(.top, 50)
+                    .padding(.bottom, 12)
             }
-            .padding(.top, 50)
+            .scrollBounceBehavior(.basedOnSize)
+            .padding(.bottom, buttonsHeight)
+            .accessibilityIdentifier("onboarding-scroll")
         case .browseForMe:
-            VStack(spacing: 24) {
-                StepHeading(title: MobileOnboarding.browseTitle, progress: model.progress)
-                BrowseDemo(progress: $model.progress)
+            demo(title: MobileOnboarding.browseTitle, in: geometry, mock: mock) {
+                BrowseDemo(mock: mock, progress: $model.progress)
             }
-            .padding(.top, 40)
         case .pinch:
-            VStack(spacing: 24) {
-                StepHeading(title: MobileOnboarding.pinchTitle, progress: model.progress)
-                PinchDemo(progress: $model.progress)
+            demo(title: MobileOnboarding.pinchTitle, in: geometry, mock: mock) {
+                PinchDemo(mock: mock, progress: $model.progress)
             }
-            .padding(.top, 40)
         case .icon:
+            let scale = MobileOnboarding.fitScale(available: geometry.size.height, topInset: geometry.safeAreaInsets.top,
+                                                  bottomInset: geometry.safeAreaInsets.bottom, heading: iconTitleHeight,
+                                                  scalable: iconGridHeight, topPadding: 50, spacing: 30, bottomReserved: buttonsHeight + 16)
             VStack(spacing: 30) {
                 OnboardingTitle(text: MobileOnboarding.iconTitle)
-                AppIconGrid(selected: model.icon, onVivid: true) { icon in
+                    .fixedSize(horizontal: false, vertical: scale < 1)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { iconTitleHeight = $0 }
+                AppIconGrid(icons: MobileAppIcon.onboardingChoices, selected: model.icon, onVivid: true, scale: scale) { icon in
                     model.icon = icon
                     model.setIcon(icon)
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { iconGridHeight = $0 }
+                .frame(height: scale < 1 ? iconGridHeight * scale : nil)
                 .padding(.horizontal, 60)
             }
             .padding(.top, 50)
         case .blocking:
-            VStack(spacing: 24) {
-                StepHeading(title: MobileOnboarding.blockingTitle, progress: model.progress)
-                BlockingDemo(blocks: $model.blocksAdsAndTrackers)
+            demo(title: MobileOnboarding.blockingTitle, in: geometry, mock: mock) {
+                BlockingDemo(mock: mock, blocks: $model.blocksAdsAndTrackers)
                     .blur(radius: model.progress == .done ? 6 : 0)
             }
-            .padding(.top, 40)
         case .defaultBrowser:
+            // Scrolls when it doesn't fit above Set as Default and Skip: at the largest text sizes its text ran under
+            // them (#1211).
+            ScrollView {
             VStack(spacing: 18) {
                 Spacer().frame(height: 110)
                 Image(model.icon.previewName)
@@ -180,19 +230,56 @@ struct OnboardingView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 29, style: .continuous))
                     .shadow(color: .black.opacity(0.2), radius: 16, y: 8)
                     .accessibilityHidden(true)
+                // Already 42 pt, it stops growing at the second accessibility size and takes the width the other
+                // titles have there, so its longest word still fits a line (#1211).
                 Text(MobileOnboarding.defaultBrowserTitle)
                     .scaledFont(size: 42, weight: .heavy, relativeTo: .largeTitle)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                     .foregroundStyle(OnboardingColors.ink)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 60)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 28 : 60)
                     .accessibilityIdentifier("onboarding-title")
                 Text(MobileOnboarding.defaultBrowserBody)
                     .scaledFont(size: 15, weight: .regular, relativeTo: .body)
                     .foregroundStyle(Color(white: 0.2))
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 44)
+                    .accessibilityIdentifier("onboarding-body")
             }
+            .padding(.bottom, 12)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .padding(.bottom, buttonsHeight)
+            .accessibilityIdentifier("onboarding-scroll")
         }
+    }
+
+    private func demo<Picture: View>(title: String, in geometry: GeometryProxy, mock: MobileOnboarding.Mock, @ViewBuilder picture: () -> Picture) -> some View {
+        let scale = MobileOnboarding.fitScale(available: geometry.size.height, topInset: geometry.safeAreaInsets.top,
+                                              bottomInset: geometry.safeAreaInsets.bottom, heading: headingHeight,
+                                              scalable: mock.size.height)
+        return VStack(spacing: 24) {
+            // Always its whole wrapped height, so the phone shrinks instead: squeezed, the title measured one line,
+            // which fit, and was cut to it at the largest text sizes (#1211).
+            StepHeading(title: title, progress: model.progress)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headingHeight = $0 }
+            Group {
+                if scale < 1 {
+                    picture()
+                        .scaleEffect(scale)
+                        .frame(width: mock.size.width * scale, height: mock.size.height * scale)
+                } else {
+                    picture()
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("onboarding-mock")
+            .accessibilityValue(mock.shape.rawValue)
+        }
+        .padding(.top, 40)
     }
 
     /// The four pills' round icons: red, purple, blue, cyan.
@@ -299,16 +386,35 @@ private struct HowToSheet: View {
     }
 }
 
-/// The app's icons in a grid with a radio mark under each: onboarding's step and Settings' picker.
+/// The app's icons in a grid with a radio mark under each: onboarding's step (Cra's own four) and Settings'
+/// picker (every icon, scrolling).
 struct AppIconGrid: View {
+    var icons = MobileAppIcon.allCases
     let selected: MobileAppIcon
     /// On onboarding's gradient: white radios, and a white frame round the picked icon.
     var onVivid = false
+    var scale: CGFloat = 1
     let pick: (MobileAppIcon) -> Void
 
+    /// The widest the grid gets on an iPhone (Settings' picker on a Pro Max: 440 pt less its
+    /// padding). An iPad's wider sheet keeps that size, centred, instead of growing the icons
+    /// until the second row falls off the sheet.
+    static let maxWidth: CGFloat = 360
+
     var body: some View {
+        Group {
+            if scale < 1 {
+                grid.scaleEffect(scale)
+            } else {
+                grid
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var grid: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 22), count: 2), spacing: 22) {
-            ForEach(MobileAppIcon.allCases) { icon in
+            ForEach(icons) { icon in
                 Button { pick(icon) } label: {
                     VStack(spacing: 10) {
                         Image(icon.previewName)
@@ -340,6 +446,7 @@ struct AppIconGrid: View {
                 .accessibilityAddTraits(icon == selected ? .isSelected : [])
             }
         }
+        .frame(maxWidth: Self.maxWidth)
     }
 }
 
@@ -356,7 +463,7 @@ struct AppIconPicker: View {
             .padding(40)
         }
         .background(Color(.systemGroupedBackground))
-        .navigationTitle("App Icon")
+        .navigationTitle(L10n.tr("App Icon"))
         .navigationBarTitleDisplayMode(.inline)
     }
 

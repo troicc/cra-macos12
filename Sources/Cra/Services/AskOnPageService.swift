@@ -9,62 +9,47 @@ import FoundationModels
 /// level-triggered Observation can coalesce a same-turn off/on pair and cannot preserve that edge.
 @MainActor @Perceptible
 final class AskOnPageService {
-    enum Failure: Error, Equatable {
-        case unreadablePage, inputTooLong, unavailable, contextOverflow, refused, generationFailed, incompleteAnswer, invalidAnswer, timedOut
-    }
-    enum Phase: Equatable { case idle, reading, answering, failed(Failure) }
-    struct Message: Identifiable {
-        let id: UUID
-        let question: String
-        var answer: AskOnPage.Answer?
-        var isPartialPage = false
-        var fractionRead: Double?
-        var olderMessagesHidden = false
-    }
-    enum QuoteStatus: String { case loading, found, notFound }
-    struct QuoteNavigation {
-        let messageID: UUID
-        let index: Int
-        let request: AskOnPage.FindRequest
-        var status: QuoteStatus
-    }
     private(set) var quoteNavigation: QuoteNavigation?
-    typealias Generate = @MainActor (AskOnPagePrompt.Fitted, @escaping @MainActor (AskOnPage.Draft) -> Void) async throws -> AskOnPage.Draft
-    static let requestTimeout: TimeInterval = 90
 
     private(set) var phase: Phase = .idle
-    private(set) var messages: [Message] = []
-    private(set) var current: Message?
-    private(set) var olderMessagesHidden = false
-    var isLoading: Bool { phase == .reading || phase == .answering }
-    var failureText: String? {
-        guard case .failed(let failure) = phase else { return nil }
-        switch failure {
-        case .unreadablePage: return AskOnPagePrompt.unreadable
-        case .inputTooLong: return "This question is too long. Try a shorter question."
-        case .unavailable: return "Apple Intelligence isn’t available right now."
-        case .timedOut: return "Sorry, the answer took too long. Try again."
-        default: return AskOnPagePrompt.failed
-        }
-    }
 
-    @PerceptionIgnored private let browsers: BrowserManager
+    private(set) var messages: [Message] = []
+
+    private(set) var current: Message?
+
+    private(set) var olderMessagesHidden = false
+
+    /// The window's page: a browser window's BrowserManager, or a Peek's page (#1097).
+    @PerceptionIgnored private let browsers: any AskOnPagePageSource
+
     @PerceptionIgnored private let enabled: @MainActor () -> Bool
+
     @PerceptionIgnored private let available: @MainActor () -> Bool
+
     @PerceptionIgnored private let generate: Generate
+
     @PerceptionIgnored private let countTokens: AskOnPagePrompt.TokenCount
+
     @PerceptionIgnored private let estimatedTokenCount: Bool
+
     @PerceptionIgnored private let clock: Scheduler
+
     @PerceptionIgnored private var context: AskOnPageContext?
+
     @PerceptionIgnored private var task: Task<Void, Never>?
+
     @PerceptionIgnored private var deadline: ScheduledWork?
+
     @PerceptionIgnored private var invalidationObservers: [NSObjectProtocol] = []
+
     /// The streamed answer reaches `current` at most ten times a second (#417).
     @PerceptionIgnored private var pacing = AskOnPageStreamPacing()
+
     @PerceptionIgnored private var pendingSnapshot: AskOnPage.Answer?
+
     @PerceptionIgnored private var snapshotFlush: ScheduledWork?
 
-    init(browsers: BrowserManager, settingsStore: SidebarStore? = nil, enabled: @escaping @MainActor () -> Bool,
+    init(browsers: any AskOnPagePageSource, settingsStore: SidebarStore? = nil, enabled: @escaping @MainActor () -> Bool,
          available: @escaping @MainActor () -> Bool = { TidyTabsService.shared.currentModelAvailable && AskOnPageLocalModel.isAvailable },
          clock: Scheduler? = nil, countTokens: AskOnPagePrompt.TokenCount? = nil, generate: Generate? = nil) {
         self.browsers = browsers; self.enabled = enabled; self.available = available
@@ -106,6 +91,49 @@ final class AskOnPageService {
         invalidationObservers.forEach(NotificationCenter.default.removeObserver)
         task?.cancel()
         Task { @MainActor [deadline] in deadline?.cancel() }
+    }
+}
+
+extension AskOnPageService {
+    enum Failure: Error, Equatable {
+        case unreadablePage, inputTooLong, unavailable, contextOverflow, refused, generationFailed, incompleteAnswer, invalidAnswer, timedOut
+    }
+
+    enum Phase: Equatable { case idle, reading, answering, failed(Failure) }
+
+    struct Message: Identifiable {
+        let id: UUID
+        let question: String
+        var answer: AskOnPage.Answer?
+        var isPartialPage = false
+        var fractionRead: Double?
+        var olderMessagesHidden = false
+    }
+
+    enum QuoteStatus: String { case loading, found, notFound }
+
+    struct QuoteNavigation {
+        let messageID: UUID
+        let index: Int
+        let request: AskOnPage.FindRequest
+        var status: QuoteStatus
+    }
+
+    typealias Generate = @MainActor (AskOnPagePrompt.Fitted, @escaping @MainActor (AskOnPage.Draft) -> Void) async throws -> AskOnPage.Draft
+
+    static let requestTimeout: TimeInterval = 90
+
+    var isLoading: Bool { phase == .reading || phase == .answering }
+
+    var failureText: String? {
+        guard case .failed(let failure) = phase else { return nil }
+        switch failure {
+        case .unreadablePage: return AskOnPagePrompt.unreadable
+        case .inputTooLong: return L10n.tr("This question is too long. Try a shorter question.")
+        case .unavailable: return L10n.tr("Apple Intelligence isn’t available right now.")
+        case .timedOut: return L10n.tr("Sorry, the answer took too long. Try again.")
+        default: return AskOnPagePrompt.failed
+        }
     }
 
     /// Closing the panel/window clears page text and history and invalidates even a cancellation-ignoring provider.
@@ -186,11 +214,14 @@ final class AskOnPageService {
         task = Task { [weak self] in
             do {
                 var overflowed = false, echoes = 0
+                // Set after a refusal: the form to ask again in (#584).
+                var form: AskOnPage.Form?
                 while true {
                     try Task.checkCancellation()
                     // Overflow retry has a smaller budget and a fresh provider session. Failed partial text is replaced.
                     guard let fitted = try await AskOnPagePrompt.fit(page: page, question: question, history: history,
-                        language: language, currentDate: date, inputLimit: overflowed ? 2048 : 3072, countTokens: countTokens, estimatedTokenCount: estimated) else {
+                        language: language, currentDate: date, inputLimit: overflowed ? 2048 : 3072, countTokens: countTokens, estimatedTokenCount: estimated,
+                        form: form) else {
                         self?.fail(.inputTooLong, id: id); return
                     }
                     guard self?.accepts(id) == true else { self?.refresh(); return }
@@ -220,7 +251,13 @@ final class AskOnPageService {
                         guard self?.accepts(id) == true else { self?.refresh(); return }
                         self?.dropPendingSnapshot()
                         self?.current?.answer = answer
-                    } catch Failure.contextOverflow where !overflowed { overflowed = true; continue }
+                    } catch Failure.contextOverflow where !overflowed { overflowed = true; continue
+                    } catch Failure.refused where fitted.form.afterRefusal != nil {
+                        // The on-device model refuses quoted answers about some pages it answers in plain text (#584).
+                        CraLog.note("Ask on Page: the model refused the \(fitted.form) answer; asking for plain text")
+                        form = fitted.form.afterRefusal
+                        continue
+                    }
                     try Task.checkCancellation()
                     self?.finish(id)
                     return
@@ -358,15 +395,15 @@ enum AskOnPageLocalModel {
     #if canImport(FoundationModels)
     /// The earlier questions and answers as turns of their own, before the prompt (#417).
     @available(macOS 26.0, *)
-    static func session(for fitted: AskOnPagePrompt.Fitted) -> LanguageModelSession {
-        guard !fitted.turns.isEmpty else { return LanguageModelSession(instructions: fitted.instructions) }
+    static func session(for fitted: AskOnPagePrompt.Fitted, model: SystemLanguageModel = .default) -> LanguageModelSession {
+        guard !fitted.turns.isEmpty else { return LanguageModelSession(model: model, instructions: fitted.instructions) }
         func text(_ s: String) -> [Transcript.Segment] { [.text(Transcript.TextSegment(content: s))] }
         var entries: [Transcript.Entry] = [.instructions(Transcript.Instructions(segments: text(fitted.instructions), toolDefinitions: []))]
         for turn in fitted.turns {
             entries.append(.prompt(Transcript.Prompt(segments: text(turn.question))))
             entries.append(.response(Transcript.Response(assetIDs: [], segments: text(turn.answer))))
         }
-        return LanguageModelSession(transcript: Transcript(entries: entries))
+        return LanguageModelSession(model: model, transcript: Transcript(entries: entries))
     }
     #endif
 
@@ -376,9 +413,11 @@ enum AskOnPageLocalModel {
             let draft = AskOnPage.fixtureDraft(question: fitted.question, source: fitted.source, echoed: fakeEchoes)
             fakeEchoes = AskOnPagePrompt.echoesPrompt(draft.answer ?? "") ? fakeEchoes + 1 : 0
             update(.init(excerpts: draft.excerpts, answer: nil))
-            // About a token every 20 ms, as the on-device model streams a long answer.
+            // About a token every 20 ms, as the on-device model streams a long answer, in at most about 100 steps: in 5
+            // characters at a time a long summary took a thousand, past 50 s on Nightly's runners, and its
+            // scenario saw it unfinished. 100 in 2 s still outpace the card's ten redraws a second.
             let answer = draft.answer ?? ""
-            for end in stride(from: 5, to: answer.count, by: 5) {
+            for end in stride(from: 5, to: answer.count, by: max(5, answer.count / 100)) {
                 try await Task.compatSleep(milliseconds: 20)
                 update(.init(excerpts: draft.excerpts, answer: String(answer.prefix(end))))
             }
@@ -390,6 +429,19 @@ enum AskOnPageLocalModel {
         #if canImport(FoundationModels)
         if #available(macOS 26.0, *) {
             do {
+                if fitted.form == .plain {
+                    // Plain text after a refusal (#584): the guardrails Apple gives text-to-text work such as
+                    // answering about an article, which apply only to text answers, not to typed ones.
+                    let session = session(for: fitted, model: SystemLanguageModel(guardrails: .permissiveContentTransformations))
+                    var last = ""
+                    for try await snapshot in session.streamResponse(to: fitted.prompt, options: options) {
+                        try Task.checkCancellation()
+                        guard snapshot.content.utf8.count <= 300_000 else { throw AskOnPageService.Failure.invalidAnswer }
+                        last = snapshot.content
+                        update(.init(excerpts: [], answer: last))
+                    }
+                    return AskOnPage.plainDraft(last)
+                }
                 let session = session(for: fitted)
                 if fitted.form == .summary {
                     // No quote field: asked for a list, the model copied a page paragraph as the quote and the answer (#417).
@@ -411,6 +463,8 @@ enum AskOnPageLocalModel {
                 }
                 return try completeDraft(from: last)
             } catch let error as LanguageModelSession.GenerationError {
+                // Which one it was: every kind but three reads "Sorry, I encountered an error" (#584).
+                CraLog.note("Ask on Page: the model failed: \(error)")
                 switch error {
                 case .exceededContextWindowSize: throw AskOnPageService.Failure.contextOverflow
                 case .refusal, .guardrailViolation: throw AskOnPageService.Failure.refused

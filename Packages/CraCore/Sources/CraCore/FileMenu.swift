@@ -15,6 +15,9 @@ import Foundation
 ///     ──
 ///     Share…, Capture…, Capture Full Page, Capture in Portrait Mode, Save Page As, Print
 ///
+/// Cra adds Install Page as App… after Save Page As (Discussion #470; Victor asked for it in the menu, 4 Dec 2026).
+/// Arc had no such row; Chrome keeps it beside Save Page As in its "Cast, save and share" menu.
+///
 /// Arc also carries New Note, Archive Tab and Send to Dia as hidden rows; they never show, so
 /// Cra leaves them out. Arc keeps New Space… in the Spaces menu and New Folder… in Tabs.
 public enum FileMenu {
@@ -23,13 +26,27 @@ public enum FileMenu {
         ["editURL"],
         ["newProfile", "newEasel"],
         ["closeWindow", "closeTab"],
-        ["share", "capturePage", "captureFullPage", "capturePortrait", "savePageAs", "print"],
+        ["share", "capturePage", "captureFullPage", "capturePortrait", "savePageAs", "installApp", "print"],
     ]
 
     /// Whether a row shows. Arc hides Close Tab while no tab is selected (its window shows the
     /// command bar over an empty page); ⌘W still closes the window then.
     public static func shows(_ id: String, tabSelected: Bool) -> Bool {
         id == "closeTab" ? tabSelected : true
+    }
+
+    /// What ⌘W (Close Tab, Arc's "Close current tab or window") closes.
+    public enum CloseTarget: String, Equatable, Sendable {
+        case commandBar, tab, window
+    }
+
+    /// What ⌘W closes, what is in front first. With a tab selected the command bar goes as Escape does
+    /// and the tab stays (#497); then the tab. A window with no tab closes as a whole, the bar over it or
+    /// not, as Arc's new windows do at once (#644): Close Tab is hidden there, so ⌘W is the window's. On the home
+    /// page the bar is the page's own search field (`barInPage`), part of the tab, so the tab goes at once.
+    public static func closeTab(commandBarOpen: Bool, tabSelected: Bool, barInPage: Bool = false) -> CloseTarget {
+        guard tabSelected else { return .window }
+        return commandBarOpen && !barInPage ? .commandBar : .tab
     }
 
     /// The rows that show, in sections, as the menu draws them.

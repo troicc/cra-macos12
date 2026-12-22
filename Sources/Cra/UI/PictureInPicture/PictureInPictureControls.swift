@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// Arc's Picture in Picture hover controls, drawn over the video.
 ///
@@ -11,7 +12,7 @@ import AppKit
 /// through to the overlay, which drags and resizes the window.
 @MainActor
 final class PictureInPictureControlsView: NSView {
-    var isPlaying = false { didSet { playButton.symbol = isPlaying ? "pause.fill" : "play.fill"; playButton.tip = isPlaying ? "Pause" : "Play" } }
+    var isPlaying = false { didSet { playButton.symbol = isPlaying ? "pause.fill" : "play.fill"; playButton.tip = isPlaying ? L10n.tr("Pause") : L10n.tr("Play") } }
 
     var address = "" { didSet { addressLabel.stringValue = address; needsLayout = true } }
 
@@ -26,15 +27,55 @@ final class PictureInPictureControlsView: NSView {
     private let scrim = CALayer()
     private let addressLabel = NSTextField(labelWithString: "")
     private static let topButtonSize: CGFloat = 26
-    private let closeButton = PictureInPictureButton(symbol: "xmark", pointSize: 12, diameter: topButtonSize, tip: "Close")
-    private let backButton = PictureInPictureButton(symbol: "pip.exit", pointSize: 13, diameter: topButtonSize, tip: "Back to Tab")
+    private let closeButton = PictureInPictureButton(symbol: "xmark", pointSize: 12, diameter: topButtonSize, tip: L10n.tr("Close"))
+    private let backButton = PictureInPictureButton(symbol: "pip.exit", pointSize: 13, diameter: topButtonSize, tip: L10n.tr("Back to Tab"))
     // Arc's `minus` with "Minimize" (Arc 1.173 binary).
-    private let minimizeButton = PictureInPictureButton(symbol: "minus", pointSize: 12, diameter: topButtonSize, tip: "Minimize")
+    private let minimizeButton = PictureInPictureButton(symbol: "minus", pointSize: 12, diameter: topButtonSize, tip: L10n.tr("Minimize"))
     // Sized in layout() from PictureInPictureLayout.centreControls.
-    private let playButton = PictureInPictureButton(symbol: "play.fill", pointSize: 28, diameter: 52, tip: "Play")
-    private let skipBackButton = PictureInPictureButton(symbol: "gobackward.15", pointSize: 28, diameter: 46, tip: "Skip back 15 seconds")
-    private let skipAheadButton = PictureInPictureButton(symbol: "goforward.15", pointSize: 28, diameter: 46, tip: "Skip ahead 15 seconds")
+    private let playButton = PictureInPictureButton(symbol: "play.fill", pointSize: 28, diameter: 52, tip: L10n.tr("Play"))
+    private let skipBackButton = PictureInPictureButton(symbol: "gobackward.15", pointSize: 28, diameter: 46, tip: L10n.tr("Skip back 15 seconds"))
+    private let skipAheadButton = PictureInPictureButton(symbol: "goforward.15", pointSize: 28, diameter: 46, tip: L10n.tr("Skip ahead 15 seconds"))
     private var buttons: [PictureInPictureButton] { [backButton, minimizeButton, closeButton, playButton, skipBackButton, skipAheadButton] }
+    private var centreButtons: [PictureInPictureButton] { [playButton, skipBackButton, skipAheadButton] }
+    private var pinchControlsSuppressed = false
+    private var pointerAtPinchEnd: NSPoint?
+    var pointerLocationOnScreen: () -> NSPoint = { NSEvent.mouseLocation }
+
+    func setPinchControlsSuppressed(_ suppressed: Bool) {
+        guard suppressed != pinchControlsSuppressed else { return }
+        pinchControlsSuppressed = suppressed
+        if suppressed {
+            pointerAtPinchEnd = nil
+            hideTimer?.invalidate()
+            hideTimer = nil
+            shown = false
+            for button in buttons { button.withdrawTip() }
+            refreshCentreHover(atWindowPoint: nil)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            layer?.removeAnimation(forKey: "fade")
+            layer?.opacity = 0
+            CATransaction.commit()
+        } else {
+            // Moving or resizing the window can itself produce enter/move events.
+            // Don't reveal until the pointer physically moves in screen coordinates.
+            pointerAtPinchEnd = pointerLocationOnScreen()
+        }
+    }
+
+    var playbackControlsVisible: Bool { shown }
+
+    /// Check the current frames, not AppKit's enter/exit history: during a resize
+    /// the tracking rectangles move even when the pointer does not.
+    func refreshCentreHover(atWindowPoint point: NSPoint?) {
+        let local = pinchControlsSuppressed || pointerAtPinchEnd != nil ? nil : point.map { convert($0, from: nil) }
+        let hovered = local.flatMap { p in
+            bounds.contains(p) ? centreButtons.first { !$0.isHidden && $0.frame.contains(p) } : nil
+        }
+        for button in centreButtons { button.setHovered(button === hovered) }
+    }
+
+    var centreHoverCount: Int { centreButtons.filter(\.isHovered).count }
     private var hideTimer: Timer?
     private var shown = false
 
@@ -57,12 +98,14 @@ final class PictureInPictureControlsView: NSView {
         addressLabel.lineBreakMode = .byTruncatingMiddle
         addressLabel.maximumNumberOfLines = 1
         addSubview(addressLabel)
+        for b in centreButtons { b.managesOwnHover = false }
         for b in buttons {
             addSubview(b)
             b.onPress = { [weak self] in self?.show() }
+            b.allowTip { [weak self] in self?.playbackControlsVisible == true }
         }
         closeButton.onClick = { PictureInPictureChrome.shared.actions?.close() }
-        backButton.onClick = { PictureInPictureChrome.shared.actions?.backToTab() }
+        backButton.onClick = { PictureInPictureChrome.shared.backToTab() }
         minimizeButton.onClick = { PictureInPictureChrome.shared.actions?.minimize() }
         playButton.onClick = { [weak self] in
             PictureInPictureChrome.shared.actions?.togglePlayback()
@@ -80,6 +123,20 @@ final class PictureInPictureControlsView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     override var isFlipped: Bool { true }
+
+    func handlePlaybackKey(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty else { return false }
+        switch Int(event.keyCode) {
+        case kVK_LeftArrow: skipBackButton.onClick()
+        case kVK_RightArrow: skipAheadButton.onClick()
+        case kVK_Space: playButton.onClick()
+        default: return false
+        }
+        return true
+    }
+
+    /// The dimmer must cover the whole video even while the two windows resize.
+    var dimmerFrame: CGRect { scrim.frame }
 
     /// The centre cluster as laid out, for `cra://debug?pip`.
     var readout: String {
@@ -115,7 +172,7 @@ final class PictureInPictureControlsView: NSView {
         scrim.frame = bounds
         CATransaction.commit()
         // Back to Tab shows its words from 400 pt wide, as in Arc.
-        backButton.label = PictureInPictureLayout.labelsBackToTab(width: bounds.width) ? "Back to Tab" : nil
+        backButton.label = PictureInPictureLayout.labelsBackToTab(width: bounds.width) ? L10n.tr("Back to Tab") : nil
         let bar = PictureInPictureLayout.topBar(width: bounds.width, buttonSize: Self.topButtonSize, backWidth: backButton.fittingWidth,
                                                 addressWidth: addressLabel.stringValue.isEmpty ? 0 : PictureInPictureButton.textWidth(addressLabel))
         backButton.frame = bar.back
@@ -142,6 +199,7 @@ final class PictureInPictureControlsView: NSView {
         let area = PictureInPictureScrubber.dragArea(in: bounds.size)
         scrubber.frame = NSRect(x: area.minX, y: bounds.height - area.maxY, width: area.width, height: area.height)
         scrubber.track = PictureInPictureScrubber.track(in: bounds.size).offsetBy(dx: -area.minX, dy: -area.minY)
+        if !pinchControlsSuppressed { refreshCentreHover(atWindowPoint: window?.mouseLocationOutsideOfEventStream) }
     }
 
     // Only the buttons are hit; drags anywhere else reach the overlay view below. A button takes
@@ -149,6 +207,7 @@ final class PictureInPictureControlsView: NSView {
     // it opened, or rested there): fading is drawing, and a click on a hidden play button still
     // means play, not a drag (#134).
     override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !pinchControlsSuppressed else { return nil }
         let p = convert(point, from: superview)
         if let b = buttons.first(where: { !$0.isHidden && $0.frame.contains(p) }) { return b }
         // The scrubber only while it shows: a press on the bare video's bottom moves the window.
@@ -161,11 +220,30 @@ final class PictureInPictureControlsView: NSView {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self))
     }
 
-    override func mouseEntered(with event: NSEvent) { show() }
-    override func mouseMoved(with event: NSEvent) { show() }
-    override func mouseExited(with event: NSEvent) { hide(after: 0) }
+    override func mouseEntered(with event: NSEvent) {
+        guard pointerAtPinchEnd == nil else { return }
+        mouseMoved(with: event)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        pointerMoved(atWindowPoint: event.locationInWindow, onScreen: pointerLocationOnScreen())
+    }
+
+    func pointerMoved(atWindowPoint point: NSPoint, onScreen screenPoint: NSPoint) {
+        guard !pinchControlsSuppressed, bounds.contains(convert(point, from: nil)) else { return }
+        if let end = pointerAtPinchEnd, hypot(screenPoint.x - end.x, screenPoint.y - end.y) < 1 { return }
+        pointerAtPinchEnd = nil
+        refreshCentreHover(atWindowPoint: point)
+        show()
+    }
+    override func mouseExited(with event: NSEvent) {
+        refreshCentreHover(atWindowPoint: nil)
+        hide(after: 0)
+    }
 
     private func show() {
+        guard !pinchControlsSuppressed else { return }
+        pointerAtPinchEnd = nil
         if !shown {
             shown = true
             fade(to: 1, duration: PictureInPictureLayout.fadeDuration)
@@ -185,6 +263,7 @@ final class PictureInPictureControlsView: NSView {
             if self.scrubber.isDragging { self.hide(after: 2.5); return }
             if pointerInside(), self.buttons.contains(where: { $0.isHovered && !$0.isHidden }) { self.hide(after: 2.5); return }
             self.shown = false
+            for button in self.buttons { button.withdrawTip() }
             self.fade(to: 0, duration: PictureInPictureLayout.fadeDuration)
         }
         if delay == 0 { action(); return }
@@ -237,7 +316,7 @@ final class PictureInPictureScrubberView: NSView {
             layer?.addSublayer(l)
         }
         setAccessibilityRole(.slider)
-        setAccessibilityLabel("Time")
+        setAccessibilityLabel(L10n.tr("Time"))
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -303,6 +382,10 @@ final class PictureInPictureButton: NSView {
     var onPress: () -> Void = {}
     var symbol: String { didSet { image.image = Self.image(symbol, pointSize) } }
     private(set) var isHovered = false { didSet { updateBackground() } }
+    var managesOwnHover = true
+    func setHovered(_ hovered: Bool) {
+        if isHovered != hovered { isHovered = hovered }
+    }
     private var isPressed = false { didSet { updateBackground() } }
     private var pointSize: CGFloat
     private var diameter: CGFloat
@@ -327,6 +410,9 @@ final class PictureInPictureButton: NSView {
     private var tipAnchor: ArcTooltipAnchorView?
     /// Arc-style hover tip (ArcTooltip), not AppKit's yellow one.
     var tip: String { didSet { tipAnchor?.text = tip; setAccessibilityLabel(tip) } }
+    func allowTip(_ condition: @escaping () -> Bool) { tipAnchor?.allowsPresentation = condition }
+    func withdrawTip() { tipAnchor?.withdrawTip() }
+
 
     init(symbol: String, pointSize: CGFloat, diameter: CGFloat, tip: String) {
         self.symbol = symbol
@@ -396,11 +482,13 @@ final class PictureInPictureButton: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         for t in trackingAreas { removeTrackingArea(t) }
-        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        if managesOwnHover {
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        }
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovered = true }
-    override func mouseExited(with event: NSEvent) { isHovered = false }
+    override func mouseEntered(with event: NSEvent) { if managesOwnHover { setHovered(true) } }
+    override func mouseExited(with event: NSEvent) { if managesOwnHover { setHovered(false) } }
     override func mouseDown(with event: NSEvent) { isPressed = true; onPress() }
     override func mouseUp(with event: NSEvent) {
         isPressed = false

@@ -72,7 +72,10 @@ Google services as well as its newer engine and no CEF.
 - **The first launch after an update** (`UpdatePrewarm`): macOS checks a bundle it hasn't run before,
   2–3 s before any of Cra's code runs; the staged update now runs once, hidden, beforehand. Not
   measured on Cra yet: compare the first launch of a fresh copy of the notarized app with one that
-  was started once and killed (`CRA_PREWARM=1` exits at the top of main.swift).
+  was started once and killed (`CRA_PREWARM=1` exits at the top of main.swift). macOS keeps its
+  verdict on each file and Sparkle installs by moving the staged files, so a refusal would be
+  installed too: a run whose Cra Framework didn't load exits 3, and its staged copy is swapped for a
+  fresh clone before Sparkle installs it (crash-update-relaunch-library-denied).
 
 Tried and taken out: waking Chromium's frame clock on a sidebar press (no gain: Cra's pages keep
 their frame while hidden), and MemoryPurgeOnFreeze (no memory saved on these pages, and idle CPU
@@ -131,6 +134,9 @@ and opening a site from 36 to 16 ms; and **tabs switch on the press**, as Arc do
 1.173.1), which takes the click's own length (typically ~90 ms) off every sidebar switch.
 
 ### 2. A newer Chromium
+
+Done by 3: on Chrome's own framework Cra builds Chrome's stable tags itself, and `scripts/check-engine-update.sh`
+says when stable has a fix Cra lacks ([development.md](development.md)). The note from 13 Nov, when Cra was on CEF:
 
 13 Nov 2026: CEF has a 158 branch (8127, Chromium 158.0.8127.18, 10 Nov), still a beta engine; Cra takes
 stable CEF only (check-cef-update.sh, the release gate), so it waits for Chrome 158 stable unless Victor
@@ -229,13 +235,68 @@ with and without, two interleaved rounds), so they stay on.
   window's layout, Core Animation commits and the spare page made after it (~20 ms, a second later);
   no single cost to take. Start → window open: ~0.9 s.
 
+### Done 6 Dec 2026: pages without a playing video aren't watched (Speedometer 3.1 +9–11 %)
+
+Cra's isolated world (`PageScript.videoPlayback`, #1007) put a subtree MutationObserver on every document and open
+shadow root, in every frame, and walked each inserted branch (`querySelectorAll('*')`) for videos and shadow roots.
+Speedometer's workloads run in a frame and build and tear down thousands of nodes, so they paid for it on every change.
+Now a document is only listened to for `playing` (capture, on the document and on each open shadow root as
+`attachShadow` makes it, and once at DOMContentLoaded for the parser's shadow roots), and watched as before once a video
+in it plays. A document between top and a playing frame watches only for that frame's removal. `video-watch-on-play.scenario`
+pins it; the little-window scenarios (#1007) and pause-all-media still pass.
+
+Speedometer 3.1 on a Devin macOS VM (12-core Apple silicon, 16 GB, Xcode 27 RC), `xbench`'s page and score hook driven
+through `CRA_COMMAND_FILE`, the two builds interleaved, three sessions on different hours (the first two before the
+removal watch for nested frames was added, which only runs in a frame with a playing video):
+
+| Session | Before | After |
+|---|---|---|
+| 1 | 46.9–48.1 (n=5) | 51.8–53.2 (n=4, and 45.7 first after boot) |
+| 2 | 48.2–49.5 (n=4) | 53.6–53.8 (n=3, and one 45.4) |
+| 3 | 44.0–47.0 (n=4) | 48.8–51.4 (n=4) |
+
+Tried in the same rounds and taken out, as their rows didn't separate from main's (3 interleaved `bench.sh` rounds, and
+5 of `MODES="latency launch"`): the performance watchdog sleeping while the run loop does (the command-file poll wakes
+the loop 6.7 times a second, and every wake woke the watchdog too), timer tolerance and no main-actor hop in
+`LiveScheduler`, skipping PerfEngine's page and process-site reads while nothing changed, one page-window pass per switch
+instead of one more for a page that joins it, and making a new window's command bar, tab switcher, toast and find
+panels on first use (new window → first paint read 123–138 ms against 93–123).
+
+### Done 12 Dec 2026: a see-through window's shadow is drawn once
+
+The battery reports (#1068, #1402) came down to one cost, and it isn't Cra's own processes: macOS redraws the system
+shadow of a non-opaque window whenever anything else on the screen changes, and every space theme but the flat ones
+makes Cra's window non-opaque. Measured with WindowServer's `accumulatedGPUTime` (`ioreg -r -c AGXDeviceUserClient`)
+over 15 s, a 1700 × 1050 Cra window in front of another one playing a 120 fps animation: a see-through window with the
+system shadow kept WindowServer's GPU several times busier than an opaque window, Power saving mode (no shadow), or the
+drawn shadow. A test app with nothing but windows showed the same: the cost is a non-opaque window's system shadow, and
+a separate window holding a picture of the shadow costs nothing.
+
+So a see-through window's shadow is now that picture (`WindowShadow.kind`, `DrawnShadowLook`, `DrawnWindowShadow`): a
+click-through child window ordered right under the browser window, whose layer holds a nine-part image of the system's
+shadow, made once per look, corner radius and scale and stretched to the window. The window server only places it. Its
+two looks (key window and not) were fitted to captures of the system's, with continuous corners of
+`NSWindow._cornerRadius` (16 pt on macOS 26); the shadow is cut out under the window, so the see-through sidebar isn't
+darkened. Opaque windows, full screen and a live resize (where a picture would trail the window by a frame) keep the
+system's. `window-drawn-shadow.scenario` and its screen twin pin it.
+
+With the sidebar hidden and Cra in front, the floating sidebar sampled the pointer 30 times a second, most of an idle
+front window's wake-ups in the browser process, and a window-server query each. Now mouse events bring the moves in
+front as they already did behind (a local monitor, with Cra's own drags, and a global one). Activation and window moves
+check a still pointer directly. The timer catches missed events at 2 Hz while hidden, 4 Hz when out or missing a
+monitor, and 30 Hz only while the pointer waits at the edge (`inFrontEventsBringTheMoves`; #1229's wait still ends
+on its own timer).
+
 ### 3. Leave CEF (browser process, ~50 MB at 20 tabs; any Chromium version)
+
+Done: Cra runs on Chrome's own framework since 0.1.44, and CEF builds were removed on 17 Dec 2026 (#1793);
+[chromium-engine.md](chromium-engine.md) has the switch and its numbers. The plan as it was:
 
 Build Chrome's own framework with a thin Cra layer instead of CEF: one Chrome browser per profile
 and window instead of one per tab, no hidden toolbar per tab, and Cra picks its Chromium version
 instead of waiting for CEF's branches.
 
-- **Shape**: a second implementation of the CraCEF bridge (`Sources/CraCEF/include/`) on
+- **Shape**: a second implementation of the CraEngine bridge (`Sources/CraEngine/include/`) on
   `//chrome:chrome_framework`, so the Swift app doesn't change, in its own app build, switched over
   in one go once it does everything the CEF one does. The two can't share a process (each is a whole
   Chromium).
@@ -243,7 +304,7 @@ instead of waiting for CEF's branches.
   18 of the 28 `scripts/cef-patches` change Chrome's own code (extensions, fingerprinting, speech,
   translate, the keychain, freezing) and come along; about 10 fix CEF itself (popups, downloads
   without a CEF browser, audible state, Cra.* DevTools methods) and become the layer's own code.
-- **Acceptance**: `scripts/test.sh`, every scenario and `Tests/promises.lock` on the new build.
+- **Acceptance**: `scripts/test.sh`, every scenario and `Tests/promises/` on the new build.
 - **First step**: a one- to two-day spike, a bare host app on the Chrome framework that loads a page
   in two profiles, takes a popup as a Cra tab, shows an extension popup and quits cleanly. Go or no-go
   from that, before any migration.

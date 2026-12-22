@@ -117,7 +117,8 @@ struct SharingTests {
     // MARK: - Install count
 
     /// Every released Cra checks in once a day with its install id, so crabrowser.app counts each
-    /// Mac once: exact daily, weekly and monthly users. Not a setting: sharing toggles leave it alone.
+    /// Mac once: exact daily, weekly and monthly users. The usage stats and crash report settings
+    /// leave it alone; "Send anonymous data to Cra" (below) stops it.
     @Test func checkInGoesToCrabrowserApp() {
         #expect(Sharing.checkInURL(base: nil).absoluteString == "https://crabrowser.app/api/checkin")
         #expect(Sharing.checkInURL(base: "http://127.0.0.1:9999").absoluteString == "http://127.0.0.1:9999/api/checkin")
@@ -147,6 +148,88 @@ struct SharingTests {
         let checkIn = InstallCheckIn(id: "11111111-1111-4111-8111-111111111111", version: "0.1.49", arch: "arm64")
         let json = try #require(JSONSerialization.jsonObject(with: checkIn.json()) as? [String: String])
         #expect(json == ["id": "11111111-1111-4111-8111-111111111111", "version": "0.1.49", "arch": "arm64"])
+    }
+
+    // MARK: - The one switch (Discussion #1282)
+
+    /// Settings ▸ Privacy ▸ "Send anonymous data to Cra": on by default, so a settings.json from
+    /// before the switch keeps checking in, and off when the user says so.
+    @Test(.bug("https://github.com/crabrowser/cra/discussions/1282"))
+    func sendingIsOnUntilTurnedOff() throws {
+        #expect(AppSettings().sendAnonymousData == true)
+        let old = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(old.sendAnonymousData == true)
+        let off = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"sendAnonymousData":false}"#.utf8))
+        #expect(off.sendAnonymousData == false)
+    }
+
+    /// Off sends nothing Cra itself sends: no check-in, no usage stats even if they were turned
+    /// on, and no crash report, not even the dialog. The other settings keep their values, so
+    /// turning it back on restores them.
+    @Test(.bug("https://github.com/crabrowser/cra/discussions/1282"))
+    func offSendsNothing() {
+        var s = AppSettings()
+        s.shareUsageStats = true
+        s.crashReports = .send
+        #expect(s.sendsCheckIn && s.sendsUsageStats && s.crashReportsInEffect == .send)
+        s.sendAnonymousData = false
+        #expect(s.sendsCheckIn == false)
+        #expect(s.sendsUsageStats == false)
+        #expect(s.crashReportsInEffect == .never)
+        #expect(s.shareUsageStats == true && s.crashReports == .send)
+        s.crashReports = .ask
+        #expect(s.crashReportsInEffect == .never)
+        s.sendAnonymousData = true
+        #expect(s.crashReportsInEffect == .ask)
+    }
+
+    /// On with the defaults is the check-in alone: usage stats stay opt-in and crash reports ask.
+    @Test func onByDefaultIsTheCheckInAlone() {
+        let s = AppSettings()
+        #expect(s.sendsCheckIn)
+        #expect(s.sendsUsageStats == false)
+        #expect(s.crashReportsInEffect == .ask)
+    }
+
+    /// Off answers the sidebar's "Help improve Cra" card for good: it never asks a Mac that said no.
+    @Test(.bug("https://github.com/crabrowser/cra/discussions/1282"))
+    func offNeverShowsTheSharingCard() {
+        var s = AppSettings()
+        #expect(SharingPrompt.shows(s, mayReport: true, onboarding: false))
+        s.sendAnonymousData = false
+        #expect(SharingPrompt.shows(s, mayReport: true, onboarding: false) == false)
+    }
+
+    /// Onboarding's "Help improve Cra" row is a yes to sending: ticked, it turns the switch back on.
+    @Test func onboardingsYesTurnsSendingOn() {
+        var s = AppSettings()
+        s.sendAnonymousData = false
+        #expect(s.sharesToImproveCra == false)
+        s.setSharesToImproveCra(true)
+        #expect(s.sendAnonymousData && s.sharesToImproveCra)
+        s.setSharesToImproveCra(false)
+        #expect(s.sendAnonymousData, "unticking stops stats and automatic crash reports, not the count")
+    }
+
+    /// Each Mac's own consent, as the usage stats: off on one Mac leaves the others sending, and
+    /// another Mac's settings never turn this one's back on.
+    @Test(.bug("https://github.com/crabrowser/cra/discussions/1282"))
+    func eachMacDecidesWhetherItSends() {
+        var mine = AppSettings()
+        mine.sendAnonymousData = false
+        #expect(mine.forSync().sendAnonymousData == true)
+        #expect(mine.applyingSynced(AppSettings()).sendAnonymousData == false)
+        var other = AppSettings()
+        other.sendAnonymousData = false
+        #expect(AppSettings().applyingSynced(other).sendAnonymousData == true)
+    }
+
+    /// The switch is consent, not a feature: a usage report never carries it.
+    @Test func theSwitchIsNeverReported() {
+        #expect(UsageStats.unreportedSettings.contains("sendAnonymousData"))
+        var s = AppSettings()
+        s.sendAnonymousData = false
+        #expect(UsageStats.changedSettings(s)["sendAnonymousData"] == nil)
     }
 
     @Test(arguments: days)
@@ -179,13 +262,14 @@ struct SharingTests {
     }
 
     @Test func everySettingIsSortedIntoReportedOrNot() throws {
-        let keys = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings())) as? [String: Any]).keys
+        let written = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings())) as? [String: Any]).keys
+        // The settings file leaves out a setting that is nil by default; Mirror names it too.
+        let keys = Set(written).union(Mirror(reflecting: AppSettings()).children.compactMap(\.label))
         let sorted = UsageStats.reportedSettings.union(UsageStats.unreportedSettings)
         // A new setting has to be put in one list or the other before it ships.
-        #expect(Set(keys).subtracting(sorted).isEmpty, "unsorted: \(Set(keys).subtracting(sorted).sorted())")
+        #expect(keys.subtracting(sorted).isEmpty, "unsorted: \(keys.subtracting(sorted).sorted())")
         #expect(UsageStats.reportedSettings.isDisjoint(with: UsageStats.unreportedSettings))
-        // autoArchiveDays is only written for thresholds longer than Arc's.
-        #expect(sorted.subtracting(keys).subtracting(["autoArchiveDays"]).isEmpty, "not settings: \(sorted.subtracting(keys).sorted())")
+        #expect(sorted.subtracting(keys).isEmpty, "not settings: \(sorted.subtracting(keys).sorted())")
     }
 
     @Test func onlyChangedSettingsAreReportedAndNeverText() {
@@ -202,6 +286,39 @@ struct SharingTests {
         #expect(changed.keys.allSatisfy { UsageStats.reportedSettings.contains($0) })
         let text = changed.values.joined(separator: " ")
         #expect(!text.contains("example.com") && !text.contains("/Users"))
+    }
+
+    /// Victor, 1 Dec 2026: the switches of features Arc never had are reported like every other one, so their use
+    /// can be seen and the unused ones cleaned up later.
+    @Test func featuresArcNeverHadAreReportedToo() {
+        var s = AppSettings()
+        s.folderCards = true
+        s.swipeBetweenSpaces = false
+        s.autoPictureInPictureOnSpaceSwitch = true
+        s.sidebarSide = .right
+        s.tabHeight = AppSettings().tabHeight + 4
+        let changed = UsageStats.changedSettings(s)
+        #expect(changed["folderCards"] == "true")
+        #expect(changed["swipeBetweenSpaces"] == "false")
+        #expect(changed["autoPictureInPictureOnSpaceSwitch"] == "true")
+        #expect(changed["sidebarSide"] == "right")
+        #expect(changed["tabHeight"] != nil)
+    }
+
+    /// Where links from other apps open is a choice that can hold a space's id. The settings file writes it as an
+    /// object, so it never went out: now its kind does, and never the space.
+    @Test func whereLinksFromOtherAppsOpenIsReportedByItsKindOnly() {
+        let space = UUID(uuidString: "00000000-0000-4000-8000-0000000000AB")!
+        var s = AppSettings()
+        s.defaultLinkDestination = .mostRecentSpace
+        #expect(UsageStats.changedSettings(s)["defaultLinkDestination"] == "mostRecentSpace")
+        s.defaultLinkDestination = .space(space)
+        let changed = UsageStats.changedSettings(s)
+        #expect(changed["defaultLinkDestination"] == "space")
+        #expect(!changed.values.joined(separator: " ").contains(space.uuidString))
+        // The default is a Little Window, so one in a picked space is the same kind and is not reported.
+        s.defaultLinkDestination = .littleWindow(space: space)
+        #expect(UsageStats.changedSettings(s)["defaultLinkDestination"] == nil)
     }
 
     @Test func aStatsReportHoldsRangesNotNumbersOrNames() throws {

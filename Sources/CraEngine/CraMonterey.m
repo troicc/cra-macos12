@@ -1,0 +1,137 @@
+#import "CraMonterey.h"
+#import <CoreServices/CoreServices.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+
+static char kIgnoresSafeArea;
+
+/// The rect of a view in the title bar's band (the top 28 pt) that macOS leaves out of window drags. The window server
+/// starts those itself, before the app hears of the press. Since macOS 14 AppKit goes by mouseDownCanMoveWindow. On 12 and
+/// 13 it leaves out only a view that accepts first responder and handles mouseDown:, so a press on the upper part of Cra's
+/// sidebar and toolbar buttons moved the window, and they had to be clicked lower down.
+static NSRect (*gOpaqueRect)(NSView *, SEL);
+static NSRect CraOpaqueRect(NSView *self, SEL _cmd) {
+    NSRect own = gOpaqueRect(self, _cmd);
+    if (!NSIsEmptyRect(own) || self.mouseDownCanMoveWindow) return own;
+    return self.bounds;
+}
+
+/// macOS 12 asserts isfinite() on a view's frame, which CGRect.insetBy makes infinite when there is nothing left to inset.
+static void (*gSetOrigin)(NSView *, SEL, NSPoint);
+static void CraSetOrigin(NSView *self, SEL _cmd, NSPoint p) {
+    if (!isfinite(p.x)) p.x = 0;
+    if (!isfinite(p.y)) p.y = 0;
+    gSetOrigin(self, _cmd, p);
+}
+static void (*gSetSize)(NSView *, SEL, NSSize);
+static void CraSetSize(NSView *self, SEL _cmd, NSSize s) {
+    if (!isfinite(s.width)) s.width = 0;
+    if (!isfinite(s.height)) s.height = 0;
+    gSetSize(self, _cmd, s);
+}
+
+static IMP Replace(Class cls, SEL sel, IMP with) {
+    Method m = class_getInstanceMethod(cls, sel);
+    return m ? method_setImplementation(m, with) : NULL;
+}
+
+@implementation CraMonterey
+
++ (void)install {
+    if (@available(macOS 14.0, *)) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SEL opaque = NSSelectorFromString(@"_opaqueRectForWindowMoveWhenInTitlebar");
+        if (class_getInstanceMethod(NSView.class, opaque)) gOpaqueRect = (void *)Replace(NSView.class, opaque, (IMP)CraOpaqueRect);
+        gSetOrigin = (void *)Replace(NSView.class, @selector(setFrameOrigin:), (IMP)CraSetOrigin);
+        gSetSize = (void *)Replace(NSView.class, @selector(setFrameSize:), (IMP)CraSetSize);
+    });
+}
+
+/// A class of its own over the view's, as KVO does it: safeAreaInsets is asked by SwiftUI on every layout, of every host,
+/// and only the ones Cra says so for answer zero.
++ (void)setIgnoresSafeArea:(BOOL)ignores forView:(NSView *)view {
+    if ([self ignoresSafeArea:view] == ignores) return;
+    Class now = object_getClass(view);
+    if (ignores) {
+        NSString *name = [NSString stringWithFormat:@"%s_CraNoSafeArea", class_getName(now)];
+        Class made = objc_getClass(name.UTF8String);
+        if (!made) {
+            made = objc_allocateClassPair(now, name.UTF8String, 0);
+            if (!made) return;
+            SEL insets = @selector(safeAreaInsets);
+            class_addMethod(made, insets, imp_implementationWithBlock(^NSEdgeInsets(NSView *_) { return NSEdgeInsetsZero; }),
+                            method_getTypeEncoding(class_getInstanceMethod(NSView.class, insets)));
+            SEL rect = @selector(safeAreaRect);
+            class_addMethod(made, rect, imp_implementationWithBlock(^NSRect(NSView *v) { return v.bounds; }),
+                            method_getTypeEncoding(class_getInstanceMethod(NSView.class, rect)));
+            SEL cls = @selector(class);
+            class_addMethod(made, cls, imp_implementationWithBlock(^Class(NSView *_) { return now; }),
+                            method_getTypeEncoding(class_getInstanceMethod(NSObject.class, cls)));
+            objc_registerClassPair(made);
+        }
+        object_setClass(view, made);
+    } else {
+        object_setClass(view, class_getSuperclass(now));
+    }
+    objc_setAssociatedObject(view, &kIgnoresSafeArea, ignores ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.needsLayout = YES;
+}
+
++ (BOOL)ignoresSafeArea:(NSView *)view { return objc_getAssociatedObject(view, &kIgnoresSafeArea) != nil; }
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+/// Cra's own entry in the list, retained, or NULL.
+static LSSharedFileListItemRef CopyLoginItem(LSSharedFileListRef list) {
+    NSArray *items = CFBridgingRelease(LSSharedFileListCopySnapshot(list, NULL));
+    for (id item in items) {
+        NSURL *url = CFBridgingRelease(LSSharedFileListItemCopyResolvedURL((__bridge LSSharedFileListItemRef)item,
+            kLSSharedFileListNoUserInteraction | kLSSharedFileListDoNotMountVolumes, NULL));
+        if ([url.URLByStandardizingPath isEqual:NSBundle.mainBundle.bundleURL.URLByStandardizingPath])
+            return (LSSharedFileListItemRef)CFBridgingRetain(item);
+    }
+    return NULL;
+}
+
++ (BOOL)launchesAtLogin {
+    LSSharedFileListRef list = LSSharedFileListCreate(NULL, kLSSharedFileListSessionLoginItems, NULL);
+    if (!list) return NO;
+    LSSharedFileListItemRef item = CopyLoginItem(list);
+    if (item) CFRelease(item);
+    CFRelease(list);
+    return item != NULL;
+}
+
++ (BOOL)setLaunchesAtLogin:(BOOL)on {
+    LSSharedFileListRef list = LSSharedFileListCreate(NULL, kLSSharedFileListSessionLoginItems, NULL);
+    if (!list) return NO;
+    LSSharedFileListItemRef item = CopyLoginItem(list);
+    BOOL done = YES;
+    if (on && !item) {
+        item = LSSharedFileListInsertItemURL(list, kLSSharedFileListItemLast, NULL, NULL, (__bridge CFURLRef)NSBundle.mainBundle.bundleURL, NULL, NULL);
+        done = item != NULL;
+    } else if (!on && item) {
+        done = LSSharedFileListItemRemove(list, item) == noErr;
+    }
+    if (item) CFRelease(item);
+    CFRelease(list);
+    return done;
+}
+#pragma clang diagnostic pop
+
++ (BOOL)pressReachesViewAt:(NSPoint)point inWindow:(NSWindow *)window {
+    NSView *root = window.contentView.superview ?: window.contentView;
+    NSView *hit = [root hitTest:[root.superview ?: root convertPoint:point fromView:nil]];
+    if (!hit) return NO;
+    if (point.y < NSMaxY(window.contentLayoutRect)) return YES;   // below the title bar: the app's own
+    SEL opaque = NSSelectorFromString(@"_opaqueRectForWindowMoveWhenInTitlebar");
+    for (NSView *v = hit; v && v != root; v = v.superview) {
+        if (![v respondsToSelector:opaque]) continue;
+        NSRect kept = ((NSRect (*)(id, SEL))objc_msgSend)(v, opaque);
+        if (NSPointInRect([v convertPoint:point fromView:nil], kept)) return YES;
+    }
+    return NO;
+}
+
+@end

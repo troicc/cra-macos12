@@ -1,0 +1,79 @@
+import AppKit
+import CraEngine
+
+/// The macOS 12 build's own `cra://debug?` commands: the proxy, exit IP and time zone features
+/// (Tests/Scenarios/proxy-exit-ip.scenario) and the title band's readout.
+extension AppDelegate {
+    func debugURLPrivacy(_ dict: [String: String]) -> Bool {
+        // Settings ▸ Profiles ▸ Proxy for the front space's profile, as its Apply button sets it:
+        // proxy=system|direct|<address>[&proxyUser=<user>:<password>] (a password stays in memory, never the Keychain).
+        if let v = dict["proxy"] {
+            let path = store.profilePath(space: main.focusedSpaceID)
+            let setting: ProxySetting
+            var credentials: ProxyCredentials?
+            switch v {
+            case "system": setting = .system
+            case "direct": setting = .direct
+            default:
+                switch ProxySetting.parse(v) {
+                case .invalid(let why): CraLog.note("proxy refused: \(why)"); return true
+                case .server(let server, let c): setting = .server(server); credentials = c
+                }
+                // proxyUser=<user>:<password> beside it, for an address that can't carry them (${ORIGIN}).
+                if let pair = dict["proxyUser"]?.split(separator: ":", maxSplits: 1), pair.count == 2 {
+                    credentials = ProxyCredentials(user: String(pair[0]), password: String(pair[1]))
+                }
+            }
+            let ok = NetworkPrivacy.shared.setProxy(setting, credentials: credentials, profilePath: path, persistCredentials: false)
+            CraLog.note("proxy now: \(ok ? NetworkPrivacy.shared.proxy(profilePath: path).summary : "unchanged")")
+            return true
+        }
+        // pref=<name>: a pref of the front space's profile as Chromium holds it (webrtc.ip_handling_policy, proxy).
+        if let name = dict["pref"] {
+            let path = store.profilePath(space: main.focusedSpaceID)
+            CraLog.note("pref \(name): \(CraEngineRuntime.preference(name, forProfile: path) ?? "none")")
+            return true
+        }
+        // Settings ▸ Privacy ▸ Exit IP: exitIP=check|show, exitIPMenu=on|off, exitIPURL=<address>,
+        // matchTimeZone=on|off, webRTCProxied=on|off.
+        if let v = dict["exitIP"] {
+            let path = store.profilePath(space: main.focusedSpaceID)
+            if v == "check" { NetworkPrivacy.shared.check(path) } else { CraLog.note(NetworkPrivacy.shared.debugDescription(profilePath: path)) }
+            return true
+        }
+        if let v = dict["exitIPMenu"] { store.settings.exitIPInMenuBar = v == "on"; return true }
+        if let v = dict["exitIPURL"] { store.settings.exitIPLookupURL = v; return true }
+        if let v = dict["matchTimeZone"] { store.settings.matchTimeZoneToExitIP = v == "on"; return true }
+        if let v = dict["webRTCProxied"] { store.settings.webRTCAlwaysProxied = v == "on"; return true }
+        // titleBand=<label>: every button in the top 28 pt of the front window, and whether a press on its upper half
+        // reaches it. On macOS 12 the window server took those presses for a window drag (CraMonterey).
+        if let label = dict["titleBand"] {
+            CraLog.note("title band \(label): \(titleBandReadout(main.window))")
+            return true
+        }
+        return false
+    }
+
+    private func titleBandReadout(_ window: NSWindow?) -> String {
+        guard let window, let root = window.contentView else { return "no window" }
+        let top = window.frame.height
+        var reached = 0
+        var lost: [String] = []
+        func walk(_ view: NSView) {
+            guard !view.isHidden, view.alphaValue > 0 else { return }
+            let frame = view.convert(view.bounds, to: nil)
+            if frame.maxY > window.contentLayoutRect.maxY, frame.height > 0, frame.height < 60, !view.mouseDownCanMoveWindow,
+               !(view is NSImageView), !(view is NSTextField) {
+                // The middle of the part that is in the band.
+                let y = (max(frame.minY, window.contentLayoutRect.maxY) + min(frame.maxY, top)) / 2
+                let point = NSPoint(x: frame.midX, y: y)
+                if let hit = root.hitTest(root.superview?.convert(point, from: nil) ?? point), hit === view || hit.isDescendant(of: view) {
+                    if CraMonterey.pressReachesView(at: point, in: window) { reached += 1 } else { lost.append(String(describing: type(of: view))) }
+                }
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(root)
+        return "reached \(reached) lost \(lost.count)\(lost.isEmpty ? "" : " (" + Set(lost).sorted().joined(separator: ", ") + ")")"
+    }
+}

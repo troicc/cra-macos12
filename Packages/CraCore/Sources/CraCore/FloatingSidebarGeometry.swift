@@ -15,6 +15,43 @@ public enum FloatingSidebarGeometry {
     /// GitHub #350, 1x frames): a 264 pt sidebar from x 5.5 to 269.5, its top at 5.5; 5 pt in full screen
     /// (10 Nov, #315). Cra's rested 8 pt in, so the reveal's swing uncovered the page left of it.
     public static let margin: CGFloat = 5
+    /// The floating sidebar's corner radius, Arc's.
+    public static let cornerRadius: CGFloat = 12
+
+    /// How far inside the window the floating sidebar rests at a page margin (Settings ▸ General ▸ Pages ▸
+    /// Margin, Ideas #366; not in Arc): Arc's `margin`, or the page card's own inset where that is nearer the
+    /// window's edge. It rested 5 pt in at every margin, so at a 4 pt one a 1 pt strip of the page showed
+    /// between the window's rim and the sidebar, left of it, above it and below it, and at 1 pt a 4 pt one.
+    /// Where the card fills the window (edge to edge, full screen with the sidebar hidden) it is Arc's 5 pt.
+    public static func rest(pageMargin: Double, fillsWindow: Bool) -> CGFloat {
+        fillsWindow ? margin : min(margin, CGFloat(PageMargin.clamped(pageMargin)))
+    }
+
+    /// The floating sidebar's corner radius over a page card `cardInset` in from the window's edges with
+    /// corners of `cardRadius`, the sidebar resting `rest` in. At a narrow margin the card's corners follow the
+    /// window's (`PageMargin.cardRadius`) and the sidebar stands on the card's edge, so its corner is the card's,
+    /// the two outlines one: Arc's 12 pt cut inside the card's 8 at a 4 pt margin in a 12 pt window corner and left
+    /// a wedge of the page in each corner, and in a 16 pt one (macOS 26) the card's are 15, 14 and 13 pt at 1, 2 and
+    /// 3 pt, where the squarer 12 reached up to 1.2 pt past them into the rim and at 1 pt past the window's own
+    /// outline, which cut it off. Inside the card's edge it is Arc's 12 pt, or less where the card's corner would
+    /// show round it: that stays under the sidebar's while their arcs' centres are no further apart than the radii
+    /// differ, (cardInset - rest) · (2 + √2) more than the card's, in whole points. A card that fills the window
+    /// has no corner there to cover.
+    public static func cornerRadius(rest: CGFloat, cardInset: CGFloat, cardRadius: CGFloat) -> CGFloat {
+        guard cardInset >= rest else { return cornerRadius }
+        guard cardInset > rest else { return cardRadius }
+        return min(cornerRadius, (cardRadius + (cardInset - rest) * (2 + 2.0.squareRoot())).rounded(.down))
+    }
+    /// The floating sidebar's corners one by one (#2275, after #1819; not in Arc): on macOS 27 a window by a rounded
+    /// screen corner rounds that corner more, and the page card's corner there follows it. The sidebar's corner resting in
+    /// that window corner (`sidebar` in `bounds`, the window's, y up; no further than `rest` from both its edges) rounds as
+    /// much more than its own `radius` as the window's corner rounds more than the window's own round, so it stays
+    /// concentric with it as `radius` is with the window's usual corner. Every other corner keeps `radius`, so a window
+    /// with one radius (every window up to macOS 26) changes nothing.
+    public static func corners(radius: CGFloat, window: WindowCorners, sidebar: CGRect, in bounds: CGRect, rest: CGFloat) -> WindowCorners {
+        let own = window.least
+        return window.meeting(sidebar, in: bounds, within: Double(rest)).map { Double(radius) + ($0 - own) }
+    }
     /// How far past the sidebar the pointer may go before it leaves. Arc 1.172.1 (120 fps, 9 Nov 2026,
     /// GitHub #293) keeps a 264 pt sidebar out until x ≈ 345, 81 pt past its width; Cra let go 32 pt past
     /// it, so a hand drifting off the sidebar's edge sent it away and back.
@@ -25,6 +62,9 @@ public enum FloatingSidebarGeometry {
     /// pointer arrives (its own reaction takes ~35 ms of that), and an edge brushed for 86 ms doesn't
     /// reveal at all (GitHub #293). Cra revealed on the first sample, so passing the edge made it flicker.
     public static let revealDwell: TimeInterval = 0.1
+    /// The strip's wait: Arc's `revealDwell`, or none with Settings ▸ General ▸ "Show the hidden sidebar without waiting"
+    /// (GitHub #1229, Cra's own, as Zen's default), where the sidebar comes out as the pointer reaches the strip.
+    public static func revealWait(atOnce: Bool) -> TimeInterval { atOnce ? 0 : revealDwell }
     /// How long a pointer thrown past the left edge rests out there before the sidebar comes out, and
     /// the longest one that keeps moving waits. Arc 1.172.2 (120 fps, 11 Nov 2026, GitHub #350) starts
     /// 135–160 ms after the pointer's last move, and 218–227 ms after it crossed the edge when it keeps
@@ -50,12 +90,23 @@ public enum FloatingSidebarGeometry {
         !sidebarShown || pageFullscreen
     }
 
+    /// Whether the pointer at the window's edge may bring the hidden sidebar out. Not while Capture (⇧⌘2) is up
+    /// over the page: its selection runs right to the edge, and the sidebar would cover what is being taken. It
+    /// comes out again once the capture is done or called off (GitHub #1583). Nor while a sheet is up on the window:
+    /// Arc's stays away at the edge until the question is answered (#1841). ⌘S still brings it out.
+    public static func pointerMayReveal(capturing: Bool, sheetOpen: Bool = false) -> Bool {
+        !capturing && !sheetOpen
+    }
+
     /// The strip at the window's edge on the sidebar's side (the left one in Arc).
     /// On the right everything below sees the point in a mirror (SidebarSide, #464).
-    public static func shouldReveal(at point: CGPoint, in bounds: CGRect, edgeToEdge: Bool = false, side: SidebarSide = .left) -> Bool {
+    /// The strip takes the page margin (Ideas #366, `PageMargin.revealInside`): Arc's 10 pt by default.
+    public static func shouldReveal(at point: CGPoint, in bounds: CGRect, edgeToEdge: Bool = false, side: SidebarSide = .left,
+                                    pageMargin: Double = PageMargin.arc) -> Bool {
         let point = side.place(point, in: bounds)
+        let inside = CGFloat(PageMargin.revealInside(margin: pageMargin, fillsWindow: edgeToEdge))
         return point.y >= bounds.minY && point.y <= bounds.maxY
-            && point.x >= bounds.minX - revealOutside && point.x <= bounds.minX + (edgeToEdge ? revealInsideEdgeToEdge : revealInside)
+            && point.x >= bounds.minX - revealOutside && point.x <= bounds.minX + inside
     }
 
     /// Beside the window, left of its edge: where a pointer thrown past the edge lands (GitHub #350).
@@ -70,10 +121,11 @@ public enum FloatingSidebarGeometry {
     }
 
     public static func shouldHide(at point: CGPoint, in bounds: CGRect, sidebarWidth: CGFloat,
-                                  pressedMouseButtons: Int, edgeToEdge: Bool = false, side: SidebarSide = .left) -> Bool {
+                                  pressedMouseButtons: Int, edgeToEdge: Bool = false, side: SidebarSide = .left,
+                                  pageMargin: Double = PageMargin.arc) -> Bool {
         // Window movement can put the pointer outside the panel briefly. Preserve
         // the active drag/context gesture; the next released-pointer check dismisses.
-        guard pressedMouseButtons == 0, !shouldReveal(at: point, in: bounds, edgeToEdge: edgeToEdge, side: side) else { return false }
+        guard pressedMouseButtons == 0, !shouldReveal(at: point, in: bounds, edgeToEdge: edgeToEdge, side: side, pageMargin: pageMargin) else { return false }
         // A sidebar that is out stays out while the pointer is beside the window, as in Arc (#350).
         guard !isOffLeftEdge(point, in: bounds, sidebarWidth: sidebarWidth, side: side) else { return false }
         let point = side.place(point, in: bounds)
@@ -83,17 +135,38 @@ public enum FloatingSidebarGeometry {
 
 /// The wait before a hidden sidebar comes out: the pointer has to stay in the reveal strip for
 /// `FloatingSidebarGeometry.revealDwell`; leaving it starts the wait over (GitHub #293).
+/// The sidebar went away under a pointer that didn't move: a two-finger swipe out of the Library, or
+/// ⇧⌘L / Esc out of a Library that a hidden sidebar opened (GitHub #635). The pointer can be resting in the
+/// edge strip then, and the strip's wait brought the floating sidebar straight back out, a flash of the
+/// sidebar over the page. Arc's strip needs the pointer to move inside it (1.171, 2 Nov 2026: "a pointer
+/// jump into the strip does not reveal; a few points of movement inside it does"), so the strip waits for
+/// the pointer to move from where it was.
+public enum FloatingSidebarStillPointer {
+    /// Less than a point either way is the same place (the window server rounds what it reports).
+    public static let slop: CGFloat = 1
+
+    public static func moved(from start: CGPoint, to p: CGPoint) -> Bool {
+        abs(p.x - start.x) >= slop || abs(p.y - start.y) >= slop
+    }
+}
+
 public struct FloatingSidebarRevealDwell {
     public private(set) var since: TimeInterval?
+    /// How long the pointer stays in the strip: `FloatingSidebarGeometry.revealWait(atOnce:)` (GitHub #1229).
+    public var wait: TimeInterval = FloatingSidebarGeometry.revealDwell
 
     public init() {}
+
+    /// When the wait in the strip is over, so the sidebar can look then and not at the 30 Hz timer's next look,
+    /// up to ~43 ms later for a pointer resting in the strip (GitHub #1229).
+    public var due: TimeInterval? { since.map { $0 + wait } }
 
     /// One pointer sample: true once the pointer has been in the strip long enough.
     public mutating func sample(inStrip: Bool, at now: TimeInterval) -> Bool {
         guard inStrip else { since = nil; return false }
-        let start = since ?? now
-        since = start
-        return now - start >= FloatingSidebarGeometry.revealDwell
+        if since == nil { since = now }
+        // Against the time handed back as `due`, so a look at that time is never a hair too early.
+        return now >= due!
     }
 
     public mutating func reset() { since = nil }

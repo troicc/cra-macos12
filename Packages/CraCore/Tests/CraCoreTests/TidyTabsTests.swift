@@ -4,6 +4,40 @@ import Testing
 
 /// Arc's Tidy Tabs with the Mac's own model: what the sidebar makes of the model's answer.
 struct TidyTabsTests {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2180"))
+    func manualHeaderSettingIsOptInAndSurvivesSavingAndSync() throws {
+        let older = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(!AppSettings().manualTabHeaders && !older.manualTabHeaders)
+        var enabled = older
+        enabled.manualTabHeaders = true
+        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(enabled))
+        #expect(saved.manualTabHeaders)
+        #expect(older.applyingSynced(saved).manualTabHeaders)
+        #expect(UsageStats.reportedSettings.contains("manualTabHeaders"))
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/2180"))
+    func manualHeaderRequiresLooseTodayTabsAndKeepsSidebarOrder() {
+        let sid = UUID()
+        var today = SidebarItem.container(.today(spaceID: sid))
+        let a = SidebarItem.tab("https://a.example", parent: today.id)
+        let b = SidebarItem.tab("https://b.example", parent: today.id)
+        let folder = SidebarItem.tabGroup("Existing", parent: today.id)
+        let nested = SidebarItem.tab("https://nested.example", parent: folder.id)
+        let pinned = SidebarItem.container(.pinned(spaceID: sid))
+        let p = SidebarItem.tab("https://p.example", parent: pinned.id)
+        today.children = [a.id, folder.id, b.id]
+        let all = Dictionary(uniqueKeysWithValues: [today, a, b, folder, nested, pinned, p].map { ($0.id, $0) })
+        let item: (UUID) -> SidebarItem? = { all[$0] }
+
+        #expect(TidyTabs.headerTabs([b.id, a.id, b.id], today: today, item: item) == [a.id, b.id])
+        #expect(TidyTabs.headerTabs([a.id], today: today, item: item) == [a.id])
+        for picks in [[], [UUID()], [a.id, p.id], [a.id, nested.id], [folder.id]] {
+            #expect(TidyTabs.headerTabs(picks, today: today, item: item) == nil)
+        }
+        #expect(TidyTabs.headerTabs([p.id], today: pinned, item: item) == nil)
+    }
+
     @Test func offeredFromSixTodayTabsUntilTidied() {
         let six = ["a", "b", "c", "d", "e", "f"]
         #expect(TidyTabs.offers(todayTabs: 6, looseTabs: six, tidied: nil))
@@ -140,6 +174,39 @@ struct TidyTabsTests {
         #expect(try #require(request.reduced()).plan([.init(name: "Lisbon Trip", tabs: [0])]).joins == [lisbon.id: [0]])
     }
 
+    /// #1929: the model names a tab's group shorter or longer than the group Today has: "Rust" for a Rust
+    /// page beside a "Rust Programming" group made by an earlier tidy. Every word of one name in the other
+    /// joins the group; with two groups that fit, neither is a better answer, so the tab gets a new group.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1929"))
+    func aNameInsideAnExistingGroupsNameJoinsIt() throws {
+        let tabs = (0..<4).map { TidyTabs.Tab(id: UUID(), title: "Tab \($0)", host: "") }
+        let rust = TidyTabs.ExistingGroup(id: UUID(), name: "Rust Programming")
+        let trip = TidyTabs.ExistingGroup(id: UUID(), name: "Trip")
+        let request = try #require(TidyTabs.request(tabs: tabs, existingGroups: [rust, trip]))
+        let plan = request.plan([.init(name: "Rust", tabs: [0]), .init(name: "Arc", tabs: [1, 2]),
+                                 .init(name: "Lisbon Trip!", tabs: [3])])
+        #expect(plan.joins == [rust.id: [0], trip.id: [3]])
+        #expect(plan.newGroups == [.init(name: "Arc", tabs: [1, 2])])
+        // A word inside a word is not one: "Rusty" and "Art" stay apart.
+        #expect(request.plan([.init(name: "Rusty", tabs: [0])]).joins.isEmpty)
+        #expect(request.plan([.init(name: "Programming Rust", tabs: [0])]).joins == [rust.id: [0]])
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1929"))
+    func aNameThatFitsTwoGroupsMakesItsOwn() throws {
+        let tabs = [TidyTabs.Tab(id: UUID(), title: "A", host: "")]
+        let games = TidyTabs.ExistingGroup(id: UUID(), name: "Rust Games")
+        let code = TidyTabs.ExistingGroup(id: UUID(), name: "Rust Programming")
+        let request = try #require(TidyTabs.request(tabs: tabs, existingGroups: [games, code]))
+        let plan = request.plan([.init(name: "Rust", tabs: [0])])
+        #expect(plan.joins.isEmpty)
+        #expect(plan.newGroups == [.init(name: "Rust", tabs: [0])])
+        // An exact name still wins over a looser fit.
+        let exact = TidyTabs.ExistingGroup(id: UUID(), name: "rust")
+        let withExact = try #require(TidyTabs.request(tabs: tabs, existingGroups: [games, code, exact]))
+        #expect(withExact.plan([.init(name: "Rust", tabs: [0])]).joins == [exact.id: [0]])
+    }
+
     @Test func fallbackReserveAccountsForManyPotentialSingletons() throws {
         let tabs = (0..<60).map { TidyTabs.Tab(id: UUID(), title: "Tab \($0)", host: "") }
         let request = try #require(TidyTabs.request(tabs: tabs, existingGroups: [], maximumBytes: TidyTabs.maximumPromptBytes))
@@ -149,6 +216,36 @@ struct TidyTabsTests {
         #expect(fallback.tabIDs == Array(request.tabIDs.prefix(fallback.tabs.count)))
         #expect(fallback.responseTokens >= TidyTabs.minimumResponseTokens)
         #expect(request.fittingEstimatedContext(1) == nil)
+    }
+
+    /// GitHub #594: Tidy on 24 mixed reading-list tabs made 22 groups, 21 of them one tab ("Coding",
+    /// "Course", "Model", "Telepathy"…). When the model names the tabs rather than grouping them, the
+    /// one-tab groups are left out and those tabs stay loose; the real group stays, and a name Today
+    /// already has still takes its tab.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/594"))
+    func aModelThatNamesEveryTabLeavesThemLoose() {
+        let ai = TidyTabs.ExistingGroup(id: UUID(), name: "Reading")
+        var assignments: [(tab: Int, group: String)] = [(0, "AI"), (1, "AI"), (2, "AI"), (3, "Coding"), (4, "Course"),
+                                                        (5, "Model"), (6, "Telepathy"), (7, "Music"), (8, "reading")]
+        let plan = TidyTabs.plan(TidyTabs.proposals(assignments), tabCount: 9, existingGroups: [ai])
+        #expect(plan.newGroups == [.init(name: "AI", tabs: [0, 1, 2])])
+        #expect(plan.joins == [ai.id: [8]])
+        // The reporter's numbers: 22 names for 24 tabs, 21 of them alone.
+        assignments = (0..<24).map { ($0, $0 < 3 ? "AI" : "Topic \($0)") }
+        let reported = TidyTabs.plan(TidyTabs.proposals(assignments), tabCount: 24, existingGroups: [])
+        #expect(TidyTabs.distinctNames(TidyTabs.proposals(assignments)) == 22)
+        #expect(reported.newGroups == [.init(name: "AI", tabs: [0, 1, 2])])
+    }
+
+    /// Two one-tab groups beside a real one, or a lone tab Tidy files on its own, are still groups (Arc's
+    /// Calendar): only three or more singles that outnumber the real groups are the model naming tabs.
+    @Test func aFewSinglesStayGroups() {
+        #expect(!TidyTabs.namesEachTab([.init(name: "Calendar", tabs: [4])]))
+        #expect(!TidyTabs.namesEachTab([.init(name: "A", tabs: [0]), .init(name: "B", tabs: [1]), .init(name: "C", tabs: [2, 3])]))
+        #expect(!TidyTabs.namesEachTab([.init(name: "A", tabs: [0]), .init(name: "B", tabs: [1]), .init(name: "C", tabs: [2]),
+                                        .init(name: "D", tabs: [3, 4]), .init(name: "E", tabs: [5, 6]), .init(name: "F", tabs: [7, 8])]))
+        #expect(TidyTabs.namesEachTab([.init(name: "A", tabs: [0]), .init(name: "B", tabs: [1]), .init(name: "C", tabs: [2]),
+                                       .init(name: "D", tabs: [3, 4])]))
     }
 
     @Test func decodedAssignmentsRetainTheCalendarSingleton() {
@@ -215,5 +312,25 @@ struct TabGroupItemTests {
         let folder = try JSONEncoder().encode(SidebarItem.folder("F", parent: nil))
         #expect(!String(decoding: folder, as: UTF8.self).contains("tabGroup"))
         #expect(try !JSONDecoder().decode(SidebarItem.self, from: folder).isTabGroup)
+    }
+}
+
+struct TidyOffersLazilyTests {
+    /// GitHub #618: the sidebar asked whether to offer Tidy on every rebuild and read every Today tab to
+    /// answer. The lazy form reads only as far as it needs and gives the old answer, checked on random Todays.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/618"))
+    func theLazyAnswerIsTheOldOne() {
+        var rng = SystemRandomNumberGenerator()
+        for _ in 0..<2_000 {
+            let today = Int.random(in: 0...12, using: &rng)
+            let loose = (0..<Int.random(in: 0...today, using: &rng)).map { $0 }
+            let tidied: Set<Int>? = Bool.random(using: &rng) ? nil : Set(loose.filter { _ in Bool.random(using: &rng) })
+            let old = TidyTabs.offers(todayTabs: today, looseTabs: loose, tidied: tidied)
+            #expect(TidyTabs.offers(todayTabs: 0..<today, looseTabs: loose, tidied: tidied) == old)
+        }
+        // It stops counting at the minimum.
+        var read = 0
+        let counted = (0..<5_000).lazy.map { i -> Int in read += 1; return i }
+        #expect(TidyTabs.offers(todayTabs: counted, looseTabs: [1], tidied: nil) && read == TidyTabs.minimumTabs)
     }
 }

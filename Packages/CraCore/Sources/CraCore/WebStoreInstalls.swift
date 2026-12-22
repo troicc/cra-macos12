@@ -4,15 +4,16 @@ import Foundation
 ///
 /// An import from Arc, Dia or Chrome copies an extension's files into Extensions/<id>, which
 /// Chromium loads with --load-extension (location 8, COMMAND_LINE). Such a copy never updates,
-/// and before Cra's CEF fix a reload (`chrome.runtime.reload()`, chrome://extensions) turned it
-/// into an UNPACKED one (location 4), which Chromium turns off without developer mode. A copy
+/// and without Cra's fix (patches/extension-reload-location.patch) a reload (`chrome.runtime.reload()`,
+/// chrome://extensions) turns it into an UNPACKED one (location 4), which Chromium turns off without developer mode. A copy
 /// of a Web Store extension is installed again from the store in each profile it loads in, the
 /// way the store's "Add to Chrome" does (Cra.installFromWebStore): the signed CRX, location 1
 /// (INTERNAL), from the Web Store, updated by Chromium. Once a profile has that install on disk,
 /// the folder stops loading there from the next launch, and the folder goes when no profile
 /// loads it any more (never while Chromium runs, which may still read it). A copy
 /// the store doesn't take (offline, delisted, asks for more permissions) keeps loading from
-/// the folder; the next launch asks again.
+/// the folder. Once the store has said no in a profile, later launches don't ask there again
+/// (WebStoreRefusals, #491): each ask downloads the CRX, a file on the Dock icon at every launch.
 public enum WebStoreInstalls {
     /// The update URL the Web Store writes into every manifest it serves.
     public static let storeUpdateURL = "https://clients2.google.com/service/update2/crx"
@@ -53,12 +54,14 @@ public enum WebStoreInstalls {
     }
 
     /// The profiles a Web Store copy in `folder` still loads in from the folder, where Chromium
-    /// has no store install of it yet, in `profiles` order.
+    /// has no store install of it yet and the store hasn't refused it (#491), in `profiles` order.
     public static func pendingProfiles(folder: String, extensionID: String, scopes: ExtensionProfiles,
-                                       profiles: [String], settings: (String) -> [String: Any]) -> [String] {
+                                       profiles: [String], settings: (String) -> [String: Any],
+                                       refused: WebStoreRefusals = WebStoreRefusals()) -> [String] {
         profiles.filter { profile in
             scopes.loads(folder: folder, inProfile: profile)
                 && !isStoreInstall(settings: settings(profile)[extensionID] as? [String: Any])
+                && !refused.isRefused(folder: folder, inProfile: profile)
         }
     }
 
@@ -83,5 +86,62 @@ extension ExtensionProfiles {
         }
         folders[folder] = remaining.sorted()
         return false
+    }
+}
+
+/// The Web Store copies the store refused to install, by profile (web-store-refused.json, #491):
+/// `{"Default": ["<id>", …]}`. A refused copy keeps loading from its folder there and isn't asked
+/// for again, since every ask downloads its CRX. Importing the extension again clears it, and so does a new
+/// version of Cra (`asked(by:)`, #2402): the engine says the same when only the network was down.
+public struct WebStoreRefusals: Codable, Equatable, Sendable {
+    public var profiles: [String: [String]]
+    /// The version of Cra the answers were given to; nil in a file from before #2402.
+    public private(set) var askedBy: String?
+
+    /// `askedBy` in the file: beside the profiles, where an older Cra reads it as one more profile that never loads.
+    private static let askedByKey = "askedBy"
+
+    public init(profiles: [String: [String]] = [:], askedBy: String? = nil) {
+        self.profiles = profiles
+        self.askedBy = askedBy
+    }
+
+    /// The answers `version` of Cra goes by: its own. An older version's are dropped, so each copy is asked for once more.
+    public func asked(by version: String) -> WebStoreRefusals {
+        askedBy == version ? self : WebStoreRefusals(askedBy: version)
+    }
+
+    public func isRefused(folder: String, inProfile profile: String) -> Bool { profiles[profile]?.contains(folder) ?? false }
+
+    /// The store said no to `folder` in `profile`. True when that is new.
+    @discardableResult
+    public mutating func refuse(folder: String, inProfile profile: String) -> Bool {
+        guard !isRefused(folder: folder, inProfile: profile) else { return false }
+        profiles[profile] = ((profiles[profile] ?? []) + [folder]).sorted()
+        return true
+    }
+
+    /// `folder` imported again: every profile may ask the store once more. True when anything changed.
+    @discardableResult
+    public mutating func forget(folder: String) -> Bool {
+        var changed = false
+        for (profile, folders) in profiles where folders.contains(folder) {
+            let rest = folders.filter { $0 != folder }
+            profiles[profile] = rest.isEmpty ? nil : rest
+            changed = true
+        }
+        return changed
+    }
+
+    public init(from decoder: Decoder) throws {
+        profiles = try decoder.singleValueContainer().decode([String: [String]].self)
+        askedBy = profiles.removeValue(forKey: Self.askedByKey)?.first
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var file = profiles
+        if let askedBy { file[Self.askedByKey] = [askedBy] }
+        var c = encoder.singleValueContainer()
+        try c.encode(file)
     }
 }

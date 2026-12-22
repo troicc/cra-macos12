@@ -1,8 +1,9 @@
 import AppKit
 import AudioToolbox
 import CoreImage
-import CraCEF
+import CraEngine
 import QuartzCore
+import os
 import UniformTypeIdentifiers
 
 /// Arc's Capture (⇧⌘2, the camera in the Site Control Center), measured on Arc 1.171 (offline Arc,
@@ -19,8 +20,20 @@ import UniformTypeIdentifiers
 final class CaptureOverlay {
     enum Action: Equatable {
         case copy, save, message, newEasel, retake
+        /// Arc's image editor over the capture (#851); the capture stays, edited.
+        case edit
         /// The easel picked in the menu.
         case sendToEasel(UUID)
+
+        /// Copy, Save… and Send via iMessage…: the capture and its menu stay up after them, as in Arc (#2154).
+        var keepsCaptureOpen: Bool {
+            switch self {
+            case .copy: CaptureMenuLayout.keepsCaptureOpen(.copy)
+            case .save: CaptureMenuLayout.keepsCaptureOpen(.save)
+            case .message: CaptureMenuLayout.keepsCaptureOpen(.message)
+            case .edit, .retake, .newEasel, .sendToEasel: false
+            }
+        }
 
         /// New Easel or an easel's row: the capture keeps where on its page it came from.
         var goesToAnEasel: Bool {
@@ -43,17 +56,34 @@ final class CaptureOverlay {
     private var closed = false
     /// Called once, when the overlay goes away; with the action and the capture's PNG if one was chosen.
     var onFinish: ((Action?, Data?) -> Void)?
+    /// Copy, Save… or Send via iMessage… chosen with the capture's PNG: the capture stays up (#2154).
+    var onAction: ((Action, Data) -> Void)?
+    /// Save…'s sheet or Messages' window holding the keys, which would otherwise end the mode (stepAway).
+    private var away = 0
 
-    /// `pageRect`: the page on screen; `shot`: the page's pixels, top-left first.
-    init(over window: NSWindow, pageRect: NSRect, shot: CGImage, browser: CraBrowser) {
+    /// How many overlays were built and the longest the main thread spent building one, for
+    /// cra://debug?captureOverlays= (the easel scenario keeps it under a frame's worth of stall).
+    private(set) static var built = (count: 0, slowest: 0.0)
+
+    static func noteBuilt(seconds: Double) {
+        built = (built.count + 1, max(built.slowest, seconds))
+    }
+
+    /// `pageRect`: the page on screen; `pixels`: the page's pixels, top-left first, and their grey copy.
+    init(over window: NSWindow, pageRect: NSRect, pixels: CapturePixels, browser: CraBrowser) {
         parent = window
         panel = CapturePanel(contentRect: pageRect, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        view = CaptureView(frame: NSRect(origin: .zero, size: pageRect.size), shot: shot, browser: browser, scale: window.backingScaleFactor)
+        view = CaptureView(frame: NSRect(origin: .zero, size: pageRect.size), pixels: pixels, browser: browser, scale: window.backingScaleFactor)
         panel.contentView = view
         view.finish = { [weak self] action, png in self?.finish(action, png) }
+        view.perform = { [weak self] action, png in
+            guard let self, !self.closed else { return }
+            self.onAction?(action, png)
+        }
         panel.onResignKey = { [weak self] in
             // Another window took the keys (the sidebar, another app): the mode ends, as in Arc.
-            guard let self, !self.closed, self.view.isSettled, !self.staysWithoutKeys else { return }
+            // Not while the editor is open: its Image tool's file picker takes them (#851).
+            guard let self, !self.closed, self.view.isSettled, self.view.editor == nil, !self.staysWithoutKeys, self.away == 0 else { return }
             CraLog.note("capture: another window took the keys, the mode ends")
             self.finish(nil, nil)
         }
@@ -68,6 +98,26 @@ final class CaptureOverlay {
 
     func close() { finish(nil, nil) }
 
+    /// The window a row's sheet goes on (Save…'s panel): the capture's own, so it shows over the grey page.
+    var sheetHost: NSWindow { panel }
+    /// Whether a row's sheet or window has the keys now (#2154).
+    var isAway: Bool { away > 0 }
+
+    /// A row's sheet or window takes the keys without ending the capture (#2154): Save…'s panel, Messages' compose
+    /// window. Call what it returns once that has gone, and the menu has the keys again.
+    func stepAway() -> () -> Void {
+        away += 1
+        var back = false
+        return { [weak self] in
+            guard !back, let self else { return }
+            back = true
+            self.away -= 1
+            guard !self.closed, self.away == 0 else { return }
+            self.panel.makeKeyAndOrderFront(nil)
+            self.view.focusMenu()
+        }
+    }
+
     /// Capture Image…: takes the image at `rect` (page points) straight away (CaptureView.lift).
     func lift(_ rect: CGRect) { view.lift(rect) }
 
@@ -79,6 +129,8 @@ final class CaptureOverlay {
     var pickedElement: CGRect? { view.pickedElement }
     /// cra://debug?captureMenu=: `typed` goes in the menu's field; its rows, then `run` is chosen.
     func debugMenu(typed: String, run: String?) -> String { view.debugMenu(typed: typed, run: run) }
+    /// The capture editor, while it is open (#851).
+    var editor: (any CaptureEditing)? { view.editor }
 
     private func finish(_ action: Action?, _ png: Data?) {
         guard !closed else { return }
@@ -132,15 +184,89 @@ enum CaptureStyle {
     static let bubbleText = NSColor(srgbRed: 0.204, green: 0.021, blue: 0.58, alpha: 0.78)
     static let bubbleBlue = NSColor(srgbRed: 0, green: 0.278, blue: 1, alpha: 0.5)
     static let bubblePink = NSColor(srgbRed: 1, green: 0.6, blue: 0.6, alpha: 0.5)
-    static let menuFill = NSColor(srgbRed: 0.071, green: 0.059, blue: 0.18, alpha: 1)
-    static let menuText = NSColor(white: 1, alpha: 0.9)
-    static let menuIcon = NSColor(white: 1, alpha: 0.3)
-    static let menuDivider = NSColor(white: 1, alpha: 0.07)
-    /// The "Send To…" field: a lighter box on the menu, its prompt dimmer than a row's text.
-    static let menuField = NSColor(white: 1, alpha: 0.07)
-    static let menuPrompt = NSColor(white: 1, alpha: 0.45)
-    static let menuHover = NSColor(srgbRed: 0.161, green: 0.18, blue: 0.757, alpha: 1)
-    static let menuHoverText = NSColor(white: 1, alpha: 0.95)
+}
+
+/// The capture menu's colours for the Mac's appearance: white with black text in Light mode, Arc's dark navy in Dark
+/// (CraCore CaptureMenuTones, #822).
+struct CaptureMenuColors {
+    let fill, text, icon, divider, field, prompt, hover, hoverText: NSColor
+
+    init(dark: Bool = SystemAppearance.shared.isDark) {
+        let t = CaptureMenuTones(dark: dark)
+        func color(_ i: CaptureMenuTones.Ink) -> NSColor { NSColor(srgbRed: i.rgb.r, green: i.rgb.g, blue: i.rgb.b, alpha: i.alpha) }
+        (fill, text, icon, divider) = (color(t.fill), color(t.text), color(t.icon), color(t.divider))
+        (field, prompt, hover, hoverText) = (color(t.field), color(t.prompt), color(t.hover), color(t.hoverText))
+    }
+}
+
+// MARK: - The page's pixels
+
+/// A page screenshot ready for the capture mode: its pixels decoded, and the grey copy the mode shows around the lens.
+/// Both are made on a queue of their own. On the main thread, decoding a page-sized PNG and greying it took 45–110 ms
+/// each time the mode opened (2124 × 1720 px, 29 Nov 2026), and again at each refresh while the page scrolled under it.
+struct CapturePixels: @unchecked Sendable {
+    let image: CGImage
+    let grey: CGImage?
+
+    /// Makes them from Page.captureScreenshot's reply away from the main thread and hands them back on it; nil when
+    /// the reply holds no picture.
+    static func prepare(_ shot: String?, then done: @escaping @MainActor (CapturePixels?) -> Void) {
+        pending.withLock { $0 += 1 }
+        queue.async {
+            let pixels = make(shot)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { done(pixels) }
+                pending.withLock { $0 -= 1 }
+            }
+        }
+    }
+
+    /// Preparations not yet handed back: the capture harness waits for none before it looks for the overlay.
+    static let pending = OSAllocatedUnfairLock(initialState: 0)
+
+    nonisolated static func make(_ shot: String?) -> CapturePixels? {
+        guard let shot, let o = try? JSONSerialization.jsonObject(with: Data(shot.utf8)) as? [String: Any],
+              let b64 = o["data"] as? String, let png = Data(base64Encoded: b64),
+              let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let image = drawable(decoded)
+        else { return nil }
+        return CapturePixels(image: image, grey: dimmed(image))
+    }
+
+    /// The image in the layout Core Animation draws from (32-bit BGRX). A PNG decodes lazily and as RGBX, so its layer
+    /// decoded and converted all 3.6 million pixels on the main thread at its first commit, 14–37 ms. No alpha: a
+    /// screenshot has none, and the capture's PNG stays as it was.
+    nonisolated private static func drawable(_ image: CGImage) -> CGImage? {
+        let space = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
+    }
+
+    private static let queue = DispatchQueue(label: "app.cra.capture-pixels", qos: .userInitiated)
+    // No working colour space: the matrix applies to the stored values, as Arc's does. One context for every capture.
+    private static let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
+
+    /// Greyscale by Rec. 601 luma in the image's own (gamma) values, times `CaptureStyle.dim`, which
+    /// is what Arc shows (243,241,235 → 181; 212,73,76 → 86; 79,155,143 → 98).
+    nonisolated private static func dimmed(_ image: CGImage) -> CGImage? {
+        let k = CaptureStyle.dim
+        let filter = CIFilter(name: "CIColorMatrix")!
+        filter.setValue(CIImage(cgImage: image), forKey: kCIInputImageKey)
+        let row = CIVector(x: 0.299 * k, y: 0.587 * k, z: 0.114 * k, w: 0)
+        filter.setValue(row, forKey: "inputRVector")
+        filter.setValue(row, forKey: "inputGVector")
+        filter.setValue(row, forKey: "inputBVector")
+        filter.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
+        guard let out = filter.outputImage else { return nil }
+        return context.createCGImage(out, from: CGRect(x: 0, y: 0, width: image.width, height: image.height),
+                                     format: .BGRA8, colorSpace: image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!)
+    }
 }
 
 // MARK: - The page, the lens and the pointer
@@ -150,6 +276,8 @@ final class CaptureView: NSView {
     enum Mode { case selecting, dragging(start: CGPoint), captured(CGRect) }
 
     var finish: ((CaptureOverlay.Action?, Data?) -> Void)?
+    /// A row that keeps the capture up (Copy, Save…, Send via iMessage…, #2154), with the capture's PNG.
+    var perform: ((CaptureOverlay.Action, Data) -> Void)?
     /// The page as shown: taken again while it scrolls under the mode (#195).
     private var shot: CGImage
     private weak var browser: CraBrowser?
@@ -170,6 +298,14 @@ final class CaptureView: NSView {
     private var lifted = false
     private let bubble = CaptureBubble()
     private var actionsMenu: CaptureMenu?
+    /// The capture as the menu's rows take it: what was taken, or that with what the editor put on it (#851).
+    private var capturedImage: CGImage?
+    private var capturedPNG: Data?
+    /// The edited capture, shown where the capture stays lit.
+    private let editedLayer = CALayer()
+    /// Keep the original pixels, objects and undo history for Edit again. Only an open editor takes keys.
+    private var retainedEditor: (any CaptureEditing)?
+    var editor: (any CaptureEditing)? { retainedEditor?.superview == nil ? nil : retainedEditor }
 
     // The lens: where it is, where it is going, and how much of it shows.
     private var lens: CGRect?
@@ -196,15 +332,15 @@ final class CaptureView: NSView {
     /// While a choice made in the menu is being carried out, losing the keys isn't a cancel.
     private(set) var isSettled = true
 
-    init(frame: NSRect, shot: CGImage, browser: CraBrowser, scale: CGFloat) {
-        self.shot = shot
+    init(frame: NSRect, pixels: CapturePixels, browser: CraBrowser, scale: CGFloat) {
+        self.shot = pixels.image
         self.browser = browser
         self.scale = scale
         super.init(frame: frame)
         wantsLayer = true
         let root = layer!
         root.backgroundColor = NSColor.black.cgColor
-        let grey = Self.dimmed(shot)
+        let grey = pixels.grey
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for l in [colourLayer, greyFull, greyHoled] {
@@ -240,6 +376,12 @@ final class CaptureView: NSView {
         liftLayer.cornerRadius = ContentCapture.lensInnerRadius
         liftLayer.masksToBounds = true
         root.addSublayer(liftLayer)
+        editedLayer.isHidden = true
+        editedLayer.contentsGravity = .resize
+        editedLayer.contentsScale = scale
+        editedLayer.cornerRadius = ContentCapture.lensInnerRadius
+        editedLayer.masksToBounds = true
+        root.addSublayer(editedLayer)
         root.addSublayer(ringShadow)
         root.addSublayer(ring)
         CATransaction.commit()
@@ -269,28 +411,11 @@ final class CaptureView: NSView {
     }
 
     func stop() {
+        discardEditor()
         link?.invalidate()
         link = nil
         settleRefresh?.cancel()
         settleRefresh = nil
-    }
-
-    /// Greyscale by Rec. 601 luma in the image's own (gamma) values, times `CaptureStyle.dim`, which
-    /// is what Arc shows (243,241,235 → 181; 212,73,76 → 86; 79,155,143 → 98).
-    private static func dimmed(_ image: CGImage) -> CGImage? {
-        let k = CaptureStyle.dim
-        let filter = CIFilter(name: "CIColorMatrix")!
-        filter.setValue(CIImage(cgImage: image), forKey: kCIInputImageKey)
-        let row = CIVector(x: 0.299 * k, y: 0.587 * k, z: 0.114 * k, w: 0)
-        filter.setValue(row, forKey: "inputRVector")
-        filter.setValue(row, forKey: "inputGVector")
-        filter.setValue(row, forKey: "inputBVector")
-        filter.setValue(CIVector(x: 0, y: 0, z: 0, w: 1), forKey: "inputAVector")
-        guard let out = filter.outputImage else { return nil }
-        // No working colour space: the matrix applies to the stored values, as Arc's does.
-        let context = CIContext(options: [.workingColorSpace: NSNull(), .outputColorSpace: NSNull()])
-        return context.createCGImage(out, from: CGRect(x: 0, y: 0, width: image.width, height: image.height),
-                                     format: .RGBA8, colorSpace: image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!)
     }
 
     // MARK: Pointer
@@ -334,6 +459,7 @@ final class CaptureView: NSView {
             if let actionsMenu, actionsMenu.frame.contains(p) { return }
             // A press beside the capture starts over, from this press.
             dropMenu()
+            editedLayer.isHidden = true
             if lifted {
                 lifted = false
                 liftLayer.isHidden = true
@@ -408,11 +534,11 @@ final class CaptureView: NSView {
         guard let browser, browser.isCreated, !browser.isClosed, case .selecting = mode else { return }
         if refreshing { refreshAgain = true; return }
         refreshing = true
-        browser.sendDevToolsMethod("Page.captureScreenshot", params: #"{"format":"png","captureBeyondViewport":false,"optimizeForSpeed":true}"#) { [weak self] shot, _ in
-            DispatchQueue.main.async {
+        browser.captureScreenshot(params: #"{"format":"png","captureBeyondViewport":false,"optimizeForSpeed":true}"#) { [weak self] shot, _ in
+            CapturePixels.prepare(shot) { [weak self] pixels in
                 guard let self else { return }
                 self.refreshing = false
-                if case .selecting = self.mode, let image = MainWindowController.screenshotImage(shot) { self.show(image) }
+                if case .selecting = self.mode, let pixels { self.show(pixels) }
                 if self.refreshAgain {
                     self.refreshAgain = false
                     self.refreshShot()
@@ -421,12 +547,12 @@ final class CaptureView: NSView {
         }
     }
 
-    private func show(_ image: CGImage) {
-        shot = image
-        let grey = Self.dimmed(image)
+    private func show(_ pixels: CapturePixels) {
+        shot = pixels.image
+        let grey = pixels.grey
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        colourLayer.contents = image
+        colourLayer.contents = pixels.image
         greyFull.contents = grey
         greyHoled.contents = grey
         CATransaction.commit()
@@ -437,16 +563,19 @@ final class CaptureView: NSView {
     // MARK: Keys
 
     override func keyDown(with event: NSEvent) {
+        if editor != nil { return }
         if let actionsMenu, actionsMenu.handleKey(event) { return }
         if event.keyCode == 53 { finish?(nil, nil); return }
         super.keyDown(with: event)
     }
 
-    override func cancelOperation(_ sender: Any?) { finish?(nil, nil) }
+    override func cancelOperation(_ sender: Any?) { if editor == nil { finish?(nil, nil) } }
 
     /// Any other shortcut (a new tab, another space) ends the mode before the menu bar runs it; the
     /// capture shortcut is left to the menu bar, which closes the mode itself.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // The editor's sheet keeps ⌘Z, ⌘C, ⌘V and the rest for what is drawn on the capture.
+        if editor != nil { return super.performKeyEquivalent(with: event) }
         // With a capture taken, ⌘C and ⌘S copy and save it.
         if case .captured = mode, let menu = actionsMenu,
            event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
@@ -539,6 +668,7 @@ final class CaptureView: NSView {
         snapLens(to: clear)
         let px = ContentCapture.pixelRect(for: rect, pageSize: bounds.size, imageSize: CGSize(width: shot.width, height: shot.height))
         guard let cropped = shot.cropping(to: px), let png = Self.png(cropped) else { finish?(nil, nil); return }
+        took(cropped, png: png)
         CaptureSound.play()
         bubble.show(false)
         showMenu(png: png)
@@ -551,6 +681,7 @@ final class CaptureView: NSView {
     func lift(_ rect: CGRect) {
         let px = ContentCapture.pixelRect(for: rect, pageSize: bounds.size, imageSize: CGSize(width: shot.width, height: shot.height))
         guard let cropped = shot.cropping(to: px), let png = Self.png(cropped) else { finish?(nil, nil); return }
+        took(cropped, png: png)
         let menu = makeMenu(png: png)
         let layout = ContentCapture.liftedLayout(image: rect.size, menu: menu.intrinsicContentSize, in: bounds)
         mode = .captured(layout.image)
@@ -577,6 +708,58 @@ final class CaptureView: NSView {
         NSCursor.arrow.set()
     }
 
+    /// A new capture: nothing edited on it yet.
+    private func took(_ image: CGImage, png: Data) {
+        discardEditor()
+        capturedImage = image
+        capturedPNG = png
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        editedLayer.isHidden = true
+        editedLayer.contents = nil
+        CATransaction.commit()
+    }
+
+    // MARK: Edit (#851)
+
+    private func discardEditor() {
+        retainedEditor?.discard()
+        retainedEditor = nil
+    }
+
+    /// Arc's Edit row: the capture opens in Arc's image editor over the page; a click on the dark page around it
+    /// brings the capture back, with what was drawn, and the menu stays to copy, save or send it.
+    func openEditor() {
+        guard editor == nil, case .captured = mode, let image = capturedImage,
+              let e = retainedEditor ?? CaptureEditors.make(bounds, image) else { return }
+        retainedEditor = e
+        e.frame = bounds
+        e.autoresizingMask = [.width, .height]
+        e.onDone = { [weak self] edited in self?.edited(edited) }
+        addSubview(e)
+        e.layoutSubtreeIfNeeded()
+        e.focus()
+    }
+
+    private func edited(_ image: CGImage) {
+        guard image !== capturedImage, let png = Self.png(image) else { actionsMenu?.focus(); return }
+        capturedImage = image
+        capturedPNG = png
+        if case .captured(let rect) = mode {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            if lifted {
+                liftLayer.contents = image
+            } else {
+                editedLayer.frame = rect
+                editedLayer.contents = image
+                editedLayer.isHidden = false
+            }
+            CATransaction.commit()
+        }
+        actionsMenu?.focus()
+    }
+
     static func png(_ image: CGImage) -> Data? {
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil) else { return nil }
@@ -589,11 +772,13 @@ final class CaptureView: NSView {
         let room = bounds.height - 2 * ContentCapture.menuMargin
         let menu = CaptureMenu(easels: CaptureOverlay.easels(), maxHeight: room) { [weak self] action in
             guard let self else { return }
+            if action == .edit { self.openEditor(); return }
+            if action.keepsCaptureOpen { self.perform?(action, self.capturedPNG ?? png); return }
             self.isSettled = false
             if action == .retake {
                 self.finish?(.retake, nil)
             } else {
-                self.finish?(action, png)
+                self.finish?(action, self.capturedPNG ?? png)
             }
         }
         menu.onCancel = { [weak self] in self?.finish?(nil, nil) }
@@ -617,6 +802,11 @@ final class CaptureView: NSView {
         m.appear()
         actionsMenu = m
         m.focus()
+    }
+
+    /// The menu's field takes the keys again, after a row's sheet or window has gone (#2154).
+    func focusMenu() {
+        if let menu = actionsMenu { menu.focus() } else { window?.makeFirstResponder(self) }
     }
 
     private func dropMenu() {
@@ -772,8 +962,8 @@ final class CaptureBubble: NSView {
     static let size = CGSize(width: 354, height: 65)
     static let bottomInset: CGFloat = 36.5
     static let cornerRadius: CGFloat = 17
-    static let clickText = "Click or drag to capture a portion of this page"
-    static let dragText = "Drag to capture a portion of this page"
+    static let clickText = L10n.tr("Click or drag to capture a portion of this page")
+    static let dragText = L10n.tr("Drag to capture a portion of this page")
 
     private let glowPink = CAGradientLayer()
     private let glowBlue = CAGradientLayer()
@@ -859,12 +1049,12 @@ final class CaptureBubble: NSView {
 
 // MARK: - The menu after a capture
 
-/// Arc's CapturedImageActionsView, dark whatever the theme (Arc 1.173.1, 17 Nov 2026): 273 pt
-/// wide, 10 pt corners, fill (18,15,46); a "Send To…" field on top that takes the keyboard and
+/// Arc's CapturedImageActionsView (Arc 1.173.1, 17 Nov 2026): 273 pt wide, 10 pt corners, its colours from the Mac's
+/// appearance, whatever the space (CaptureMenuColors, #822): fill (18,15,46) in Dark mode, white in Light; a "Send To…" field on top that takes the keyboard and
 /// narrows the rows as you type; 40 pt rows with a 13 pt symbol centred 25 pt in at white 30 % and
 /// 14 pt medium text from 41 pt at white 90 %; sections apart by 9 pt with a hairline 10 pt in from
 /// both sides. The last section is where the capture can go: New Easel, then each easel by name
-/// (CraCore CaptureMenuLayout). Arc's Save to Library and Edit rows Cra doesn't have yet.
+/// (CraCore CaptureMenuLayout). Edit opens Arc's image editor (#851); Arc's Save to Library row Cra doesn't have.
 final class CaptureMenu: NSView, NSTextFieldDelegate {
     static let cornerRadius: CGFloat = 10
 
@@ -879,6 +1069,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
     private let field = NSTextField()
     private var selected: Int? { didSet { for (i, r) in rowViews.enumerated() { r.highlighted = i == selected } } }
     private let choose: (CaptureOverlay.Action) -> Void
+    private let colors = CaptureMenuColors()
     /// Escape in the field.
     var onCancel: () -> Void = {}
 
@@ -889,7 +1080,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         sections = CaptureMenuLayout.sections(easels: easels, maxHeight: maxHeight)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.backgroundColor = CaptureStyle.menuFill.cgColor
+        layer?.backgroundColor = colors.fill.cgColor
         layer?.cornerRadius = Self.cornerRadius
         layer?.cornerCurve = .continuous
         shadow = {
@@ -901,7 +1092,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         }()
         let m = CaptureMenuLayout.self
         fieldBox.wantsLayer = true
-        fieldBox.layer?.backgroundColor = CaptureStyle.menuField.cgColor
+        fieldBox.layer?.backgroundColor = colors.field.cgColor
         fieldBox.layer?.cornerRadius = 7
         fieldBox.layer?.cornerCurve = .continuous
         fieldBox.frame = NSRect(x: m.fieldInset, y: m.fieldTop, width: m.width - 2 * m.fieldInset, height: m.fieldHeight)
@@ -911,12 +1102,12 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         field.drawsBackground = false
         field.focusRingType = .none
         field.font = font
-        field.textColor = CaptureStyle.menuText
-        field.placeholderAttributedString = NSAttributedString(string: "Send To…", attributes: [.font: font, .foregroundColor: CaptureStyle.menuPrompt])
+        field.textColor = colors.text
+        field.placeholderAttributedString = NSAttributedString(string: L10n.tr("Send To…"), attributes: [.font: font, .foregroundColor: colors.prompt])
         field.cell?.usesSingleLineMode = true
         field.cell?.lineBreakMode = .byTruncatingTail
         field.delegate = self
-        field.setAccessibilityLabel("Send To")
+        field.setAccessibilityLabel(L10n.tr("Send To"))
         let fh = ceil(field.intrinsicContentSize.height)
         field.frame = NSRect(x: 8, y: ((m.fieldHeight - fh) / 2).rounded(), width: fieldBox.frame.width - 16, height: fh)
         fieldBox.addSubview(field)
@@ -925,6 +1116,11 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// For scenarios (#822): the fill and the rows' text colour the menu opens with.
+    var debugColors: (fill: NSColor, ink: NSColor) {
+        (layer?.backgroundColor.flatMap(NSColor.init(cgColor:)) ?? .clear, field.textColor ?? .clear)
+    }
+
     override var isFlipped: Bool { true }
 
     private static func symbol(_ item: CaptureMenuLayout.Item) -> String {
@@ -932,6 +1128,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         case .copy: "doc.on.doc.fill"
         case .save: "square.and.arrow.down.fill"
         case .message: "message.fill"
+        case .edit: "pencil.tip.crop.circle"
         case .retake: "arrow.counterclockwise"
         case .newEasel: "plus"
         case .easel: "scribble"
@@ -943,6 +1140,7 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
         case .copy: .copy
         case .save: .save
         case .message: .message
+        case .edit: .edit
         case .retake: .retake
         case .newEasel: .newEasel
         case .easel(let id): .sendToEasel(id)
@@ -962,14 +1160,14 @@ final class CaptureMenu: NSView, NSTextFieldDelegate {
             if si > 0 {
                 let line = NSView(frame: NSRect(x: 10, y: y + 4.25, width: m.width - 20, height: 0.5))
                 line.wantsLayer = true
-                line.layer?.backgroundColor = CaptureStyle.menuDivider.cgColor
+                line.layer?.backgroundColor = colors.divider.cgColor
                 addSubview(line)
                 lines.append(line)
                 y += m.sectionGap
             }
             for row in section {
                 let index = rowViews.count
-                let v = CaptureMenuRow(title: row.title, symbol: Self.symbol(row.item)) { [weak self] in self?.choose(Self.action(row.item)) }
+                let v = CaptureMenuRow(title: row.title, symbol: Self.symbol(row.item), colors: colors) { [weak self] in self?.choose(Self.action(row.item)) }
                 v.onHover = { [weak self] inside in
                     if inside { self?.selected = index } else if self?.selected == index { self?.selected = nil }
                 }
@@ -1079,8 +1277,11 @@ final class CaptureMenuRow: NSView {
     var onHover: ((Bool) -> Void)?
     var highlighted = false { didSet { paint() } }
 
-    init(title: String, symbol: String, action: @escaping () -> Void) {
+    private let colors: CaptureMenuColors
+
+    init(title: String, symbol: String, colors: CaptureMenuColors, action: @escaping () -> Void) {
         self.action = action
+        self.colors = colors
         label = NSTextField(labelWithString: title)
         super.init(frame: .zero)
         wantsLayer = true
@@ -1134,10 +1335,10 @@ final class CaptureMenuRow: NSView {
     private func paint() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fill.backgroundColor = highlighted ? CaptureStyle.menuHover.cgColor : nil
+        fill.backgroundColor = highlighted ? colors.hover.cgColor : nil
         CATransaction.commit()
-        label.textColor = highlighted ? CaptureStyle.menuHoverText : CaptureStyle.menuText
-        icon.contentTintColor = highlighted ? CaptureStyle.menuHoverText : CaptureStyle.menuIcon
+        label.textColor = highlighted ? colors.hoverText : colors.text
+        icon.contentTintColor = highlighted ? colors.hoverText : colors.icon
     }
 }
 

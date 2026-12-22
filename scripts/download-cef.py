@@ -9,7 +9,7 @@ import sys
 import tempfile
 from urllib.parse import quote
 
-API = "https://api.github.com/repos/VictorKildahl/cra"
+API = "https://api.github.com/repos/crabrowser/cra"
 
 
 def download(url, destination, accept=None):
@@ -27,8 +27,9 @@ def fetch(url, destination):
         try:
             download(url, archive)
         except subprocess.CalledProcessError:
-            # A custom CEF_URL must never silently become a different Cra build.
-            release = re.fullmatch(r"https://github\.com/VictorKildahl/cra/releases/download/([^/?#]+)/([^/?#]+)", url)
+            # A custom URL must never silently become a different Cra build.
+            # The old owner too: the repo moved from VictorKildahl to the crabrowser org, and old links redirect.
+            release = re.fullmatch(r"https://github\.com/(?:VictorKildahl|crabrowser)/cra/releases/download/([^/?#]+)/([^/?#]+)", url)
             if release is None:
                 raise
             tag, name = release.groups()

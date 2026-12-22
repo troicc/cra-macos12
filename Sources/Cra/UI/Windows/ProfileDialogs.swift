@@ -13,11 +13,11 @@ struct ProfileSpacesStep: View {
     var body: some View { WithPerceptionTracking {
         VStack(alignment: .leading, spacing: 0) {
             ProfileAvatar().padding(.top, 38.5)
-            Text("Which Spaces should use this Profile?")
+            Text(L10n.tr("Which Spaces should use this Profile?"))
                 .font(.system(size: 17.5, weight: .semibold))
                 .foregroundStyle(.white)
                 .padding(.top, 19)
-            Text("These Spaces will start fresh in your brand new Profile — so you’ll have to log back in to websites, re-save your passwords, add extensions, etc. You can always switch back to your previous Profile though if you forgot something!")
+            Text(L10n.tr("These Spaces will start fresh in your brand new Profile — so you’ll have to log back in to websites, re-save your passwords, add extensions, etc. You can always switch back to your previous Profile though if you forgot something!"))
                 .font(.system(size: 14))
                 .lineSpacing(0.7)
                 .foregroundStyle(NewProfileDialog.body)
@@ -39,9 +39,9 @@ struct ProfileSpacesStep: View {
             .padding(.top, 14)
             HStack(spacing: 7) {
                 Spacer()
-                DialogButton(title: "Back", key: "ESC", enabled: true, primary: false, action: onBack)
+                DialogButton(title: L10n.tr("Back"), key: "ESC", enabled: true, primary: false, action: onBack)
                     .keyboardShortcut(.cancelAction)
-                DialogButton(title: "Create Profile", key: "↩", enabled: true, style: .accent, action: onCreate)
+                DialogButton(title: L10n.tr("Create Profile"), key: "↩", enabled: true, style: .accent, action: onCreate)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 31)
@@ -78,11 +78,16 @@ private struct SpaceChoice: View {
                     }
                 }
                 .frame(width: 16, height: 16)
-                Text(space.title)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color(hex: "#C8CAD2"))
-                    .lineLimit(1)
-                    .frame(width: 76)
+                HStack(spacing: 3) {
+                    if let icon = SpaceMenuIcon.image(for: space, size: 10) {
+                        Image(nsImage: icon).accessibilityHidden(true)
+                    }
+                    Text(space.title)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Color(hex: "#C8CAD2"))
+                .lineLimit(1)
+                .frame(width: 76)
             }
             .frame(width: 63)
             .contentShape(Rectangle())
@@ -99,7 +104,11 @@ private struct SpaceChoice: View {
 struct ChangeProfileDialog: View {
     let space: Space
     let profiles: [BrowserProfile]
+    /// The Default profile's name (#666).
+    var defaultName = ProfileNames.defaultName
     let others: [Space]
+    /// Sync is on, for Create a new Profile's line (#1453).
+    var syncOn = false
     let onChange: (UUID?) -> Void
     let onCreate: (String, Set<UUID>) -> Void
     let onCancel: () -> Void
@@ -107,11 +116,13 @@ struct ChangeProfileDialog: View {
     @State private var creating = false
     @State private var pill = CGRect.zero
 
-    init(space: Space, profiles: [BrowserProfile], spaces: [Space], onChange: @escaping (UUID?) -> Void,
+    init(space: Space, profiles: [BrowserProfile], defaultName: String = ProfileNames.defaultName, spaces: [Space], syncOn: Bool = false, onChange: @escaping (UUID?) -> Void,
          onCreate: @escaping (String, Set<UUID>) -> Void, onCancel: @escaping () -> Void) {
         self.space = space
         self.profiles = profiles
+        self.defaultName = defaultName
         self.others = spaces
+        self.syncOn = syncOn
         self.onChange = onChange
         self.onCreate = onCreate
         self.onCancel = onCancel
@@ -120,7 +131,7 @@ struct ChangeProfileDialog: View {
 
     var body: some View { WithPerceptionTracking {
         if creating {
-            NewProfileDialog(spaces: others, ticked: [space.id], onCreate: onCreate, onCancel: onCancel)
+            NewProfileDialog(spaces: others, ticked: [space.id], syncOn: syncOn, onCreate: onCreate, onCancel: onCancel)
         } else {
             picker
         }
@@ -128,8 +139,8 @@ struct ChangeProfileDialog: View {
 
     private var choiceName: String {
         switch choice {
-        case .new: return "New Profile"
-        case .existing(let id): return profiles.first { $0.id == id }?.name ?? "Default"
+        case .new: return L10n.tr("New Profile")
+        case .existing(let id): return id == nil ? defaultName : profiles.first { $0.id == id }?.name ?? defaultName
         }
     }
 
@@ -138,10 +149,10 @@ struct ChangeProfileDialog: View {
         guard let content = NSApp.windows.last(where: { $0 is DialogPanel && $0.isVisible })?.contentView else { return }
         let m = NSMenu()
         m.autoenablesItems = false
-        MenuItems.add(m, "Default") { choice = .existing(nil) }
+        MenuItems.add(m, defaultName) { choice = .existing(nil) }
         for p in profiles { MenuItems.add(m, p.name) { choice = .existing(p.id) } }
         m.addItem(.separator())
-        MenuItems.add(m, "New Profile") { choice = .new }
+        MenuItems.add(m, L10n.tr("New Profile")) { choice = .new }
         // SwiftUI's global frame is top-left based in the window; the content view is not flipped.
         let y = content.isFlipped ? pill.maxY + 4 : content.bounds.height - pill.maxY - 4
         // Next turn of the run loop, so the button's press returns before the menu tracks.
@@ -158,11 +169,11 @@ struct ChangeProfileDialog: View {
     private var picker: some View {
         VStack(alignment: .leading, spacing: 0) {
             SpaceProfileIcon(space: space).padding(.top, 38)
-            (Text("Change ") + Text("\(space.title)’s").bold() + Text(" Profile"))
+            (Text(L10n.tr("Change ")) + Text(L10n.tr("\(space.title)’s")).bold() + Text(L10n.tr(" Profile")))
                 .font(.system(size: 17.5))
                 .foregroundStyle(.white)
                 .padding(.top, 17)
-            Text("Each Profile has different browser data, so you might get logged out of some websites, see different Favorites up top, or need to re-install extensions.")
+            Text(L10n.tr("Each Profile has different browser data, so you might get logged out of some websites, see different Favorites up top, or need to re-install extensions."))
                 .font(.system(size: 14))
                 .lineSpacing(0.7)
                 .foregroundStyle(NewProfileDialog.body)
@@ -170,7 +181,7 @@ struct ChangeProfileDialog: View {
                 .frame(width: 375.5, alignment: .leading)
                 .padding(.top, 12)
             HStack(spacing: 6) {
-                (Text("\(space.title)’s").bold() + Text(" Profile"))
+                (Text(L10n.tr("\(space.title)’s")).bold() + Text(L10n.tr(" Profile")))
                     .font(.system(size: 14))
                     .foregroundStyle(Color(hex: "#DBDCDF"))
                 // An NSMenu under the pill, like Arc's (Default, the other profiles, New Profile).
@@ -201,9 +212,9 @@ struct ChangeProfileDialog: View {
             .padding(.top, 8)
             HStack(spacing: 7) {
                 Spacer()
-                DialogButton(title: "Cancel", key: "ESC", enabled: true, primary: false, action: onCancel)
+                DialogButton(title: L10n.tr("Cancel"), key: "ESC", enabled: true, primary: false, action: onCancel)
                     .keyboardShortcut(.cancelAction)
-                DialogButton(title: "Change Profile", key: "↩", enabled: true, style: .accent, action: confirm)
+                DialogButton(title: L10n.tr("Change Profile"), key: "↩", enabled: true, style: .accent, action: confirm)
                     .keyboardShortcut(.defaultAction)
             }
             .padding(.top, 27.5)
@@ -223,10 +234,11 @@ private struct SpaceProfileIcon: View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: "#4049DC"))
-                if let data = space.iconImage, let image = SpaceIconImage.image(data, points: 34) {
-                    Image(nsImage: image)
+                if let data = space.iconImage, let image = SpaceIconImage.image(data, points: 34, template: space.tintsIconImage) {
+                    // A tinted picture in the symbol's white (Space.iconImageTinted).
+                    Image(nsImage: image).foregroundStyle(.white)
                 } else if let symbol = space.symbol {
-                    Image(systemName: symbol).font(.system(size: 26, weight: .medium)).foregroundStyle(.white)
+                    SpaceSymbolImage(name: symbol, size: 26, weight: .medium).foregroundStyle(.white)
                 } else {
                     Text(space.emoji.isEmpty ? "🌱" : space.emoji).font(.system(size: 30))
                 }

@@ -10,7 +10,7 @@ final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     init(app: AppDelegate) { self.app = app }
 
     func makeMenu() -> NSMenu {
-        let menu = NSMenu(title: "Spaces")
+        let menu = NSMenu(title: L10n.tr("Spaces"))
         menu.delegate = self
         return menu
     }
@@ -18,7 +18,7 @@ final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.addItem(boundItem("newSpace"))
-        for id in ["editSpace", "changeProfile", "deleteSpace"] { menu.addItem(boundItem(id)) }
+        for id in ["editTheme", "renameSpace", "changeProfile", "deleteSpace"] { menu.addItem(boundItem(id)) }
         menu.addItem(.separator())
         menu.addItem(boundItem("nextSpace"))
         menu.addItem(boundItem("previousSpace"))
@@ -38,13 +38,13 @@ final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
               let spaceID = item.representedObject as? UUID,
               let space = app.store.space(spaceID) else { return false }
         // Validation can follow an icon edit while the menu is open; fetch the current icon again.
-        item.image = SpaceMenuIcon.image(for: space)
+        item.setVisibleImage(SpaceMenuIcon.image(for: space))
         return true
     }
 
     private func boundItem(_ id: String) -> NSMenuItem {
         guard let action = app.bindings.action(id) else { return NSMenuItem() }
-        let item = NSMenuItem(title: action.name, action: #selector(AppDelegate.menuAction(_:)), keyEquivalent: "")
+        let item = NSMenuItem(title: L10n.lookup(action.name), action: #selector(AppDelegate.menuAction(_:)), keyEquivalent: "")
         item.representedObject = action.id
         item.target = app
         item.showShortcut(of: id)
@@ -57,7 +57,7 @@ final class SpacesMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
         item.target = self
         if let shortcutID = row.shortcutID { item.showShortcut(of: shortcutID) }
         let title = SpaceMenuTitle.plain(space.title)
-        item.image = SpaceMenuIcon.image(for: space)
+        item.setVisibleImage(SpaceMenuIcon.image(for: space))
         SpaceMenuTitle.apply(title, to: item)
         // The menu bar follows the browser window in use. A Little Window leaves that window in
         // use; a standalone window has its own Space and therefore checks no normal Space row.

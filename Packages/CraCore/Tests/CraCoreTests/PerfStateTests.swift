@@ -59,7 +59,7 @@ struct PerfStateTests {
                              storage: .init(profileBytes: 500 << 20, cacheBytes: 200 << 20))
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/91"), .bug("https://github.com/VictorKildahl/cra/issues/135")) func stallsAreCountedByKindAndHeldMenusAreNotFreezes() {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/91"), .bug("https://github.com/crabrowser/cra/issues/135")) func stallsAreCountedByKindAndHeldMenusAreNotFreezes() {
         let r = Self.sampleReport()
         let m = r.mainThread
         #expect(m.freezes == 2)
@@ -102,12 +102,13 @@ struct PerfStateTests {
     }
 
     /// Tab sleep's discard ends the page's renderer cleanly: Chromium's FastShutdown reports
-    /// NORMAL_TERMINATION, which the engine names "unknown", and Chrome shows no "Aw, Snap!" for it.
-    /// In 0.1.44 a user's outlook.live.com counted as a page crash the second tab sleep discarded it.
+    /// NORMAL_TERMINATION, which the engine named "unknown" and names "normal exit" since #811, and Chrome
+    /// shows no "Aw, Snap!" for it. In 0.1.44 a user's outlook.live.com counted as a page crash the second tab sleep discarded it.
     @Test func aRendererTabSleepEndedIsNoCrash() {
         var s = PerfState()
         s.count(.tabSlept, key: "idle", at: 1)
         s.count(.rendererTerminated, key: "unknown", at: 1, site: "outlook.live.com")
+        s.count(.rendererTerminated, key: "normal exit", at: 1, site: "outlook.live.com")
         #expect(s.counters[.rendererTerminated] == nil)
         #expect(s.events.elements.isEmpty)
         #expect(s.historySample().rendererCrashes == 0)
@@ -161,7 +162,7 @@ struct PerfStateTests {
 
     /// The schema as it ships: a change that moves or renames a field shows up here. Re-record with
     /// CRA_RECORD_GOLDEN=1 swift test --package-path Packages/CraCore, then say why in the PR.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/91"), .bug("https://github.com/VictorKildahl/cra/issues/135")) func reportMatchesTheGoldenFile() throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/91"), .bug("https://github.com/crabrowser/cra/issues/135")) func reportMatchesTheGoldenFile() throws {
         let json = String(decoding: try PerfReport.encoder().encode(Self.sampleReport()), as: UTF8.self) + "\n"
         if ProcessInfo.processInfo.environment["CRA_RECORD_GOLDEN"] == "1" {
             let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/Perf/perf-golden.json")
@@ -217,7 +218,7 @@ struct PerfInsightTests {
         #expect(r.insights[6].title == "1 page stopped (“Aw, Snap!”)")
         #expect(r.insights[11].detail.hasPrefix("1.0 GB free"))
         #expect(r.insights[12].title == "Cra uses 9.0 GB of memory")
-        #expect(r.insights[12].detail.contains("Settings ▸ Tabs ▸ Tab Cleanup"))
+        #expect(r.insights[12].detail.contains("Settings ▸ System ▸ Environment"))
     }
 
     @Test func aFewStallsInALongSessionAreNotFrequent() {
@@ -228,7 +229,7 @@ struct PerfInsightTests {
             .insights.map(\.id) == ["stalls"])
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/135")) func aShortIdleOrACheapRecorderSaysNothing() {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/135")) func aShortIdleOrACheapRecorderSaysNothing() {
         #expect(report { $0.idle = PerfReport.Idle(samples: 11, cpuPct: 80); $0.selfCost.cpuPct = 0.1 }.insights.isEmpty)
         #expect(report { $0.idle = PerfReport.Idle(samples: 100, cpuPct: 9) }.insights.isEmpty)
     }

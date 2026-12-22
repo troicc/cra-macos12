@@ -14,6 +14,9 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
     /// The tint: hue 0–1 round the wheel, strength 0–1 out from the middle (0: no tint).
     public var hue: Double
     public var strength: Double
+    /// The small handle's place, in turns clockwise from the big one: the hue dark pixels take.
+    /// Arc's `secondaryHueOffset`, an eighth of a turn until that handle is moved (#478).
+    public var darkHue: Double
     public var invert: Bool
     public var contrast: Double
     public var brightness: Double
@@ -45,19 +48,102 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
         self.host = Self.siteHost(host)
         self.name = name
         enabled = true
-        hue = 0; strength = 0; invert = false
+        hue = 0; strength = 0; darkHue = BoostWheel.accentOffset; invert = false
         contrast = 50; brightness = 50; saturation = 50
         font = nil; textScale = 1; textCase = .none
         zapped = []; css = ""; js = ""
     }
 
-    /// The 20 fonts of the editor's grid (Arc ships its own; these are the Mac's), 5 to a row.
+    /// Shuffle only the visual controls. Keep the site, code and Zap selections intact.
+    public mutating func shuffleAppearance() {
+        hue = Double.random(in: 0..<1)
+        strength = Double.random(in: 0.3...0.8)
+        darkHue = Double.random(in: 0..<1)
+        invert = Bool.random()
+        font = Self.editorFontIndices.randomElement()
+        textScale = [0.9, 1, 1.1, 1.25, 1.5].randomElement() ?? 1
+        textCase = TextCase.allCases.randomElement() ?? .none
+    }
+
+    public mutating func cycleSize() {
+        switch textScale {
+        case 1: textScale = 1.1
+        case 1.1: textScale = 1.25
+        case 1.25: textScale = 1.5
+        case 1.5: textScale = 0.9
+        default: textScale = 1
+        }
+    }
+
+    public mutating func cycleCase() {
+        switch textCase {
+        case .none: textCase = .upper
+        case .upper: textCase = .lower
+        case .lower: textCase = .capitalize
+        case .capitalize: textCase = .none
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, host, name, enabled, hue, strength, darkHue, invert, contrast, brightness, saturation,
+             font, textScale, textCase, zapped, css, js
+    }
+
+    /// Boosts saved before the small handle was movable have no `darkHue`: they keep Arc's eighth turn.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        host = try c.decode(String.self, forKey: .host)
+        name = try c.decode(String.self, forKey: .name)
+        enabled = try c.decode(Bool.self, forKey: .enabled)
+        hue = try c.decode(Double.self, forKey: .hue)
+        strength = try c.decode(Double.self, forKey: .strength)
+        darkHue = try c.decodeIfPresent(Double.self, forKey: .darkHue) ?? BoostWheel.accentOffset
+        invert = try c.decode(Bool.self, forKey: .invert)
+        contrast = try c.decode(Double.self, forKey: .contrast)
+        brightness = try c.decode(Double.self, forKey: .brightness)
+        saturation = try c.decode(Double.self, forKey: .saturation)
+        font = try c.decodeIfPresent(Int.self, forKey: .font)
+        textScale = try c.decode(Double.self, forKey: .textScale)
+        textCase = try c.decode(TextCase.self, forKey: .textCase)
+        zapped = try c.decode([String].self, forKey: .zapped)
+        css = try c.decode(String.self, forKey: .css)
+        js = try c.decode(String.self, forKey: .js)
+    }
+
+    /// Stored Boosts reference this list by index. Append new families without moving existing ones.
     public static let fonts = [
         "-apple-system", "ui-rounded", "ui-serif", "ui-monospace", "Helvetica Neue",
         "Avenir Next", "Futura", "Gill Sans", "Optima", "Georgia",
         "Palatino", "Baskerville", "Didot", "American Typewriter", "Menlo",
         "Snell Roundhand", "Copperplate", "Chalkboard SE", "Rockwell", "Marker Felt",
+        "Avenir", "DIN Alternate", "PT Mono", "Courier", "Times New Roman", "Charter",
+        "Hoefler Text", "Chalkboard", "SignPainter", "Papyrus", "Apple Chancery", "Luminari", "Wingdings",
     ]
+
+    /// What a click on a Boost's row in Library ▸ Boosts opens: the site in a Peek with the editor beside it, as in Arc
+    /// 1.178. Cra's own Boosts (BuiltInBoosts) have no editor.
+    public struct LibraryOpen: Equatable, Sendable {
+        public var url: String
+        public var editor: Bool
+
+        public init(url: String, editor: Bool) {
+            self.url = url
+            self.editor = editor
+        }
+    }
+
+    public var libraryOpen: LibraryOpen {
+        LibraryOpen(url: "https://\(host)/", editor: !BuiltInBoosts.isBuiltIn(id))
+    }
+
+    /// Five cells per row, independent of the order used on disk.
+    public static let editorFontIndices = [
+        "-apple-system", "Helvetica Neue", "Avenir", "Futura", "DIN Alternate",
+        "ui-rounded", "PT Mono", "Courier", "Times New Roman", "Charter",
+        "Baskerville", "Hoefler Text", "Palatino", "Chalkboard", "SignPainter",
+        "Snell Roundhand", "Papyrus", "Apple Chancery", "Luminari", "Wingdings",
+    ].compactMap { fonts.firstIndex(of: $0) }
 
     /// The host a boost is keyed by: lowercased, "www." dropped.
     public static func siteHost(_ host: String) -> String {
@@ -65,9 +151,61 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
         return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }
 
+    /// A site may have several Boosts of its own, one on at a time (Victor, 17 Dec 2026, GitHub #1857; it was one
+    /// Boost per site, #1041): `id` on, and the other Boosts on its site (same `siteHost`) off. Those in `keeping`
+    /// (Cra's built-in ones, BuiltInBoosts) and other sites' Boosts keep their switches; an id that isn't there
+    /// changes nothing.
+    public static func turningOn(_ id: UUID, in boosts: [Boost], keeping: Set<UUID> = []) -> [Boost] {
+        guard let site = boosts.first(where: { $0.id == id }).map({ siteHost($0.host) }) else { return boosts }
+        return boosts.map { b in
+            var b = b
+            if b.id == id { b.enabled = true } else if siteHost(b.host) == site && !keeping.contains(b.id) { b.enabled = false }
+            return b
+        }
+    }
+
+    /// Nothing set yet: a Boost as New Boost makes it, whatever its name and its switch.
+    public var isUntouched: Bool {
+        var b = self
+        b.enabled = true
+        return b == Boost(id: id, host: host, name: name)
+    }
+
+    /// The editor closed on the Boost New Boost made (#1857): left untouched, it goes, and the site's Boosts it
+    /// turned off (`turnedOff`) come back on, so a New Boost pressed and closed changes nothing. Changed, it stays.
+    public static func droppingUntouched(_ id: UUID, restoring turnedOff: [UUID], in boosts: [Boost]) -> [Boost] {
+        guard let b = boosts.first(where: { $0.id == id }), b.isUntouched else { return boosts }
+        return boosts.filter { $0.id != id }.map { b in
+            var b = b
+            if turnedOff.contains(b.id) { b.enabled = true }
+            return b
+        }
+    }
+
+    /// A new Boost's name on `host`: "My Boost", then "My Boost 2", "My Boost 3"… past the ones the site has.
+    public static func newName(forHost host: String, in boosts: [Boost]) -> String {
+        let site = siteHost(host)
+        let taken = Set(boosts.filter { siteHost($0.host) == site }.map(\.name))
+        if !taken.contains("My Boost") { return "My Boost" }
+        return (2...).lazy.map { "My Boost \($0)" }.first { !taken.contains($0) }!
+    }
+
     /// The boost for a page, if one applies: same host, or a subdomain of it.
     public static func applying(to url: String, from boosts: [Boost]) -> [Boost] {
         onSite(of: url, from: boosts).filter(\.enabled)
+    }
+
+    /// A boost's JavaScript as Cra hands it to a page it takes to be at `url` (GitHub #1740): it runs only when the
+    /// page's own address is on that site. Chromium can report a page reached through a redirect committing before
+    /// its address (#869), while Cra still holds the address the link had, on the linking site; that site's script
+    /// then ran on the next site, and a script that ran can't be taken back. The check throws before the boost's
+    /// first line, which keeps the script's own top-level declarations as they were (a block or a function around it
+    /// would not). The right site's boost comes once its address arrives (PageStyle.addressChanged).
+    public static func script(_ js: String, forPageAt url: String) -> String {
+        let host = URL(string: url)?.host.map(siteHost) ?? ""
+        let quoted = (try? JSONEncoder().encode(host)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        return "if ((h => h.startsWith(\"www.\") ? h.slice(4) : h)(location.hostname.toLowerCase().replace(/^\\[|\\]$/g, \"\")) !== \(quoted))"
+            + " throw new Error(\"Cra: this page's boost is for \" + \(quoted) + \", and this page is elsewhere\");\n" + js
     }
 
     /// Every boost on a page's site, on or off: the Site Control Center's Boosts section (#478).
@@ -77,22 +215,118 @@ public struct Boost: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// Whether the editor's colour controls are at the site's own colours.
-    public var colorsUntouched: Bool { strength == 0 && !invert && contrast == 50 && brightness == 50 && saturation == 50 }
+    public var colorsUntouched: Bool {
+        strength == 0 && darkHue == BoostWheel.accentOffset && !invert && contrast == 50 && brightness == 50 && saturation == 50
+    }
 
     /// The stylesheet the page gets.
-    public var stylesheet: String {
-        var rules: [String] = []
-        var filters: [String] = []
-        if invert { filters.append("invert(1) hue-rotate(180deg)") }
-        if strength > 0 {
-            // A tint: the page washed toward the hue, as much as the handle is out from the middle.
-            filters.append("sepia(\(fmt(strength)))")
-            filters.append("hue-rotate(\(fmt(hue * 360 - 38))deg)")
-            filters.append("saturate(\(fmt(1 + strength * 2)))")
+    public var stylesheet: String { stylesheet(engineTints: false) }
+
+    /// The tint as Arc draws it (#602): a colorize in sRGB's HSL that leaves images alone. Measured in an offline
+    /// Arc 1.174 on 21 Nov 2026 (40 swatches at 18 handle positions, within 3/255 on average, 8 at most):
+    /// a colour keeps its lightness, squeezed into a band that narrows with the strength, and takes the big
+    /// handle's hue when light and the small one's (an eighth of a turn on) when dark, with the saturation the
+    /// handle adds plus half its own. So every saturated colour of one lightness becomes the same colour.
+    /// Cra's Chromium engine draws every colour of the page but its images through it. nil without a tint.
+    /// Whether the page's engine draws the tint (`tint`) around the page's images, so the stylesheet leaves it out
+    /// (`stylesheet(engineTints:)`): only Cra's Chromium engine does (#602). A WebKit page (DRM sites) keeps the
+    /// stylesheet's filter, images included: WebKit has no colour filter that spares pictures (#1016), and so does a
+    /// CEF build.
+    public static func engineDrawsTint(chromiumEngine: Bool, webKitPage: Bool) -> Bool {
+        chromiumEngine && !webKitPage
+    }
+
+    public var tint: Colorize? {
+        guard strength > 0 else { return nil }
+        let added = 0.5 * pow(min(1, strength), 1.2)
+        return Colorize(hue: hue, darkHue: darkHue, saturationAdded: added, saturationKept: 0.5,
+                        lightnessAtBlack: 0.4 * added, lightnessScale: 1 - 0.6 * added)
+    }
+
+    /// Arc's Boost colorize, in sRGB's HSL: hue = `hue` + `darkHue` × (1 − l) turns, saturation = `saturationAdded`
+    /// + `saturationKept` × s, lightness = `lightnessAtBlack` + `lightnessScale` × l.
+    public struct Colorize: Equatable, Sendable {
+        public var hue, darkHue, saturationAdded, saturationKept, lightnessAtBlack, lightnessScale: Double
+
+        /// What the engine reads (cc::ColorFilter::MakeCraColorize): the six numbers in that order.
+        public var engineString: String {
+            [hue, darkHue, saturationAdded, saturationKept, lightnessAtBlack, lightnessScale]
+                .map { String(format: "%.6g", $0) }.joined(separator: ",")
         }
-        if contrast != 50 { filters.append("contrast(\(fmt(contrast / 50)))") }
-        if brightness != 50 { filters.append("brightness(\(fmt(brightness / 50)))") }
-        if saturation != 50 { filters.append("saturate(\(fmt(saturation / 50)))") }
+
+        /// An sRGB colour (0–1) as the page draws it under the tint.
+        public func apply(_ r: Double, _ g: Double, _ b: Double) -> (r: Double, g: Double, b: Double) {
+            let mx = max(r, g, b), mn = min(r, g, b), l = (mx + mn) / 2, d = mx - mn
+            let s = d <= 0 ? 0 : d / (1 - abs(2 * l - 1))
+            let h = hue + darkHue * (1 - l)
+            let sat = max(0, min(1, saturationAdded + saturationKept * s))
+            let light = max(0, min(1, lightnessAtBlack + lightnessScale * l))
+            let q = light < 0.5 ? light * (1 + sat) : light + sat - light * sat, p = 2 * light - q
+            func channel(_ t: Double) -> Double {
+                let t = t - floor(t)
+                if t < 1.0 / 6 { return p + (q - p) * 6 * t }
+                if t < 0.5 { return q }
+                if t < 2.0 / 3 { return p + (q - p) * (2.0 / 3 - t) * 6 }
+                return p
+            }
+            return (channel(h + 1.0 / 3), channel(h), channel(h - 1.0 / 3))
+        }
+    }
+
+    /// The stylesheet, without the tint's filter when the engine draws the tint itself (`tint`), so the
+    /// page's images keep their colours (#602).
+    /// One of the stylesheet's CSS filter functions on `html`, in order.
+    public enum FilterStep: Equatable, Sendable {
+        case invert, sepia(Double), hueRotate(degrees: Double), saturate(Double), contrast(Double), brightness(Double)
+    }
+
+    /// The filter functions the stylesheet puts on `html`: the tint (unless the engine draws it), invert and the three
+    /// sliders.
+    public func filterSteps(engineTints: Bool) -> [FilterStep] {
+        var steps: [FilterStep] = []
+        if invert { steps += [.invert, .hueRotate(degrees: 180)] }
+        if strength > 0, !engineTints {
+            // A tint: the page washed toward the hue, as much as the handle is out from the middle.
+            steps += [.sepia(strength), .hueRotate(degrees: hue * 360 - 38), .saturate(1 + strength * 2)]
+        }
+        if contrast != 50 { steps.append(.contrast(contrast / 50)) }
+        if brightness != 50 { steps.append(.brightness(brightness / 50)) }
+        if saturation != 50 { steps.append(.saturate(saturation / 50)) }
+        return steps
+    }
+
+    /// The `html` filter as one colour matrix on sRGB values (0–1): rows r, g, b of [r, g, b, offset], from the
+    /// matrices CSS Filter Effects gives each function, applied in the stylesheet's order. Nil with no filter. Where
+    /// WebKit's PDF of a page (Capture Full Page) leaves CSS filters out, Cra lays this over that picture (#1857).
+    public func filterMatrix(engineTints: Bool) -> [[Double]]? {
+        let steps = filterSteps(engineTints: engineTints)
+        guard !steps.isEmpty else { return nil }
+        return steps.reduce(Self.identity) { Self.compose($1.matrix, after: $0) }
+    }
+
+    static let identity: [[Double]] = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]
+
+    /// `outer` applied to what `inner` gives, both 3×4 affine maps.
+    static func compose(_ outer: [[Double]], after inner: [[Double]]) -> [[Double]] {
+        (0..<3).map { i in
+            (0..<4).map { j in
+                (0..<3).reduce(j == 3 ? outer[i][3] : 0) { $0 + outer[i][$1] * inner[$1][j] }
+            }
+        }
+    }
+
+    public func stylesheet(engineTints: Bool) -> String {
+        var rules: [String] = []
+        let filters = filterSteps(engineTints: engineTints).map { step -> String in
+            switch step {
+            case .invert: "invert(1)"
+            case .sepia(let v): "sepia(\(fmt(v)))"
+            case .hueRotate(let degrees): "hue-rotate(\(fmt(degrees))deg)"
+            case .saturate(let v): "saturate(\(fmt(v)))"
+            case .contrast(let v): "contrast(\(fmt(v)))"
+            case .brightness(let v): "brightness(\(fmt(v)))"
+            }
+        }
         if !filters.isEmpty {
             rules.append("html { filter: \(filters.joined(separator: " ")) !important; }")
             // Pictures and video keep their own colours under an inverted page.
@@ -133,5 +367,35 @@ public enum BoostEditorMotion {
 
     public static func resizeDuration(fromWidth old: Double, to new: Double) -> Double {
         new == old ? 0 : new > old ? widenDuration : narrowDuration
+    }
+}
+
+extension Boost.FilterStep {
+    /// The function's matrix from CSS Filter Effects (rows r, g, b of [r, g, b, offset]), on sRGB values as WebKit
+    /// applies the shorthand functions.
+    var matrix: [[Double]] {
+        switch self {
+        case .invert:
+            return [[-1, 0, 0, 1], [0, -1, 0, 1], [0, 0, -1, 1]]
+        case .sepia(let amount):
+            let a = 1 - min(1, max(0, amount))
+            return [[0.393 + 0.607 * a, 0.769 - 0.769 * a, 0.189 - 0.189 * a, 0],
+                    [0.349 - 0.349 * a, 0.686 + 0.314 * a, 0.168 - 0.168 * a, 0],
+                    [0.272 - 0.272 * a, 0.534 - 0.534 * a, 0.131 + 0.869 * a, 0]]
+        case .hueRotate(let degrees):
+            let c = cos(degrees * .pi / 180), s = sin(degrees * .pi / 180)
+            return [[0.213 + c * 0.787 - s * 0.213, 0.715 - c * 0.715 - s * 0.715, 0.072 - c * 0.072 + s * 0.928, 0],
+                    [0.213 - c * 0.213 + s * 0.143, 0.715 + c * 0.285 + s * 0.140, 0.072 - c * 0.072 - s * 0.283, 0],
+                    [0.213 - c * 0.213 - s * 0.787, 0.715 - c * 0.715 + s * 0.715, 0.072 + c * 0.928 + s * 0.072, 0]]
+        case .saturate(let v):
+            return [[0.213 + 0.787 * v, 0.715 - 0.715 * v, 0.072 - 0.072 * v, 0],
+                    [0.213 - 0.213 * v, 0.715 + 0.285 * v, 0.072 - 0.072 * v, 0],
+                    [0.213 - 0.213 * v, 0.715 - 0.715 * v, 0.072 + 0.928 * v, 0]]
+        case .contrast(let v):
+            let offset = 0.5 - 0.5 * v
+            return [[v, 0, 0, offset], [0, v, 0, offset], [0, 0, v, offset]]
+        case .brightness(let v):
+            return [[v, 0, 0, 0], [0, v, 0, 0], [0, 0, v, 0]]
+        }
     }
 }

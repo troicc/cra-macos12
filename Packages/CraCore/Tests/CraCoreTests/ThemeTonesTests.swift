@@ -29,7 +29,7 @@ struct ThemeTonesTests {
     }
 
     /// Every tone is a mix of shadedDark: what Arc stores lands within rounding.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/152"), arguments: spaces)
+    @Test(.bug("https://github.com/crabrowser/cra/issues/152"), arguments: spaces)
     func tonesAreArcsPaletteSlots(space: Space) {
         let sd = RGB(space.shadedDark.0 / 255, space.shadedDark.1 / 255, space.shadedDark.2 / 255)
         let t = TooltipTones(shadedDark: sd)
@@ -41,17 +41,61 @@ struct ThemeTonesTests {
 
     /// Cra rebuilds shadedDark from the theme colour: Victor's #F8D558 lands next to Arc's, below
     /// 0 in blue as Arc's is (#490: Arc's tones leave sRGB), and so does its tip's fill.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/152"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/152"))
     func victorsThemeRebuildsArcsShade() {
         let theme = SpaceTheme(colors: ["#F8D558", "#A4F554"], intensity: 0.25, noise: 0.35, appearance: "light", vibrant: true, accent: "#F8D558")
         #expect(Self.close(theme.shadedDark, (111.42, 85.74, -20.46), within: 8))
         #expect(Self.close(TooltipTones(theme: theme).fill, (33.42, 25.72, -6.14), within: 3))
     }
 
+    /// Arc's hover tips follow the browser's appearance, not the theme's: measured in Arc 1.175 on 2 Dec 2026, View ▸
+    /// Appearance ▸ Light paints "Archive this tab" and "View Library" light, fill (233, 234, 254), title (10, 13, 75),
+    /// caps (211, 212, 253), glyphs (33, 42, 251), and Dark (or Automatic on a dark Mac) paints them dark, whatever the
+    /// space's theme. The first look, in Victor's light theme on a dark Mac, took the dark tip for the theme's (#1100).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1100")) func tipsFollowTheBrowsersAppearance() {
+        func near(_ c: RGB, _ r: Double, _ g: Double, _ b: Double) -> Bool {
+            abs(c.r * 255 - r) <= 1.5 && abs(c.g * 255 - g) <= 1.5 && abs(c.b * 255 - b) <= 1.5
+        }
+        let ink = RGB(33 / 255, 42 / 255, 251 / 255)
+        let light = TooltipTones(shadedLight: ink)
+        #expect(near(light.fill, 233, 234, 254))
+        #expect(near(light.title, 10, 13, 75))
+        #expect(near(light.badge, 211, 212, 253))
+        #expect(light.ink == ink)
+        // The same theme gives the light tip in a light appearance and the dark one in a dark appearance, and the
+        // theme's own appearance doesn't change either.
+        let theme = SpaceTheme(colors: ["#F8D558", "#A4F554"], intensity: 0.25, noise: 0.35, appearance: "light", vibrant: true, accent: "#F8D558")
+        var darkTheme = theme
+        darkTheme.appearance = "dark"
+        func lum(_ c: RGB) -> Double { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+        #expect(lum(TooltipTones(theme: theme, darkAppearance: false).fill) > 0.85)
+        #expect(lum(TooltipTones(theme: theme, darkAppearance: false).title) < 0.1)
+        #expect(lum(TooltipTones(theme: theme, darkAppearance: true).fill) < 0.2)
+        #expect(TooltipTones(theme: theme, darkAppearance: false) == TooltipTones(theme: darkTheme, darkAppearance: false))
+        #expect(TooltipTones(theme: theme, darkAppearance: true) == TooltipTones(theme: darkTheme, darkAppearance: true))
+    }
+
+    /// A Peek's round buttons are white with the space's colour in a light appearance, as Arc's, not the dark ones (#1869).
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1869")) func peekButtonsFollowTheBrowsersAppearance() {
+        let theme = SpaceTheme(colors: ["#8389FF", "#8389FF"], intensity: 0.5, noise: 0, appearance: "light", vibrant: false, accent: "#8389FF")
+        let light = PeekControlTones(theme: theme, darkAppearance: false, systemDark: false)
+        #expect(light.ink == theme.shadedDark)
+        #expect(light.fill == RGB.white.mixed(with: theme.shadedDark, 0.01))
+        // The reporter's Arc: shadedDark about (33, 42, 251) gives a fill of (253, 253, 255).
+        let measured = RGB.white.mixed(with: RGB(33 / 255, 42 / 255, 251 / 255), 0.01)
+        #expect(abs(measured.r * 255 - 253) <= 1 && abs(measured.g * 255 - 253) <= 1 && abs(measured.b * 255 - 255) <= 1)
+        let dark = PeekControlTones(theme: theme, darkAppearance: true, systemDark: true)
+        #expect(dark.fill == TooltipTones(theme: theme, darkAppearance: true).fill)
+        #expect(dark.ink == LittleStripTones(target: theme, systemDark: true).spaceName)
+        func lum(_ c: RGB) -> Double { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+        #expect(lum(light.fill) > 0.97)
+        #expect(lum(dark.fill) < 0.2)
+    }
+
     /// Arc's shadedDark sits at 10 % luminance in the theme's hue; greys stay grey. Since #490 the hue
     /// and saturation kept are the colour's Display P3 HSL ones, as Arc keeps them (they were sRGB HSB
     /// hue at full saturation, which painted every green the same).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/152"), arguments: ["#F8D558", "#E63333", "#2861B3", "#3A8F5C", "#808080"])
+    @Test(.bug("https://github.com/crabrowser/cra/issues/152"), arguments: ["#F8D558", "#E63333", "#2861B3", "#3A8F5C", "#808080"])
     func shadedDarkKeepsTheHueAtTenPercentLuminance(hex: String) {
         let c = SpaceTheme.shadedDark(hex)
         func lin(_ x: Double) -> Double { (abs(x) <= 0.04045 ? abs(x) / 12.92 : pow((abs(x) + 0.055) / 1.055, 2.4)) * (x < 0 ? -1 : 1) }
@@ -88,7 +132,7 @@ struct ThemeTonesTests {
         ("#FFCBD1", (189.7, -16.5, 37.3), (253.4, 161.4, 172.8), (253.4, 161.4, 172.8), (255.3, 235.0, 237.3)),  // Pastel4
     ]
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/490"), arguments: arcPalettes.indices)
+    @Test(.bug("https://github.com/crabrowser/cra/issues/490"), arguments: arcPalettes.indices)
     func arcPalettesFollowTheColoursSaturation(index: Int) {
         let (hex, shadedDark, shaded, mid, tinted) = Self.arcPalettes[index]
         #expect(Self.close(SpaceTheme.shadedDark(hex), shadedDark, within: 6), "\(hex) shadedDark")
@@ -99,12 +143,14 @@ struct ThemeTonesTests {
 
     /// The issue's case: a sage, a dark green and a vivid green get three different ⌘T rows, as in Arc
     /// (rows measured on Arc's captures: (102,129,110) sage, (0,132,96) vivid).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/490"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/490"))
     func greensOfDifferentSaturationGetTheirOwnSelection() {
         let rows = ["#7AA982", "#226149", "#34E895"].map { CommandBarTones(theme: SpaceTheme(colors: [$0], intensity: 1, noise: 0, appearance: "light"), dark: true).selection.rgb }
         #expect(rows[0] != rows[1] && rows[1] != rows[2] && rows[0] != rows[2])
         let sage = SpaceTheme.hsl(rows[0]), vivid = SpaceTheme.hsl(rows[2])
-        #expect(sage.s < 0.35 && vivid.s > 0.9)
+        // 0.75, not 0.9, since #1971 gave focus Arc's own mix (0.805, not 0.842): the vivid row's saturation now
+        // hangs on Cra's shadedDark for that green alone.
+        #expect(sage.s < 0.35 && vivid.s > 0.75)
     }
 
     /// Arc's colourless default theme keeps the palette Arc stores for it (no colour rebuilds it):
@@ -115,7 +161,7 @@ struct ThemeTonesTests {
         #expect(Self.close(SpaceTheme.shaded(hex), (47.0, 57.3, 261.1), within: 0.1))
         #expect(Self.close(SpaceTheme.midTone(hex), (131.1, 137.2, 258.7), within: 0.1))
         #expect(Self.close(SpaceTheme.tintedLight(hex), (236.2, 237.1, 255.6), within: 0.1))
-        let theme = SpaceThemeVariants.colourless(intensity: 0.5, noise: 0, appearance: "auto")
+        let theme = SpaceThemeVariants.colourless(appearance: "auto")
         #expect(theme.shadedDark == SpaceTheme.shadedDark("#C8CAFF"))
     }
 
@@ -146,5 +192,17 @@ struct ThemeTonesTests {
     @Test func themeWithoutAccentUsesItsFirstColour() {
         let theme = SpaceTheme(colors: ["#2861B3", "#FFFFFF"], intensity: 1, noise: 0, appearance: "dark")
         #expect(theme.shadedDark == SpaceTheme.shadedDark("#2861B3"))
+    }
+
+    @Test func folderTonesFromExtendedSRGBPreserveWideGamut() {
+        let p3Pink = RGB(1.09, -0.06, 0.5)
+        let tones = FolderTones(themeRGB: p3Pink, dark: false)
+        for c in [tones.outline, tones.front, tones.back] {
+            #expect(!c.r.isNaN && !c.g.isNaN && !c.b.isNaN)
+        }
+        // Extended-sRGB tones stay distinct from clamped sRGB and can leave [0, 1].
+        let clamped = FolderTones(themeRGB: RGB(1, 0, 0.5), dark: false)
+        #expect(tones.outline != clamped.outline)
+        #expect(tones.outline.g < 0 || tones.back.r > 1 || tones.back.g < 0)
     }
 }

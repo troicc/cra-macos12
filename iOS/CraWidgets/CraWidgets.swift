@@ -2,10 +2,15 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
+// No `import CraCore` here (#2063). Linking CraCore made this extension's binary 20 MB, nearly all of it CraCore's
+// code and metadata, for one enum, and a widget extension has a small memory budget (about 30 MB). The target compiles
+// CraCore's Mobile/MobileWidgetLook.swift itself (Foundation only, its tests stay in CraCore).
+// scripts/lint.py widget-without-cracore keeps it that way.
+
 /// Cra's widgets, after Arc Search's: a small one that opens the app ready to search, a medium
 /// one with a search field and Voice and Spaces buttons, and one for the Lock Screen. They show
 /// nothing that changes, so one timeline entry is all there is; each part is a link into the app
-/// (`cra://search`, `cra://voice`, `cra://spaces`).
+/// (`cra://search`, `cra://spaces`), and the mic runs the app's Voice Search intent.
 @main
 struct CraWidgetBundle: WidgetBundle {
     var body: some Widget {
@@ -40,8 +45,20 @@ struct StillProvider: TimelineProvider {
 
 enum WidgetLink {
     static let search = URL(string: "cra://search")!
-    static let voice = URL(string: "cra://voice")!
     static let spaces = URL(string: "cra://spaces")!
+}
+
+/// The app's own Voice Search (iOS/Cra/Intents/AppShortcuts.swift), declared again here under the
+/// same name so the widget's mic can run it. With `openAppWhenRun` iOS performs it in the app, as
+/// Siri and Shortcuts do, and the app starts listening. A `cra://voice` link can't: iOS names no
+/// source for it, and since #1242 a link from no named app only opens the search sheet. This
+/// copy's `perform` runs only if iOS keeps it in the widget, where there is nothing to do.
+struct VoiceSearchIntent: AppIntent {
+    static let title: LocalizedStringResource = "Voice Search"
+    static let description = IntentDescription("Opens Cra listening for what to search for.")
+    static let openAppWhenRun = true
+
+    func perform() async throws -> some IntentResult { .result() }
 }
 
 struct SearchWidgetView: View {
@@ -52,15 +69,25 @@ struct SearchWidgetView: View {
             switch family {
             case .systemMedium: medium
             case .accessoryCircular:
-                Image(systemName: "magnifyingglass").font(.system(size: 20, weight: .semibold)).widgetURL(WidgetLink.search)
+                Self.mark(.lockCircular).frame(width: 34, height: 34).widgetURL(WidgetLink.search)
             case .accessoryRectangular:
-                Label("Search", systemImage: "magnifyingglass").font(.headline).widgetURL(WidgetLink.search)
+                Label { Text(MobileWidgetLook.label(.lockRectangular) ?? "") } icon: { Self.mark(.lockRectangular).frame(width: 20, height: 20) }
+                    .font(.headline).widgetURL(WidgetLink.search)
             default: small
             }
         }
         .containerBackground(for: .widget) {
             if family == .systemSmall || family == .systemMedium { Self.gradient } else { Color.clear }
         }
+    }
+
+    /// Cra's mark as the family shows it (MobileWidgetLook, #1949): its outline on the Lock Screen, which iOS tints.
+    /// The picture is 40 points, near the largest it is drawn (34). WidgetKit counts the file's pixels, whatever the
+    /// frame: the 512-pixel mark was too large for the round widget, and that failure ended the whole reload, so the
+    /// other sizes stayed grey placeholders with it (#2063). MobileWidgetLookTests keeps it small.
+    static func mark(_ family: MobileWidgetLook.Family) -> some View {
+        let outline = MobileWidgetLook.glyph(family) == .mark(outline: true)
+        return Image("WidgetMark").renderingMode(outline ? .template : .original).resizable().scaledToFit()
     }
 
     /// Arc Search's widget, from 60fps.design's "Add Widget" clip: deep indigo at the top left
@@ -110,14 +137,14 @@ struct SearchWidgetView: View {
         GeometryReader { geo in
             let side = geo.size.width
             ZStack(alignment: .topLeading) {
-                Image("WidgetMark").resizable().scaledToFit()
+                Self.mark(.small)
                     .frame(width: side * 0.17, height: side * 0.17)
                     .position(x: side * 0.2, y: side * 0.28)
                 capsule(height: side * 0.26, text: side * 0.1)
                     .frame(width: side * 0.75)
                     .position(x: side * 0.36 + side * 0.375, y: side * 0.27)
                 HStack(spacing: side * 0.07) {
-                    linked(WidgetLink.voice) { roundButton("mic.fill", size: CGSize(width: side * 0.35, height: side * 0.22)) }
+                    Button(intent: VoiceSearchIntent()) { roundButton("mic.fill", size: CGSize(width: side * 0.35, height: side * 0.22)) }.buttonStyle(.plain)
                     linked(WidgetLink.spaces) { roundButton("desktopcomputer", size: CGSize(width: side * 0.35, height: side * 0.22)) }
                 }
                 .position(x: side * 0.5, y: side * 0.77)
@@ -133,7 +160,7 @@ struct SearchWidgetView: View {
             let height = geo.size.height
             let width = geo.size.width
             ZStack(alignment: .topLeading) {
-                Image("WidgetMark").resizable().scaledToFit()
+                Self.mark(.medium)
                     .frame(width: height * 0.17, height: height * 0.17)
                     .position(x: height * 0.2, y: height * 0.28)
                 Link(destination: WidgetLink.search) {
@@ -142,7 +169,7 @@ struct SearchWidgetView: View {
                 .frame(width: width - height * 0.36 + height * 0.2)
                 .position(x: height * 0.36 + (width - height * 0.36 + height * 0.2) / 2, y: height * 0.27)
                 HStack(spacing: height * 0.07) {
-                    Link(destination: WidgetLink.voice) { roundButton("mic.fill", label: "Voice", size: CGSize(width: (width - height * 0.5) / 2, height: height * 0.22)) }
+                    Button(intent: VoiceSearchIntent()) { roundButton("mic.fill", label: "Voice", size: CGSize(width: (width - height * 0.5) / 2, height: height * 0.22)) }.buttonStyle(.plain)
                     Link(destination: WidgetLink.spaces) { roundButton("desktopcomputer", label: "Spaces", size: CGSize(width: (width - height * 0.5) / 2, height: height * 0.22)) }
                 }
                 .position(x: width / 2, y: height * 0.77)

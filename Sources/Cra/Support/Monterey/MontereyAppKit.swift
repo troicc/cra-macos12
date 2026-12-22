@@ -1,0 +1,90 @@
+import AppKit
+import CraEngine
+import QuartzCore
+import SwiftUI
+
+// AppKit and Core Animation names from macOS 13 and 14 that upstream's code uses, for the macOS 12 build. A member of
+// this module wins over the SDK's of the same name, so the code that calls them stays as upstream wrote it.
+
+extension NSApplication {
+    /// macOS 14's cooperative activation. Before it, an app that wants the front takes it.
+    func activate() { activate(ignoringOtherApps: true) }
+    func yieldActivation(to application: NSRunningApplication) {}
+}
+
+extension NSRunningApplication {
+    @discardableResult
+    func activate(from application: NSRunningApplication, options: NSApplication.ActivationOptions) -> Bool {
+        activate(options: options.union(.activateIgnoringOtherApps))
+    }
+}
+
+extension NSMenuItem {
+    /// macOS 14's section title: small, bold and grey, never chosen.
+    static func sectionHeader(title: String) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.attributedTitle = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
+            .foregroundColor: NSColor.tertiaryLabelColor,
+        ])
+        item.isEnabled = false
+        return item
+    }
+}
+
+extension CASpringAnimation {
+    /// macOS 14's spring by duration and bounce: the same curve, from its stiffness and damping.
+    convenience init(perceptualDuration: CFTimeInterval, bounce: CGFloat) {
+        self.init()
+        let omega = 2 * Double.pi / max(0.05, perceptualDuration)
+        // SwiftUI's Spring: a bounce below 0 is overdamped by 1 / (1 + bounce).
+        let ratio = bounce >= 0 ? 1 - Double(bounce) : 1 / (1 + max(-0.95, Double(bounce)))
+        mass = 1
+        stiffness = CGFloat(omega * omega)
+        damping = CGFloat(2 * max(0.05, ratio) * omega)
+    }
+}
+
+/// macOS 13's `sizingOptions`. On macOS 12 a hosting view always offers its SwiftUI size to Auto Layout; `[]` lets
+/// everything around it win, so the window or superview keeps its own size.
+struct HostSizing: OptionSet {
+    let rawValue: Int
+    static let minSize = HostSizing(rawValue: 1)
+    static let intrinsicContentSize = HostSizing(rawValue: 2)
+    static let maxSize = HostSizing(rawValue: 4)
+    static let preferredContentSize = HostSizing(rawValue: 8)
+    static let standardBounds: HostSizing = [.minSize, .intrinsicContentSize, .maxSize]
+}
+
+private func applySizing(_ sizing: HostSizing, to view: NSView) {
+    let priority: NSLayoutConstraint.Priority = sizing.isEmpty ? .init(1) : .defaultLow
+    for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+        view.setContentHuggingPriority(priority, for: axis)
+        view.setContentCompressionResistancePriority(sizing.isEmpty ? .init(1) : .defaultHigh, for: axis)
+    }
+}
+
+extension NSHostingView {
+    var sizingOptions: HostSizing {
+        get { .standardBounds }
+        set { applySizing(newValue, to: self) }
+    }
+
+    /// macOS 13.3's `safeAreaRegions`: with none, a title bar over the view doesn't push its SwiftUI content down.
+    var safeAreaRegions: SafeAreaRegions {
+        get { CraMonterey.ignoresSafeArea(self) ? [] : .all }
+        set { CraMonterey.setIgnoresSafeArea(newValue.isEmpty, for: self) }
+    }
+}
+
+extension NSHostingController {
+    var sizingOptions: HostSizing {
+        get { .preferredContentSize }
+        set { applySizing(newValue, to: view) }
+    }
+
+    var safeAreaRegions: SafeAreaRegions {
+        get { CraMonterey.ignoresSafeArea(view) ? [] : .all }
+        set { CraMonterey.setIgnoresSafeArea(newValue.isEmpty, for: view) }
+    }
+}

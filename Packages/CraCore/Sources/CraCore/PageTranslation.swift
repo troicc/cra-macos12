@@ -83,27 +83,40 @@ public struct PageTranslation: Equatable, Sendable {
     /// A site on the never-translate list has none, as in Arc (its `translateNeverHosts`).
     public var offersTranslation: Bool { (available || step == .offer) && !neverSite || translated || pending }
 
+    /// The line under the address in the sidebar's URL field (the toolbar hidden), nil while the
+    /// page offers nothing. Arc 1.17x, from #942's screenshots: "Translation Available" while the
+    /// page can be translated, "Translated" once it is (Arc's narrow-sidebar title is "Translate").
+    public func urlLine(narrow: Bool) -> String? {
+        guard offersTranslation else { return nil }
+        if translated { return L10n.tr("Translated") }
+        return narrow ? L10n.tr("Translate") : L10n.tr("Translation Available")
+    }
+
+    /// The popover's raised button: Translate, or Arc's "Use Original" on a translated page (#942's
+    /// screenshot of Arc's popover; Cra said "Show Original").
+    public var primaryButton: String { translated ? L10n.tr("Use Original") : L10n.tr("Translate") }
+
     /// The language the popover's Translate button translates to.
     public var translateTarget: String { target.isEmpty ? "en" : target }
 
     /// The popover's line (Arc: "Prompt string for a translate offer" / "…for a translated page").
     public var prompt: String {
         translated
-            ? "Translated from \(Self.name(of: source))."
-            : "Translate this page to \(Self.name(of: translateTarget))?"
+            ? L10n.tr("Translated from \(Self.name(of: source)).")
+            : L10n.tr("Translate this page to \(Self.name(of: translateTarget))?")
     }
 
     /// Arc's toast for a step Chromium reached, if it gets one: done or failed.
     public var toast: String? {
         switch step {
-        case .translated: return translated ? "Translated to \(Self.name(of: current))" : nil
-        case .error: return "Translation error (\(Self.errorName(error)))"
+        case .translated: return translated ? L10n.tr("Translated to \(Self.name(of: current))") : nil
+        case .error: return L10n.tr("Translation error (\(Self.errorName(error)))")
         default: return nil
         }
     }
 
     /// Arc's toast after Show Original.
-    public var revertedToast: String { "Translated back to \(Self.name(of: source))" }
+    public var revertedToast: String { L10n.tr("Translated back to \(Self.name(of: source))") }
 
     /// "Choose Another Language": every language Chromium translates to but the one shown now,
     /// by name.
@@ -115,9 +128,9 @@ public struct PageTranslation: Equatable, Sendable {
     /// A language's name in Cra's English UI, as Chrome's translate bubble names it.
     public static func name(of code: String) -> String {
         switch code {
-        case "", "und": return "Unknown"
-        case "zh-CN": return "Chinese (Simplified)"
-        case "zh-TW": return "Chinese (Traditional)"
+        case "", "und": return L10n.tr("Unknown")
+        case "zh-CN": return L10n.tr("Chinese (Simplified)")
+        case "zh-TW": return L10n.tr("Chinese (Traditional)")
         // Chromium's codes for languages ICU knows by newer ones.
         case "iw": return name(of: "he")
         case "jw": return name(of: "jv")
@@ -147,3 +160,25 @@ public struct PageTranslation: Equatable, Sendable {
         }
     }
 }
+
+/// How the sidebar's URL field shows the translate line (Arc 1.17x, #942: the reporter's 1x
+/// screenshots of lemonde.fr, dark mode, measured by pixel). The field keeps its 36 pt: the address
+/// moves up to a baseline 14 pt from the field's top, in the field's secondary ink (173 on 51, 60 %
+/// white), and the line's baseline sits at 30 pt, in 80 % ink (214 on 51), underlined (1 pt under the
+/// baseline) while the pointer is on it. Cra drew the field 42 pt tall with the address in the
+/// primary ink and the line in the secondary.
+public enum TranslateURLLine {
+    public static let fieldHeight: Double = 36
+    public static let addressBaseline: Double = 14
+    public static let lineBaseline: Double = 30
+    /// The address's ink while the line shows: the field's secondary ink.
+    public static let addressIsSecondary = true
+    /// The line's ink, as a share of full ink (white in dark mode).
+    public static let lineInk: Double = 0.8
+    /// The line is underlined only on hover; its colour stays.
+    public static func underlined(hovering: Bool) -> Bool { hovering }
+    /// The line's popover hangs from the whole field, its body as wide as the field (236 pt from 1 pt
+    /// in, in #942's screenshot), not from the line.
+    public static let popoverHangsFromField = true
+}
+

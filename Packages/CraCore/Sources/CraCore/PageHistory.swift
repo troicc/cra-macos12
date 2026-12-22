@@ -17,14 +17,28 @@ public struct PageHistory: Codable, Equatable, Sendable {
     public var state: Data
     /// Chromium: the current entry's place in `state`'s list. WebKit's state holds its own.
     public var index: Int
+    /// How far down the page was scrolled, in points, when this was saved. nil in a file from
+    /// before the scroll was kept.
+    public var scrollY: Double?
     public var savedAt: Date
 
-    public init(engine: PageEngine, url: String, state: Data, index: Int = 0, savedAt: Date) {
+    /// A saved scroll shallower than this opens at the top: a small nudge is not worth putting
+    /// the page back part of the way down.
+    public static let restoreAtTopBelow: Double = 100
+
+    public init(engine: PageEngine, url: String, state: Data, index: Int = 0, scrollY: Double? = nil, savedAt: Date) {
         self.engine = engine
         self.url = url
         self.state = state
         self.index = index
+        self.scrollY = scrollY
         self.savedAt = savedAt
+    }
+
+    /// Whether the saved page should open at the top rather than at `scrollY`.
+    public var restoresAtTop: Bool {
+        guard let scrollY else { return false }
+        return scrollY < Self.restoreAtTopBelow
     }
 
     /// Whether a new page for a tab now at `tabURL`, made in `engine`, opens with this history.
@@ -35,6 +49,15 @@ public struct PageHistory: Codable, Equatable, Sendable {
     /// crashed there at every launch (0.1.38, a tab left on chrome://settings/privacy).
     public func restores(into engine: PageEngine, at tabURL: String) -> Bool {
         engine == self.engine && !state.isEmpty && url == tabURL && !Self.isChromiumOwnPage(tabURL)
+    }
+
+    /// Whether this list goes when ⌘W closes its pinned tab (Close and Keep Pinned), which puts the tab back on its
+    /// pinned page, `home`, and closes its page as Arc closes the tab: clicked again, the pinned page loads from the
+    /// server, as in Arc (#1476). A list that ends on `home` would be put back instead, and Chromium loads a restored
+    /// page from its cache without asking the server, so an inbox pinned as a tab showed what it had at ⌘W until ⌘R.
+    /// A list that ends on the page the tab had gone on to stays, for ⇧⌘T to bring back with its back list (#566).
+    public func goesWithPinnedClose(home: String) -> Bool {
+        restores(into: engine, at: home)
     }
 
     /// Whether `url` is a page Chromium serves itself, with a WebUI behind it.

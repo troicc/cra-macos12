@@ -9,6 +9,14 @@ here, in CraCore's `Sharing.swift` and on the privacy page together.
 - **Onboarding, Privacy step.** Dia's DisclosureView has two checkboxes; Cra's second one is
   "Help improve Cra by sharing usage stats", unticked. Ticked, it turns on usage stats and sets
   crash reports to Send automatically (`AppSettings.setSharesToImproveCra`).
+- **Settings ▸ Privacy ▸ Data ▸ "Send anonymous data to Cra"** (`sendAnonymousData`, on;
+  Discussion #1282). The one switch for everything Cra itself sends: off, no check-in, no usage
+  stats and no crash reports (not even the dialog), whatever the rows below say; they grey out,
+  Crash reports reads Never send, and both keep their values for when it's turned back on
+  (`AppSettings.sendsCheckIn`, `sendsUsageStats`, `crashReportsInEffect`). Back on, today's
+  check-in (and report, if stats are on) goes at once. Its "Show What’s Sent" opens the check-in
+  in TextEdit. Off also keeps the sidebar's card away; onboarding's row ticked turns it back on.
+  Update checks aren't part of it: they fetch the appcast and send nothing about the Mac.
 - **Settings ▸ Privacy ▸ Data.** "Share anonymous usage stats" (`shareUsageStats`, off) and
   "Crash reports": Ask each time (the default), Send automatically, Never send (`crashReports`).
   "Show What’s Sent" opens the next usage report in TextEdit, byte for byte.
@@ -18,7 +26,7 @@ here, in CraCore's `Sharing.swift` and on the privacy page together.
   opens the privacy page. Share, the ✕, onboarding's Privacy step or turning stats on in
   Settings answers it for good (`askedToShare`, `SharingPrompt`).
 
-Both settings, and the card's answer, are each Mac's own: settings sync neither sends nor applies them.
+All three settings, and the card's answer, are each Mac's own: settings sync neither sends nor applies them.
 
 ## Who sends
 
@@ -30,8 +38,10 @@ purpose; the `sharing` scenario does that.
 
 ## Install count
 
-Every released Cra checks in once per UTC day it runs, whatever the sharing settings, so Cra's
-users can be counted exactly (Victor, 18 Nov 2026; there is no switch). `POST
+Every released Cra checks in once per UTC day it runs, whatever the usage stats and crash report
+settings, so Cra's users can be counted exactly (Victor, 18 Nov 2026). "Send anonymous data to
+Cra" off stops it (6 Dec 2026, Discussion #1282); the install id stays in `sharing.json`, so a Mac
+that turns it back on is counted as the same Mac. `POST
 https://crabrowser.app/api/checkin`, 30 s after launch and every 6 hours with the usage stats'
 timers; `sharing.json` keeps `installID` and `checkInSentAt`. The body is CraCore's `InstallCheckIn`:
 
@@ -42,8 +52,10 @@ timers; `sharing.json` keeps `installID` and `checkInSentAt`. The body is CraCor
 | `arch` | `arm64` | `x86_64` on Intel copies. |
 
 Nothing else, and never anything from the usage stats: the two can't be tied together. Who sends
-is the same as above (`Sharing.mayReport`). `cra://debug?sharing=checkin` sends one now; scenario
-`install-checkin` checks it goes with sharing off and keeps its id across a relaunch.
+is the same as above (`Sharing.mayReport`). `cra://debug?sharing=checkin` sends one now
+(`send-off`/`send-on` flip the switch); scenario `install-checkin` checks it goes with usage stats
+off and keeps its id across a relaunch, and `sharing-off` that nothing goes with the switch off and
+the check-in goes as soon as it's back on.
 
 ## Usage stats
 
@@ -59,10 +71,11 @@ count that day's users who share, per version, chip and macOS. The body is `Usag
 | `arch` | `arm64` | `x86_64` on Intel copies. |
 | `memoryGB` | `32` | Rounded. |
 | `spaces`, `profiles`, `tabs`, `extensions` | `21–50` | Ranges: 0, 1, 2–3, 4–5, 6–10, 11–20, 21–50, 51–100, 101+. |
-| `settings` | `{"httpsOnly": "true"}` | Only settings changed from the default, only those in `UsageStats.reportedSettings` (switches, choices, numbers). |
+| `settings` | `{"httpsOnly": "true"}` | Only settings changed from the default, only those in `UsageStats.reportedSettings` (switches, choices, numbers). Where links from other apps open (`defaultLinkDestination`) goes as its kind only: `mostRecentSpace`, `space` or `littleWindow`, never a space's id. |
 
 `UsageStats.unreportedSettings` lists what is never sent (sites, folders, lists, one-time
-marks). A test fails when a new setting is in neither list, so each one is a decision.
+marks). A test fails when a new setting is in neither list, also one that is unset by default,
+so each one is a decision.
 
 ## Crash reports
 
@@ -86,6 +99,12 @@ go), at most 5, newest first. Then, by the setting:
   queue, triggered, frames; no registers), `lastExceptionBacktrace`, `usedImages` (name, uuid,
   base, size, arch, bundle id and version; no path), `legacyInfo`, `sharedCache`, `bundleInfo`,
   `cpuType`, `translated`, `procName`, `procRole`, `modelCode`, `osVersion`, `uptime`.
+
+When AppKit stops Cra on an Objective-C exception, Cra ends the app itself with the exception's
+name, reason and the frames it was thrown from (image name + offset, no paths) as the termination
+reason, which macOS puts in `termination.reasons`; the name and reason are also the crashed
+thread's `queue` (`Sources/CraEngine/ExceptionDiagnostics.m`). They go through the same redaction as
+the rest of the report.
 
 Everything else in the .ips is dropped, among it `crashReporterKey` (the same for every report
 from a Mac), `sleepWakeUUID`, `bootSessionUUID`, `userID`, `incident`, `procPath`, the parent and

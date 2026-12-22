@@ -117,6 +117,14 @@ public enum AskOnPage {
         case quoted
         /// A short list of points in the model's own words, without quotes.
         case summary
+        /// The answer as plain text, without quotes or fields. The on-device model refuses a quoted (or
+        /// listed) answer about some pages, "May contain sensitive content", while it answers the same
+        /// question about the same page in plain text: a news article about a senator and the president
+        /// (GitHub #584, macOS 27). Asked again this way after such a refusal.
+        case plain
+
+        /// How to ask again after the model refused this form: in plain text, once.
+        public var afterRefusal: Form? { self == .plain ? nil : .plain }
 
         public init(question: String) {
             let asked = question.lowercased()
@@ -220,6 +228,11 @@ public enum AskOnPage {
 
     /// Required-field completeness is separate from citation validity and optional emphasis:
     /// complete empty citation arrays remain legitimate conversation turns.
+    /// A plain-text answer (`Form.plain`) as a draft: the text, no quotes, no bold hint (#584).
+    public static func plainDraft(_ text: String) -> Draft {
+        Draft(excerpts: [], answer: text.trimmingCharacters(in: .whitespacesAndNewlines), keyAnswer: nil)
+    }
+
     public static func completeAnswer(_ draft: Draft, source: String) -> Answer? {
         guard let excerpts = draft.excerpts, let text = draft.answer,
               excerpts.count <= 4, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -305,8 +318,8 @@ public enum AskOnPagePolicy {
     }
 
     public static func placeholder(canAsk: Bool, inConversation: Bool) -> String {
-        if !canAsk { return "Find in page…" }
-        return inConversation ? "Ask a question…" : "Find or ask…"
+        if !canAsk { return L10n.tr("Find in page…") }
+        return inConversation ? L10n.tr("Ask a question…") : L10n.tr("Find or ask…")
     }
 
     /// Display counts cannot prove ownership. Only the manager's correlated final zero may ask.
@@ -319,6 +332,16 @@ public enum AskOnPagePolicy {
 
     public static func showsAskButton(query: String, canAsk: Bool) -> Bool {
         canAsk && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The windows whose ⌘F can be the card: a browser window's (#393) and a Peek's (#1097). A Little
+    /// Window keeps the plain find bar.
+    public enum Window: Equatable, Sendable { case browser, peek, littleWindow }
+
+    /// Whether that window's ⌘F shows the card rather than the plain find bar: Settings' Ask on Page on,
+    /// the on-device model ready, and a window that asks. Whether this page can be asked about is `canAsk`.
+    public static func offered(in window: Window, setting: Bool, modelAvailable: Bool) -> Bool {
+        setting && modelAvailable && window != .littleWindow
     }
 }
 

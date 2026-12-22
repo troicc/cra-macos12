@@ -1,6 +1,5 @@
 // Cra's permission prompt (chrome/browser/cra_permission_hook.h): Chrome's permission request manager makes one
-// for a page of Cra's instead of its bubble, and Cra's app asks (Arc's card over the page, GitHub #371), as the
-// CEF bridge's OnShowPermissionPrompt did.
+// for a page of Cra's instead of its bubble, and Cra's app asks (Arc's card over the page, GitHub #371).
 
 #include "cra/permission_prompt.h"
 
@@ -13,10 +12,14 @@
 #include "base/memory/weak_ptr.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings_types.h"
 #include "components/permissions/permission_request.h"
 #include "components/permissions/permission_uma_constants.h"
+#include "components/permissions/permissions_client.h"
 #include "components/permissions/request_type.h"
 #include "components/permissions/resolvers/permission_prompt_options.h"
+#include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
 
 namespace cra {
@@ -27,8 +30,8 @@ using permissions::RequestType;
 // The requests a Cra prompt is answering, while its Accept or Deny runs.
 const permissions::PermissionPrompt::Delegate* g_answering = nullptr;
 
-// Chrome's request types as CraCEF.h's `kinds` bits, the CEF bridge's kPermissionKinds: 1 camera, 2 microphone,
-// 4 location, 8 notifications, 16 a type with no bit, and from 1 << 5 Chrome's other types.
+// Chrome's request types as CraEngine.h's `kinds` bits: 1 camera, 2 microphone, 4 location, 8 notifications, 16 a
+// type with no bit, and from 1 << 5 Chrome's other types.
 NSUInteger KindOf(RequestType type) {
   switch (type) {
     case RequestType::kCameraStream:
@@ -50,8 +53,7 @@ NSUInteger KindOf(RequestType type) {
       return 1 << 8;
     case RequestType::kStorageAccess:
       return 1 << 9;
-    case RequestType::kTopLevelStorageAccess:
-      return 1 << 10;
+    // 1 << 10 was Top-Level Storage Access, which Chrome 159 dropped.
     case RequestType::kLocalFonts:
       return 1 << 11;
     case RequestType::kIdleDetection:
@@ -91,11 +93,45 @@ NSUInteger KindOf(RequestType type) {
   }
 }
 
+// An agent's windowless page has nobody to ask (docs/mcp.md: its permission requests are refused). Chrome kept its
+// request waiting for good, so the page's promise never settled (GitHub #983), and counted it as ignored when the page
+// went: a few of those embargoed the site in the user's own tabs, which then read "denied" without anyone answering
+// (#982). The request is ignored at once (the page reads "default"), and the site's embargo record in the profile is
+// put back as it was.
+void IgnoreForAgent(base::WeakPtr<permissions::PermissionPrompt::Delegate> requests) {
+  if (!requests) {
+    return;
+  }
+  content::WebContents* contents = requests->GetAssociatedWebContents();
+  HostContentSettingsMap* settings =
+      contents ? permissions::PermissionsClient::Get()->GetSettingsMap(contents->GetBrowserContext()) : nullptr;
+  const GURL origin = requests->GetRequestingOrigin();
+  base::Value before;
+  if (settings) {
+    before = settings->GetWebsiteSetting(origin, GURL(), ContentSettingsType::PERMISSION_AUTOBLOCKER_DATA);
+  }
+  requests->Ignore(std::monostate());
+  if (settings) {
+    settings->SetWebsiteSettingDefaultScope(origin, GURL(), ContentSettingsType::PERMISSION_AUTOBLOCKER_DATA,
+                                            before);
+  }
+}
+
 class Prompt : public permissions::PermissionPrompt {
  public:
-  Prompt(permissions::PermissionPrompt::Delegate* delegate, PermissionAsker ask, PermissionWithdrawn withdrawn)
+  Prompt(permissions::PermissionPrompt::Delegate* delegate,
+         bool agent,
+         PermissionAsker ask,
+         PermissionWithdrawn withdrawn)
       : delegate_(delegate->GetWeakPtr()), withdrawn_(withdrawn) {
     base::WeakPtr<Prompt> me = weak_factory_.GetWeakPtr();
+    if (agent) {
+      // Chrome ignores a prompt's answer while it is still making the prompt: on the next turn.
+      answered_ = true;
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
+                                                               base::BindOnce(&IgnoreForAgent, delegate_));
+      return;
+    }
     if (g_answering == delegate) {
       // A page's <usermedia> or <geolocation> element, and macOS hasn't given Cra that access: answering runs
       // Chrome's next step for it, which shows the same requests, already answered, again (its "allow in System
@@ -164,9 +200,10 @@ class Prompt : public permissions::PermissionPrompt {
 }  // namespace
 
 std::unique_ptr<permissions::PermissionPrompt> MakePermissionPrompt(permissions::PermissionPrompt::Delegate* delegate,
+                                                                    bool agent,
                                                                     PermissionAsker ask,
                                                                     PermissionWithdrawn withdrawn) {
-  return std::make_unique<Prompt>(delegate, ask, withdrawn);
+  return std::make_unique<Prompt>(delegate, agent, ask, withdrawn);
 }
 
 }  // namespace cra

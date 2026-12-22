@@ -95,17 +95,21 @@ session permissions and the provider API are documented in [Live folder plugins]
   navigated away from its PR stays in the folder; returning to an excluded PR removes it on the next
   refresh. A PR closed on GitHub was observed with a **Closed** subtitle and remained for at least a
   couple of minutes; its exact retention is still unknown. Cra keeps its existing closed-request delay.
-- Fetch: `+[CraCEFRuntime fetchPluginURL:headers:profilePath:completion:]`, a browser-side `CefURLRequest` on the
-  space's profile, so it carries that profile's cookies. The GitHub plugin runs one search per enabled
-  filter: `/pulls?q=…` with the JSON headers first, `/search?type=pullrequests` when that gives nothing it
-  can read. The reader accepts GitHub's JSON routes, embedded React data and the classic list.
+- Fetch: `+[CraEngineRuntime fetchPluginURL:headers:profilePath:completion:]`, a browser-side `SimpleURLLoader` on
+  the space's profile (`engine/chromium/cra/fetch.mm`), so it carries that profile's cookies. The GitHub
+  plugin runs one search per enabled filter: `/pulls?q=…` with the JSON headers first,
+  `/search?type=pullrequests` when that gives nothing it can read. The reader accepts GitHub's JSON
+  routes, embedded React data and the classic list.
   Whatever the answer carries, only open pull requests (drafts too) become items: a merged or closed
   one (`state`, `merged`, `mergedAt`, `closed`, or the classic list's merge/closed icon) is left out, so a
   pull request merged since the last refresh leaves after the 120 s grace (#523).
 - Folder: `SidebarItem.liveFolder` (LiveFolderData), tabs carry `liveItemURL` and `liveSubtitle`.
   SidebarStore.applyPluginResults adds and updates tabs, moves a Today tab already on a new pull request into
   the folder, and marks ones that left the results (`liveGoneAt`); `expireLiveItems` removes them 120 s later
-  (a tab open in a window stays until it isn't). Closing or dragging a tab out adds it to `hiddenItems`.
+  (a tab open in a window stays until it isn't). A tab on one of its item's own pages (Files changed, a comment
+  link, a query, owner/repo in another case) still counts as on it and goes too; one on another page stays
+  (`LiveItemPage`, #697). Closing or dragging a tab out adds it to `hiddenItems`, and refreshes leave it out
+  as Arc's do (#697 asked for them to come back; Arc keeps them out); Reopen Closed Tab puts it back.
   Nothing can be dropped into a live folder.
 - Refresh, on Dia's schedule: at most every 120 s and only while Cra is the active app; when any Cra window
   becomes key; from the folder's button and menu (10 s apart); forced when a filter changes; forced 5 s and
@@ -137,6 +141,16 @@ session permissions and the provider API are documented in [Live folder plugins]
   pull request was moved into the folder without a duplicate; no fetch for 2.5 minutes in the background,
   one within a second of the window taking focus.
 - Not verified: the review trigger (`#pullrequestreview-` anchor) with a real review.
+- Organisation SSO (19 Nov 2026, Victor's session with jysk-dev's SAML lapsed): `/pulls` with the JSON headers
+  lists pull requests but never the organisations waiting for SSO; the `/pulls` HTML page has them in its
+  layout's `sso.sso_organizations[].login` (what Arc reads) and the search JSON in `protected_org_logins`. The
+  plugin read only those two keys from the JSON answers, so a folder with pull requests from elsewhere showed
+  no key (#521). It now reads the `/pulls` page once per refresh when no answer named them.
+- Single Sign-On switch (#1279, 6 Dec 2026): Arc 1.17x's binary has `githubLiveFolderSSOPreferences`,
+  `requireSSO` and `toggleSSO` beside the menu strings "Single Sign-On", "Required" and "SSO ensures all of
+  your organizations' PRs appear". Cra's **Pull Requests ▸ Single Sign-On ▸ Required** is per folder
+  (`settings.signInRequired`), ticked by default, and shown while an organisation waits for SSO or while
+  it's unticked. Unticked, the folder reads what it can without the key, the SSO rows or the pulls-page read.
 
 ## GitLab live folders (Cra only; contributed by STRENCH0, #223)
 
@@ -148,7 +162,7 @@ GitLab as the source: the same folder row, menus, dialogs, refresh schedule and 
 - GitLab… asks for the instance in Arc's text-input dialog; empty means `https://gitlab.com`. Self-managed
   addresses keep their port and subpath (`GitLabLiveClient.serverURL`). One folder per instance per space,
   named "Merge Requests" (Arc's GitHub one is "Pull Requests").
-- Requests go through `+[CraCEFRuntime fetchURL:…]` on the space's profile, like GitHub's: GitLab takes its
+- Requests go through `+[CraEngineRuntime fetchURL:…]` on the space's profile, like GitHub's: GitLab takes its
   session cookie on `GET /api/v4`, so no token. `/api/v4/user` for the user id, then one paged
   `/api/v4/merge_requests?state=opened` per filter: `scope=created_by_me` (My Merge Requests),
   `scope=all&reviewer_id=<id>` (Review Requests), `scope=assigned_to_me` (Assigned to Me). All three on by
@@ -163,3 +177,41 @@ GitLab as the source: the same folder row, menus, dialogs, refresh schedule and 
   an answer to a request made for the old profile, server or filters is dropped.
 - Left out of #223 as not Arc: category subfolders ("Separate by Category"), "Restore Hidden", a minimum
   450 ms refresh spinner and manual refreshes without Arc's 10 s gap.
+
+## GitHub dashboard and hover checks (24 Nov 2026)
+
+The signed-in `/pulls/search` JSON has `payload.pullsDashboardSurfaceContentRoute.results[]`.
+Confirmed item keys: `itemType`, `id`, `number`, `permalink`, `repoNameWithOwner`, `title`,
+`titleHtml`, `author {displayLogin}`, `authoredByAgent`, `assignees`, `state`, `displayState`,
+`isDraft`, `isReadByCurrentUser`, `commentCount`, `labels [{color, description, globalId, id,
+name, nameHtml}]`, `taskListItemCount`, `completeTaskListItemCount`, `headSha`,
+`commitHeadShaChannel`, `mergeQueueUrl`, `closedAt`, `mergedAt`, `createdAt`, `updatedAt`.
+Dates are ISO 8601 with an offset. No checks or review keys exist in this payload.
+The plugin keeps the draft, comments, up to ten labels, nonzero task totals, updated date and
+40-hex head SHA; the first known details win when filters overlap. The private capture is
+not a fixture; the dashboard fixture uses made-up data and these keys only.
+
+Checks on hover use `GET https://github.com/<owner>/<repo>/pull/<number>/checks` with
+`Accept: application/json`, `X-Requested-With: XMLHttpRequest`, `GitHub-Verified-Fetch: true`.
+Runtime verification on public `cli/cli` PRs 15108, 13788 and 14927 confirmed JSON
+wrapping HTML in `payload["pullRequestsChecksRoute.Main"].value`. The HTML contains
+`checks-list-item` jobs nested inside suite `details`/`summary` containers, SVG
+`aria-label` status icons, and job names in the span inside `a.SideNav-subItem`.
+The recorded parse matched 15108's 12 passing jobs and 6 skipped jobs, and 13788's
+8 passing and 3 failing jobs, including the failing names. Success and skipped labels
+include `This job succeeded`, `This check passed` and `This job was skipped`.
+Hand-written fixtures preserve that structure with made-up job names. Failed/pending
+labels are recognised conservatively; any unknown job icon drops the entire checks
+result rather than giving an incorrect count.
+
+Count each workflow name + event + check name once, keeping the entry with the highest
+`/actions/runs/<id>/` number, regardless of page order. Thus `CI on: push` and
+`CI on: pull_request` both count, while an older failure from the same workflow and
+event cannot override its passing rerun. Third-party checks without a run ID keep one
+entry per app/workflow section and name. An unreadable section header falls back to
+check-name deduplication. Skipped checks count as done: the card shows
+`(passed + skipped) / (passed + skipped + failed + pending)`, like GitHub's card.
+
+Known limit: commit statuses (for example, a Vercel deployment status) are absent from
+`/checks`, so the card can count one fewer than GitHub when a PR has them.
+There is no review state, row glyph, prefetch, polling, POST, token or API-host request.

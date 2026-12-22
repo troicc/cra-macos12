@@ -1,25 +1,78 @@
 import AppKit
-import CraCEF
+import CraEngine
+
+/// During a custom full-screen entry, deliver typing to the new bar's field editor before AppKit
+/// can discard it on the way to the key window (#1318).
+@objc(CraBrowserApplication)
+final class CraBrowserApplication: CraApplication {
+    override func sendEvent(_ event: NSEvent) {
+        // The bar drawn in its browser window (#1927) has the keys there: the event is the browser window's.
+        if event.type == .keyDown, isActive,
+           let panel = event.overlayOrWindow as? CommandBarPanel, panel.isKeyWindow,
+           let host = panel.parent?.windowController as? MainWindowController,
+           host.acceptsEarlyTyping, host.openCommandPanel === panel,
+           event.modifierFlags.isDisjoint(with: [.command, .control, .function]), event.characters?.isEmpty == false,
+           let editor = panel.firstResponder as? NSTextView, editor.isFieldEditor {
+            if let window = panel.hostWindow { window.sendEvent(event) } else { panel.sendEvent(event) }
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
+// A web app's launcher that started this Cra names the data folder its app belongs to (#2072): a copy of Cra on a folder
+// of its own comes back on that folder, not on the default one, before anything reads the data folder.
+if let folder = WebAppLaunch.dataFolder(arguments: CommandLine.arguments, environment: ProcessInfo.processInfo.environment,
+                                        defaultFolder: AppPaths.defaultSupportDir.path) {
+    setenv("CRA_DATA_DIR", folder, 1)
+}
+if CommandLine.arguments.dropFirst().first == ChromiumFilterLists.origin { ChromiumFilterLists.watch() }
+// Chromium's DevTools pipe (extension buttons' popups) can only use descriptors 3 and 4: hold them before AppKit
+// or anything else opens a file, and let go just before Chromium starts (#752).
+let pipeDescriptorsAtLaunch = DevToolsPipeDescriptors.reserve()
 
 // macOS 12/13: URL(string:) as macOS 14 parses it, before anything makes a URL.
 LenientURLParsing.install()
+// macOS 12/13: presses in the title bar band reach Cra's buttons, and no view gets an infinite frame.
+CraMonterey.install()
 
 // A staged update run once before it is installed, so macOS has checked the new bundle by the
-// time the user starts it (UpdatePrewarm). Nothing else of Cra runs.
-if ProcessInfo.processInfo.environment[UpdatePrewarm.environmentKey] == "1" { exit(0) }
+// time the user starts it (UpdatePrewarm). Nothing else of Cra runs; the exit status says whether
+// macOS let this copy load Cra Framework (crash-update-relaunch-library-denied).
+if ProcessInfo.processInfo.environment[UpdatePrewarm.environmentKey] == "1" { exit(StagedUpdateFiles.prewarmStatus()) }
 
-if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--mcp" {
-    MCPConnection.bridge(path: CommandLine.arguments[2])
+switch MCPCommandLine.bridgeLaunch(arguments: CommandLine.arguments) {
+case .connect(let path):
+    MCPConnection.bridge(path: path)
+case .usage(let message):
+    _ = MCPConnection.write(Data((message + "\n").utf8), to: STDERR_FILENO)
+    exit(MCPCommandLine.Exit.usage.rawValue)
+case .notBridge:
+    break
 }
+// The agent tools from a shell, one command per connection (MCPCommandLine), on the browser's own socket.
+if CommandLine.arguments.count >= 2, CommandLine.arguments[1] == "--cli" {
+    MCPConnection.command(Array(CommandLine.arguments.dropFirst(2)),
+                          path: AppPaths.file("mcp.sock").path,
+                          readOnlyPath: { AppPaths.readOnlyFile("mcp.sock").path })
+}
+
+// `Cra 'ext+container:…'` from a shell (#1716): handed to Cra through macOS, as `open` would, before anything of Cra starts.
+ContainerLinkOpen.handOverFromCommandLine(Array(CommandLine.arguments.dropFirst()))
 
 MainActor.assumeIsolated {
     // Start-up phases count from here, before AppDelegate decodes the data folder's files.
+    AutoFillHeuristics.install()
     Perf.launch()
-    // Order matters: the CefAppProtocol NSApplication must exist before Chromium
+    // Cra's own text in the Mac's language (#240), before the first menu or window is made.
+    CraLocalization.installAtLaunch()
+    // Order matters: the bridge's NSApplication (CraApplication) must exist before Chromium
     // initializes, and Chromium must be initialized before any browser is made.
-    let app = CraApplication.shared
+    let app = CraBrowserApplication.shared
     let delegate = AppDelegate()
     app.delegate = delegate
+    // And stays Cra's: Chrome's AppController, made on first use, would take it (#2069).
+    ChromeAppController.keepOut()
     Perf.phase("storeLoaded")
 
     // The newest copy of Cra runs: an older install opens a newer one, and an older
@@ -53,12 +106,24 @@ MainActor.assumeIsolated {
         // WebKit's data for a deleted profile goes with its Chromium folder (PageEngines).
         ProfileCleanup.removed = { name in MainActor.assumeIsolated { WebKitStores.removeProfile(folderName: name) } }
         ProfileCleanup.run()
+        // Agents' empty profiles (tab_open clean=true) from an earlier run: Chromium held them open until it quit.
+        ProfileCleanup.remove(MCPCleanProfile.leftovers(in: ProfileCleanup.chromiumFolders))
     }
 
+    // Claude in Chrome pauses while only some profiles are open to agents (Discussion #1183).
+    NativeMessagingHosts.setProfileAccess(MCPServer.shared.profileAccess)
     NativeMessagingHosts.link(into: AppPaths.chromiumCache)
 
     let extensions = ExtensionStore.loadList(profileIsFree: profileIsFree)
-    CraCEFRuntime.setExtensionPaths(extensions.paths, profiles: extensions.profiles)
+    var paths = extensions.paths
+    var scopes = extensions.profiles
+    if profileIsFree && EngineFramework.isChromiumEngine {
+        do {
+            paths.append(try ChromiumFilterLists.install())
+            scopes = scopes.map { $0 + ",*" }
+        } catch { CraLog.note("network filter setup failed: " + error.localizedDescription) }
+    }
+    CraEngineRuntime.setExtensionPaths(paths, profiles: scopes)
     if let p = extensions.profiles { CraLog.note("extension profiles: \(p)") }
 
     // Chromium's language follows macOS as in Chrome and Arc: it picks the voice for speech
@@ -67,10 +132,19 @@ MainActor.assumeIsolated {
     let locale = ChromiumLocale.pick(available: framework.flatMap { Bundle(url: $0) }?.localizations ?? [],
                                      preferredLanguages: Locale.preferredLanguages)
     CraLog.note("chromium locale: \(locale ?? "en-US (default)") for \(Locale.preferredLanguages.prefix(3).joined(separator: ","))")
+    // macOS's own parts of Cra (open and save panels, the menu items it adds) take the bundle's language: one of
+    // Chromium's, which Info.plist declares as Arc's bundle does (#2077, bundle-language scenario).
+    CraLog.note("bundle language: \(Bundle.main.preferredLocalizations.first ?? "-")")
+    CraLog.note("cra language: \(L10n.language)\(L10n.catalog.rejected.isEmpty ? "" : ", \(L10n.catalog.rejected.count) translations left out")")
     let useChromeStyle = ProcessInfo.processInfo.environment["CRA_CHROME_STYLE"] == "1"
     // The WebRTC policy and proxy sign-in, before the first profile loads (Settings ▸ Profiles ▸ Proxy).
     NetworkPrivacy.shared.install(store: delegate.store)
-    let started = CraCEFRuntime.initialize(withCachePath: AppPaths.chromiumCache.path,
+    // Freed last, right before the pipe is made (in initialize on CEF, as runMessageLoop starts on the engine).
+    let freed = DevToolsPipeDescriptors.release()
+    CraLog.note(DevToolsPipeDescriptors.logLine(found: pipeDescriptorsAtLaunch, freed: freed))
+    // Cra.app replaced while this Cra started: the new copy opens instead of Chrome stopping on its files.
+    ReplacedAtLaunch.check()
+    let started = CraEngineRuntime.initialize(withCachePath: AppPaths.chromiumCache.path,
                                            userAgentProduct: "",
                                            logPath: AppPaths.log.path,
                                            locale: locale,
@@ -78,14 +152,14 @@ MainActor.assumeIsolated {
                                            useMockKeychain: !SafeStorage.usesKeychain)
     // Chromium didn't start: another Cra is running and got our command line (just activate it), or it failed.
     @MainActor func didNotStart() -> Never {
-        if CraCEFRuntime.anotherInstanceWasNotified() {
+        if CraEngineRuntime.anotherInstanceWasNotified() {
             NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "dk.kildahl.cra")
                 .first { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }?
                 .activate()
             exit(0)
         }
-        let alert = AppDialog(title: "Cra could not start Chromium",
-                              message: "Chromium failed to initialize. See \(AppPaths.log.path).")
+        let alert = AppDialog(title: L10n.tr("Cra could not start Chromium"),
+                              message: L10n.tr("Chromium failed to initialize. See \(AppPaths.log.path)."))
         alert.runModal()
         exit(1)
     }
@@ -93,8 +167,9 @@ MainActor.assumeIsolated {
 
     // Once Chromium is up: at once with CEF, inside runMessageLoop with Chrome's framework.
     var ready = false
-    CraCEFRuntime.whenReady {
+    CraEngineRuntime.whenReady {
         ready = true
+        ChromiumFilterLists.finishStartupProfileInstall()
         ChromiumBluetoothCache.install()
         ChromiumDockTile.install()
         ChromiumHistorySwipe.install()
@@ -103,24 +178,46 @@ MainActor.assumeIsolated {
         // Only now: the "another Cra is running" and failed-start exits above leave no session marker.
         Perf.phase("chromiumStarted")
         let info = Bundle.main.infoDictionary
+        // Spelled out with their types: as one interpolated expression this line took the compiler about a second, on
+        // every build (main.swift's top-level code is type-checked whenever the module is).
+        let shortVersion: String = info?["CFBundleShortVersionString"] as? String ?? "dev"
+        let bundleVersion: String = info?["CFBundleVersion"] as? String ?? "?"
+        let recording: Bool = PerfSessionRules.recording(setting: delegate.store.settings.perfRecording,
+                                                         environment: ProcessInfo.processInfo.environment)
         PerfRecorder.configure(owner: profileIsFree && noOtherCra,
-                               recording: PerfSessionRules.recording(setting: delegate.store.settings.perfRecording,
-                                                                     environment: ProcessInfo.processInfo.environment),
+                               recording: recording,
                                config: .init(folder: AppPaths.file("Perf"), chromiumFolder: AppPaths.chromiumCache),
-                               craVersion: "\(info?["CFBundleShortVersionString"] as? String ?? "dev") (\(info?["CFBundleVersion"] as? String ?? "?"))",
-                               chromiumVersion: CraCEFRuntime.chromiumVersion(), onboarding: delegate.needsOnboarding)
+                               craVersion: "\(shortVersion) (\(bundleVersion))",
+                               chromiumVersion: CraEngineRuntime.chromiumVersion(), onboarding: delegate.needsOnboarding)
 
         // Belt and braces: Chromium's run loop drives NSApplication and should call
         // applicationDidFinishLaunching, but bootstrapping is idempotent either way.
         DispatchQueue.main.async { delegate.bootstrapIfNeeded() }
         HitchMonitor.startIfRequested()
     }
-    CraCEFRuntime.runMessageLoop()
+    // Chromium features for this macOS (ChromiumStartFeatures): no occlusion checker on 27 (#848), macOS's share
+    // picker from 15 (#1194), installed sites' notifications under their own icons (#2071).
+    let productVersion: String = {
+        var size = 0
+        guard sysctlbyname("kern.osproductversion", nil, &size, nil, 0) == 0, size > 0 else { return "" }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.osproductversion", &bytes, &size, nil, 0) == 0 else { return "" }
+        return String(cString: bytes)
+    }()
+    let macOS = ChromiumStartFeatures.macOSMajor(environment: ProcessInfo.processInfo.environment,
+                                                 actual: ChromiumStartFeatures.major(productVersion: productVersion)
+                                                     ?? ProcessInfo.processInfo.operatingSystemVersion.majorVersion)
+    // Page banners on UNUserNotificationCenter only where macOS can name the app: elsewhere it raises and Cra ends.
+    let notificationsUsable = ChromiumStartFeatures.notificationCenterUsable(bundleIdentifier: Bundle.main.bundleIdentifier,
+                                                                             bundlePath: Bundle.main.bundlePath)
+    if !notificationsUsable { CraLog.note("Notifications: macOS can't read Cra's bundle identifier; page banners are off") }
+    CraEngineRuntime.setEnabledFeatures(ChromiumStartFeatures.launch(macOSMajor: macOS, notificationCenterUsable: notificationsUsable))
+    CraEngineRuntime.runMessageLoop()
     if !ready { didNotStart() }
     PerfRecorder.quit()
     // A log that ends without this line ended in a crash or a forced quit.
     CraLog.note("Cra quits")
     CraLog.flush()
     delegate.applicationWillShutdown()
-    CraCEFRuntime.shutdown()
+    CraEngineRuntime.shutdown()
 }

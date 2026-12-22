@@ -17,7 +17,7 @@ final class PageHistoryStore {
 
     private func file(_ id: UUID) -> JSONStore<PageHistory> {
         if let f = files[id] { return f }
-        let f = JSONStore<PageHistory>("\(Self.folder)/\(id.uuidString).json")
+        let f = JSONStore<PageHistory>("\(Self.folder)/\(id.uuidString).json", prettyPrinted: false)
         files[id] = f
         return f
     }
@@ -26,12 +26,29 @@ final class PageHistoryStore {
         if let h = latest[id] { return h }
         guard FileManager.default.fileExists(atPath: file(id).url.path) else { return nil }
         let h = file(id).load { PageHistory(engine: .chromium, url: "", state: Data(), savedAt: .distantPast) }
-        return h.state.isEmpty ? nil : h
+        guard !h.state.isEmpty else { return nil }
+        latest[id] = h
+        return h
     }
 
     func save(_ history: PageHistory, for id: UUID, now: Bool = false) {
+        // Any frame's load ends in a save, mostly of the list as it was (#1383): nothing new to write, but a save `now`
+        // (quit) still writes what waits out its delay.
+        var unchanged = latest[id]
+        unchanged?.savedAt = history.savedAt
+        if unchanged == history {
+            if now { file(id).flush() }
+            return
+        }
         latest[id] = history
-        now ? file(id).saveNow(history) : file(id).save(history)
+        if now { file(id).saveNow(history) } else { file(id).save(history) }
+    }
+
+    /// Drops tab `id`'s list, its file and .bak, and any save still waiting to write it.
+    func forget(_ id: UUID) {
+        file(id).remove()
+        files[id] = nil
+        latest[id] = nil
     }
 
     /// Drops every file but `kept`'s (PageHistory.kept), with its .bak.

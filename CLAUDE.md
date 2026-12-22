@@ -11,13 +11,11 @@ SwiftUI, tests that fail without the fix) and how. This file holds the layer rul
 | Layer | Where | Imports |
 |---|---|---|
 | Core | `Packages/CraCore` | Foundation, CoreGraphics, Observation |
-| App | `Sources/Cra` | CraCore, AppKit, SwiftUI, CraCEF |
-| Bridge | `engine/chromium/cra` (built into Chrome's framework) | Chrome and content (Objective-C++), seen by Swift through `Sources/CraCEF/include/CraCEF.h` |
-| Bridge on CEF | `Sources/CraCEF/CraCEF.mm` | CEF, while `CRA_ENGINE=cef` builds remain |
-| Helper on CEF | `Sources/CraHelper` | CEF (the engine uses Chrome's own helpers) |
+| App | `Sources/Cra` | CraCore, AppKit, SwiftUI, CraEngine |
+| Bridge | `engine/chromium/cra` (built into Chrome's framework) | Chrome and content (Objective-C++), seen by Swift through `Sources/CraEngine/include/CraEngine.h` |
 | iPhone | `iOS/Cra` (+ `iOS/CraWidgets`, `iOS/CraShare`) | CraCore, UIKit, SwiftUI, WebKit |
 
-CraCore never imports AppKit, Cocoa, SwiftUI, UIKit or CraCEF. `scripts/lint.py`
+CraCore never imports AppKit, Cocoa, SwiftUI, UIKit or CraEngine. `scripts/lint.py`
 (`core-platform-import`) fails the build when it does. CraCore is a package of its own, so
 `swift test --package-path Packages/CraCore` runs without `vendor/engine` or `vendor/cef`. Every app file sees it
 through `Sources/Cra/App/CraCoreExports.swift`.
@@ -49,7 +47,7 @@ run the classes a change touches, and the whole suite in halves.
    came from an issue, an X DM, a crash report, a nightly failure or your own testing. Write the
    test first, see it fail on the unfixed code, then fix. When the bug has an issue, tag the test
    `.bug(".../issues/<n>")` (`// promise: #<n>` above a harness func or an iPhone UI test,
-   `# promise: #<n>` in a scenario) and run `scripts/promises.py --update`, so it's locked in `Tests/promises.lock`.
+   `# promise: #<n>` in a scenario) and run `scripts/promises.py --update`, so it's locked in `Tests/promises/`.
    A crash report without an issue is locked the same way under a crash ID:
    `.bug(id: "crash-<what-crashed>")`, `// promise: crash-<what-crashed>` or `# promise: crash-<what-crashed>`.
    When the decision can't be reached by a test, move it into CraCore (rule 1) or add the
@@ -64,6 +62,11 @@ run the classes a change touches, and the whole suite in halves.
    gets the test that proves it, tagged with its issue. On the iPhone that is both: the decision
    in CraCore `Mobile/` with a `.bug` test, and the UI test with `// promise: #<n>` above it.
    Nothing is done, or pushed, without its tests; the reply on the issue names the test.
+8. **What pages ask the browser for keeps working.** Uploads, print, dialogs, prompts and choosers broke in
+   0.1.49 (#571, #574) because Chrome read its never-seen window and nothing tried them.
+   [docs/web-features.md](docs/web-features.md) maps every way a page reaches its browser to its test
+   (`Tests/web-features.tsv`). A change to how Cra hosts pages runs `scripts/scenario.sh web-features` first; a
+   new page feature gets its row and scenario; `scripts/release.sh` won't release a build that fails them.
 
 ## Known exceptions
 

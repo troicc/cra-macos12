@@ -36,8 +36,8 @@ public enum MobileBrowseToggle {
     /// Which side a tab is showing and for what query: a Browse for Me tab (`tabAddress`), or the
     /// engine's results page for a search (`pageURL`). Nil anywhere else, where the switch is hidden.
     public static func state(tabAddress: String, pageURL: String?, engine: MobileSearch) -> (side: Side, query: String)? {
-        if let query = MobileBrowseForMe.query(fromTabAddress: tabAddress), !query.isEmpty {
-            return (.browseForMe, query)
+        if let request = MobileBrowseForMe.request(fromTabAddress: tabAddress), !request.query.isEmpty {
+            return (.browseForMe, request.searchQuery)
         }
         if let pageURL, let query = engine.query(fromResultsURL: pageURL) {
             return (.engine, query)
@@ -55,14 +55,20 @@ extension MobileSearchEngine {
         let path = url.path
         let matches: Bool
         switch self {
+        // AI Mode (udm=50) is Google's chat on the same address, its composer where the switch would float, over
+        // its send button (GitHub #949): not a page of results.
         case .google: matches = (host == "google.com" || host.hasPrefix("www.google.") || host.hasPrefix("google.")) && path == "/search"
+            && components.queryItems?.first(where: { $0.name == "udm" })?.value != "50"
         case .bing: matches = (host == "www.bing.com" || host == "bing.com") && path == "/search"
         case .duckduckgo: matches = (host == "duckduckgo.com" || host == "html.duckduckgo.com") && (path == "/" || path == "" || path == "/html" || path == "/html/")
         case .ecosia: matches = host == "www.ecosia.org" && path == "/search"
         case .perplexity: matches = host == "www.perplexity.ai" && path == "/search"
         case .kagi: matches = host == "kagi.com" && path == "/search"
+        case .startpage: matches = (host == "www.startpage.com" || host == "startpage.com") && path == "/sp/search"
         }
-        guard matches, let raw = components.percentEncodedQueryItems?.first(where: { $0.name == "q" })?.value,
+        // Startpage names the search `query`; the others `q`.
+        let name = self == .startpage ? "query" : "q"
+        guard matches, let raw = components.percentEncodedQueryItems?.first(where: { $0.name == name })?.value,
               // A form's + is a space; URLComponents leaves it.
               let query = raw.replacingOccurrences(of: "+", with: " ").removingPercentEncoding?
                 .trimmingCharacters(in: .whitespaces), !query.isEmpty else { return nil }

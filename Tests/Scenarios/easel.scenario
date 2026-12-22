@@ -1,5 +1,6 @@
 # Arc's File ▸ New Easel (⌃⇧E, Arc 1.172.1, docs/arc-parity.md "Easels, measured"): a Today tab on an
 # easel:// address whose page is Cra's canvas, not a web page; it comes back after a relaunch.
+requires real-mac passes on a Mac; on GitHub's virtual Mac it fails every night (no readout capture overlays menu, 7 Dec 2026)
 budget rss=700 stalls50=10
 cra://action/newEasel
 wait 2
@@ -48,6 +49,11 @@ expect-log easel link: host=127\.0\.0\.1 title=
 # Arc 1.172.2's shapes, colour picker and object menu, on a new easel.
 cra://action/newEasel
 wait 2
+# The easel left behind keeps its live capture's last picture but runs no page while its tab is hidden, and the
+# switch made none: a hidden tab's page stays in the window, and moving it between the pane and the hidden pages
+# closed its live page and made another, 50 ms each switch, which then pictured its page every second unseen.
+cra://debug?easelLives=hidden
+expect-log easel lives hidden: running=0 made=1$
 cra://debug?easelDraw=1
 cra://debug?easelPick=0
 expect-log easel pick: picker=shown color=lightGreen menu=Bring to Front\|Send to Back\|Delete\|—\|Cut\|Copy\|Paste\|—\|Duplicate$
@@ -64,13 +70,25 @@ cra://debug?easelTool=o&hover=none
 expect-log easel toolbar: picked=ellipse hover=none letters=o$
 cra://debug?easelTool=v
 expect-log easel toolbar: picked=pointer hover=none letters=$
+# promise: #580 #2308
+# The canvas goes on down and to the right (Cra's own; Arc's is a fixed width that grows down), and like Arc's page it
+# starts at the title and the page's left edge: scrolled up or left past them it stays there. Scrolling far past Arc's
+# 2436 pt still finds a view's room (zoomed out, half a page to the right), and View ▸ Zoom Out and Actual Size zoom it about the view's middle, the page in the
+# window's middle zoomed out (opening, the view's top may sit under the title bar's inset).
+until-log cra://debug?easelCanvas=- easel canvas: zoom=1\.00 view=0,(0|-[0-9]+),[0-9]+,[0-9]+ extent=0,0,[0-9]+,[0-9]+ room=yes$
+until-log cra://debug?easelCanvas=3000,9000 easel canvas: zoom=1\.00 view=3000,9000,[0-9]+,[0-9]+ extent=0,0,[0-9]+,[0-9]+ room=yes$
+until-log cra://debug?easelCanvas=-4000,-3000 easel canvas: zoom=1\.00 view=0,(0|-[0-9][0-9]?),[0-9]+,[0-9]+ extent=0,0,[0-9]+,[0-9]+ room=yes$
+cra://action/zoomOut
+until-log cra://debug?easelCanvas=- easel canvas: zoom=0\.91 view=-[1-9][0-9]*,(0|-[0-9]+),[0-9]+,[0-9]+ extent=-[1-9][0-9]*,0,[0-9]+,[0-9]+ room=
+cra://action/resetZoom
+until-log cra://debug?easelCanvas=- easel canvas: zoom=1\.00 view=0,-?[0-9]+,[0-9]+,[0-9]+ extent=0,0,[0-9]+,[0-9]+ room=yes$
 # Arc 1.173.1's capture menu: a Send To… field that has the keyboard, the capture's actions,
-# Retake, then New Easel and every easel by name. Typing narrows the rows, and a row is where the
+# Edit (#851) and Retake, then New Easel and every easel by name. Typing narrows the rows, and a row is where the
 # capture goes: New Easel makes one with it, an easel's row puts it on that easel.
 cra://open?url=${PAGE}?n=menu
 wait 2
 cra://debug?captureMenu=-
-expect-log capture menu: typed= keyboard=field rows=Copy\|Save\.\.\.\|Send via iMessage\.\.\.\|—\|Retake\|—\|New Easel\|Untitled Easel\|Untitled Easel\|Untitled Easel$
+expect-log capture menu: typed= keyboard=field rows=Copy\|Save\.\.\.\|Send via iMessage\.\.\.\|—\|Edit\|Retake\|—\|New Easel\|Untitled Easel\|Untitled Easel\|Untitled Easel$
 cra://debug?captureMenu=new&run=New Easel
 expect-log capture menu: typed=new keyboard=field rows=New Easel$
 wait 2
@@ -85,6 +103,11 @@ cra://open?url=${PAGE}?n=menu3
 wait 2
 cra://debug?captureMenu=untitled&run=Untitled Easel
 expect-log capture sent to an easel, which now holds 3 items
+# Each capture above opened without a stall: the page's pixels and their grey copy are made off the main thread, in
+# Core Animation's own layout (CapturePixels), so building the overlay takes the main thread under 30 ms (4–10 ms on
+# an M2 Max). Decoding and greying a 2124 × 1720 px page there took 45–110 ms at every capture, over the stall budget.
+cra://debug?captureOverlays=menu
+expect-log capture overlays menu: shown=[3-9] slowest=([0-9]|[12][0-9]) ms$
 # Library ▸ Easels follows an easel made while it shows (it used to wait for a tab to close).
 cra://action/viewEasels
 wait 1
@@ -94,3 +117,7 @@ cra://action/newEasel
 wait 2
 cra://debug?easels=tiles
 expect-log easel tiles: 5$
+# Library ▸ Easels' thumbnails are drawn off the main thread: drawn there by their layers, decoding each capture whole,
+# one took 30–65 ms, and the grid redraws a tile whenever an easel changes (a New Easel stalled 100 ms).
+cra://debug?easelThumbnails=library
+expect-log easel thumbnails library: drawn=[1-9][0-9]* onMain=0$

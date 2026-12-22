@@ -46,7 +46,7 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
         // Google's own template asks for an answer behind an XSSI guard (`xssi=t`) and a session
         // only the omnibox has; its plain endpoint is the one Cra always used.
         let template = suggestURL.hasPrefix("{google:baseSuggestURL}") ? Self.googleSuggest : suggestURL
-        return template.isEmpty ? nil : URL(string: Self.expand(template, query: query))
+        return template.isEmpty ? nil : SerializedURL.parse(Self.expand(template, query: query))
     }
 
     private static let googleSuggest = "https://www.google.com/complete/search?client=chrome&ie=utf-8&oe=utf-8&q={searchTerms}"
@@ -55,11 +55,30 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
     /// whichever is the default.
     public var isBuiltIn: Bool { prepopulateID > 0 }
 
-    /// Tab on its keyword scopes the bar to it, as Chromium's keyword mode does: an engine the
-    /// user added, edited or activated, or a built-in one; not the sites Chromium adds by itself
-    /// as you browse (inactive until activated, Arc 1.170) or the starter pack.
-    public var takesTab: Bool {
+    /// Tab on its keyword scopes the bar to it, as Chromium's keyword mode does, for a keyword Chromium uses
+    /// (`isUsableKeyword`). One whose address takes no search terms is a shortcut to that address instead
+    /// (`shortcut`) and takes no Tab, as in Chromium (KeywordProvider::GetSubstitutingTemplateURLForInput, #1785).
+    public var takesTab: Bool { isUsableKeyword && supportsReplacement }
+
+    /// Chromium uses it as a keyword: an engine the user added, edited or activated, or a built-in one; not the sites
+    /// Chromium adds by itself as you browse (inactive until activated, Arc 1.170) or the starter pack.
+    var isUsableKeyword: Bool {
         starterPackID == 0 && isActive != 2 && (isActive == 1 || !safeForAutoreplace || prepopulateID > 0)
+    }
+
+    /// Its address takes the typed words (TemplateURLRef::SupportsReplacement): it has `{searchTerms}`.
+    public var supportsReplacement: Bool { url.contains("{searchTerms}") }
+
+    /// The keyword `query` types out in full when its address takes no search terms ("ghcra" for
+    /// https://github.com/VictorKildahl/cra): Chromium's omnibox puts it above the default search (relevance 1500) and
+    /// Return opens the address (KeywordProvider::FillInUrlAndContents, "a shorthand for a URL"). Words after the keyword
+    /// make it no shortcut, and the default engine searches them, as there. Case and a leading `www.` don't count
+    /// (AutocompleteInput::CleanUserInputKeyword). #1785, from XQ-Gang on #1777.
+    public static func shortcut(for query: String, among keywords: [ChromiumSearchEngine]) -> ChromiumSearchEngine? {
+        var t = query.trimmingCharacters(in: .whitespaces).lowercased()
+        if t.hasPrefix("www.") { t.removeFirst(4) }
+        guard !t.isEmpty, !t.contains(" ") else { return nil }
+        return keywords.first { $0.isUsableKeyword && !$0.supportsReplacement && $0.keyword.lowercased() == t }
     }
 
     // MARK: Templates
@@ -73,7 +92,7 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
     ]
 
     /// Chromium's TemplateURLRef replacement for a typed query: `{searchTerms}` is the query
-    /// percent-encoded, `{language}` the first preferred language, the known Google ones their
+    /// percent-encoded (as a path where it lies in the path, #1777), `{language}` the first preferred language, the known Google ones their
     /// values, and every other placeholder, optional (`{startPage?}`) or not, nothing. A query
     /// parameter left without a value goes too.
     public static func expand(_ template: String, query: String, language: String = "en") -> String {
@@ -84,7 +103,7 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
             guard let close = rest[open...].firstIndex(of: "}") else { out += rest[open...]; rest = ""; break }
             let name = String(rest[rest.index(after: open)..<close])
             switch name {
-            case "searchTerms": out += encode(query)
+            case "searchTerms": out += inPath(out) ? encodePath(query) : encode(query)
             case "language": out += language
             default: out += fixed[name] ?? ""
             }
@@ -92,6 +111,20 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
         }
         out += rest
         return tidyQuery(out)
+    }
+
+    /// Whether a placeholder after `prefix` lies in the address's path: past the host, before any ? or #.
+    private static func inPath(_ prefix: String) -> Bool {
+        guard let scheme = prefix.range(of: "://"), !prefix.contains("?"), !prefix.contains("#") else { return false }
+        return prefix[scheme.upperBound...].contains("/")
+    }
+
+    /// Words in the path, as Chromium's TemplateURLRef escapes them there (base::EscapePath, #1777): printable ASCII stays
+    /// but for space and "#%:<>?[\]^`{|}, so a slash stays a slash ("github.com/%s" with "owner/repo").
+    private static func encodePath(_ s: String) -> String {
+        var allowed = CharacterSet(charactersIn: Unicode.Scalar(0x21)...Unicode.Scalar(0x7E))
+        allowed.remove(charactersIn: "\"#%:<>?[\\]^`{|}")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
     /// Unreserved characters stay, everything else is %-encoded (a space as %20).
@@ -157,9 +190,19 @@ public struct ChromiumSearchEngine: Equatable, Sendable {
             self.init(name: "Microsoft Bing", keyword: "bing.com", url: "https://www.bing.com/search?q={searchTerms}",
                       suggestURL: "https://www.bing.com/osjson.aspx?query={searchTerms}",
                       faviconURL: "https://www.bing.com/favicon.ico", prepopulateID: 3, safeForAutoreplace: true, isActive: 0)
+        // Brave and Ecosia with Chromium's own keywords, so the row of a country whose list has them is the one picked.
+        case .brave:
+            self.init(name: "Brave", keyword: "search.brave.com", url: "https://search.brave.com/search?q={searchTerms}",
+                      suggestURL: "https://search.brave.com/api/suggest?q={searchTerms}", faviconURL: "https://cdn.search.brave.com/serp/favicon.ico")
         case .kagi:
             self.init(name: "Kagi", keyword: "kagi.com", url: "https://kagi.com/search?q={searchTerms}",
                       suggestURL: "https://kagi.com/api/autosuggest?q={searchTerms}", faviconURL: "https://kagi.com/favicon.ico")
+        case .ecosia:
+            self.init(name: "Ecosia", keyword: "ecosia.org", url: "https://www.ecosia.org/search?q={searchTerms}",
+                      suggestURL: "https://ac.ecosia.org/autocomplete?q={searchTerms}&type=list", faviconURL: "https://www.ecosia.org/favicon.ico")
+        case .startpage:
+            self.init(name: "Startpage", keyword: "startpage.com", url: "https://www.startpage.com/sp/search?query={searchTerms}",
+                      suggestURL: "https://www.startpage.com/osuggestions?q={searchTerms}", faviconURL: "https://www.startpage.com/favicon.ico")
         }
     }
 
@@ -181,7 +224,51 @@ extension ChromiumSearchEngine {
     /// pack. Before the profile's Web Data can be read, Cra's own list stands in.
     public static func spaceChoices(among engines: [ChromiumSearchEngine]) -> [ChromiumSearchEngine] {
         let picked = engines.filter { $0.starterPackID == 0 && $0.isActive != 2 && ($0.isBuiltIn || !$0.safeForAutoreplace) }
-        return picked.isEmpty ? SearchEngine.allCases.map { ChromiumSearchEngine($0) } : picked
+        return picked.isEmpty ? SearchEngine.allCases.map { ChromiumSearchEngine($0) } : withCrasOwn(picked)
+    }
+
+    /// Settings ▸ Profiles' Search engine menu: the profile's built-in engines, then the ones Cra adds that Chromium's
+    /// list lacks (SearchEngine.beyondChromium), then the ones added on Settings ▸ Profiles' card (`custom`), and the
+    /// current engine first when it is none of those.
+    public static func settingsChoices(builtIn: [ChromiumSearchEngine], custom: [CustomSearchEngine] = [],
+                                       current: ChromiumSearchEngine) -> [ChromiumSearchEngine] {
+        var list = withCrasOwn(builtIn)
+        let keywords = Set(list.map { $0.keyword.lowercased() })
+        list += custom.map(\.chromium).filter { !keywords.contains($0.keyword.lowercased()) }
+        if !list.contains(where: { $0.keyword == current.keyword }) { list.insert(current, at: 0) }
+        return list
+    }
+
+    /// `engines` and then Cra's own additions (SearchEngine.beyondChromium) that aren't among them already, by keyword,
+    /// by Chromium's built-in id or by the site they search, so a Startpage the user added on the settings page isn't
+    /// offered twice.
+    static func withCrasOwn(_ engines: [ChromiumSearchEngine]) -> [ChromiumSearchEngine] {
+        engines + crasOwn(lackedBy: engines)
+    }
+
+    /// What the command bar takes Tab on in a profile: `keywords`, its own with Settings ▸ Profiles' list joined
+    /// (CustomSearchEngine.joined), then each of Cra's own additions that its usable keywords lack, by keyword, by
+    /// Chromium's built-in id or by site, as the menus offer them, so Kagi's keyword takes Tab where Kagi is in the menu. Read each time, as the list
+    /// is: nothing goes into the profile's Chromium list.
+    public static func withCrasOwnKeywords(_ keywords: [ChromiumSearchEngine]) -> [ChromiumSearchEngine] {
+        keywords + crasOwn(lackedBy: keywords.filter(\.isUsableKeyword))
+    }
+
+    /// Cra's own additions (SearchEngine.beyondChromium) that `engines` lack, by keyword, by the site they search, or by
+    /// Chromium's built-in id (prepopulate_id), which a row keeps under a keyword the user changed on the settings page:
+    /// Google's address is a template, {google:baseURL}, with no site to read.
+    private static func crasOwn(lackedBy engines: [ChromiumSearchEngine]) -> [ChromiumSearchEngine] {
+        let hosts = Set(engines.compactMap(\.searchHost))
+        let keywords = Set(engines.map { $0.keyword.lowercased() })
+        let builtIn = Set(engines.map(\.prepopulateID).filter { $0 > 0 })
+        return SearchEngine.beyondChromium.map { ChromiumSearchEngine($0) }
+            .filter { !keywords.contains($0.keyword) && !hosts.contains($0.searchHost ?? "") && !builtIn.contains($0.prepopulateID) }
+    }
+
+    /// The host the engine's results come from, without `www.`.
+    var searchHost: String? {
+        guard let host = URL(string: url.replacingOccurrences(of: "{searchTerms}", with: "q"))?.host?.lowercased() else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     /// The engine typed text searches in a space: the space's own (`keyword`) where its profile
@@ -216,8 +303,29 @@ public struct SiteSearch: Equatable, Sendable {
     }
 
     public init(_ engine: ChromiumSearchEngine) {
-        let arc = Self.all.first { $0.host == engine.keyword.lowercased() }
+        // Arc keys the colour on the engine's URL, not its keyword (`autoActivatedEngineURLToPrimaryColor`,
+        // Arc 1.173), so YouTube's red stays when its keyword becomes "yt". Match the search URL's
+        // host, including site subdomains such as www.youtube.com and da.wikipedia.org.
+        let target = URL(string: engine.searchURL(""))?.host(percentEncoded: false)?.lowercased()
+        let arc = target.flatMap { host in Self.all.first { host == $0.host || host.hasSuffix("." + $0.host) } }
         self.init(name: engine.name, host: engine.keyword, url: engine.url, color: arc?.color)
+    }
+
+    /// The hint at the field's end while Tab offers it: "Search YouTube", or Arc's "Ask ChatGPT" (#828).
+    public var hint: String { self == ChatGPTCommandBar.site ? ChatGPTCommandBar.ask : "Search \(name)" }
+    /// The scoped field's placeholder: "Search…", or ChatGPT's "Send a Message…".
+    public var placeholder: String { self == ChatGPTCommandBar.site ? ChatGPTCommandBar.placeholder : L10n.tr("Search…") }
+    /// The scoped row's caption: "Search YouTube"; ChatGPT's row has none.
+    public var rowCaption: String? { self == ChatGPTCommandBar.site ? nil : "Search \(name)" }
+
+    /// Built-in sites can search on another host (Maps on www.google.com). A Chromium keyword
+    /// like "li" isn't necessarily a hostname, so take the origin of its expanded search URL.
+    public var homeURL: String? {
+        if Self.all.contains(self) { return "https://\(host)/" }
+        guard let page = URL(string: searchURL("")), let scheme = page.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", page.host?.isEmpty == false,
+              page.user == nil, page.password == nil else { return nil }
+        return URL(string: "/", relativeTo: page)?.absoluteString
     }
 
     public func searchURL(_ query: String) -> String {
@@ -231,16 +339,58 @@ public struct SiteSearch: Equatable, Sendable {
     /// wins when it is a site search itself. Chromium's keywords come in around Arc's sites: one
     /// typed out in full wins ("goo" for a Google edited to that), one started only after Arc's
     /// sites have had their turn, and from two letters on.
-    public static func match(_ q: String, completion: String?, keywords: [ChromiumSearchEngine] = []) -> SiteSearch? {
+    public static func match(_ q: String, completion: String?, keywords: [ChromiumSearchEngine] = [], sites: [SiteSearch] = all) -> SiteSearch? {
         var t = q.lowercased()
         if t.hasPrefix("www.") { t.removeFirst(4) }
         guard !t.isEmpty, !t.contains(" "), !t.contains("/") else { return nil }
         let offered = keywords.filter(\.takesTab)
         if let exact = offered.first(where: { $0.keyword.lowercased() == t }) { return SiteSearch(exact) }
-        if let completion, let site = all.first(where: { $0.host == completion && $0.host.hasPrefix(t) }) { return site }
-        if let site = all.first(where: { $0.host.hasPrefix(t) }) { return site }
+        if let completion, let site = sites.first(where: { $0.host == completion && $0.host.hasPrefix(t) }) { return site }
+        if let site = sites.first(where: { $0.host.hasPrefix(t) }) { return site }
         guard t.count >= 2 else { return nil }
         return offered.first { $0.keyword.lowercased().hasPrefix(t) }.map(SiteSearch.init)
+    }
+
+    /// Chromium's pref for "Activate keyword shortcuts with: Space or Tab" on chrome://settings/searchEngines; on until
+    /// the user picks Tab alone.
+    public static let spaceTriggersPref = "omnibox.keyword_space_triggering_enabled"
+
+    /// Space typed at the end of a keyword typed out in full scopes the bar to its engine, as Chromium's omnibox
+    /// does (OmniboxEditModel::ShouldAcceptKeywordAfterInsertingSpaceAtEnd): "yt" then Space searches YouTube with
+    /// a `yt` shortcut, "duckduckgo.com" then Space DuckDuckGo (giladgd, #944: Cra took only Tab). Only Chromium's
+    /// keywords that take Tab do, not a keyword only started, and not a pasted space. Backspace then gives back
+    /// the keyword with its space, so the next Space types one (Chromium's ClearKeyword).
+    public static func spaceMatch(before: String, after: String, typed: Bool, keywords: [ChromiumSearchEngine],
+                                  spaceTriggers: Bool) -> SiteSearch? {
+        guard spaceTriggers, typed, after == before + " " else { return nil }
+        var t = before.lowercased()
+        if t.hasPrefix("www.") { t.removeFirst(4) }
+        guard !t.isEmpty, !t.contains(" ") else { return nil }
+        return keywords.first { $0.takesTab && $0.keyword.lowercased() == t }.map(SiteSearch.init)
+    }
+
+    /// Whether typing Space right after `rawQuery` scopes the bar to `site` (#2048). Shares `spaceMatch`'s exact
+    /// rules so the trailing hint advertises Space only when pressing Space actually triggers the offered scope
+    /// (never on a partial prefix, built-in-only site, or the keyword-plus-space left after Backspace).
+    public static func acceptsSpace(for rawQuery: String, site: SiteSearch, keywords: [ChromiumSearchEngine],
+                                    spaceTriggers: Bool) -> Bool {
+        spaceMatch(before: rawQuery, after: rawQuery + " ", typed: true, keywords: keywords, spaceTriggers: spaceTriggers) == site
+    }
+
+    /// Arc ships its keyword shortcuts on Tab alone (#854); Chromium's default is Space or Tab. A loaded profile whose
+    /// Preferences file holds no choice (`preferencesFile`, as Chromium last wrote it) is set to Arc's, so the settings
+    /// page shows Tab and "Space or Tab" picked there is a choice Cra keeps (#944). False once the file has one, while
+    /// the profile hasn't loaded (`livePrefJSON` nil), or when the file can't be read.
+    public static func takesArcSpaceDefault(livePrefJSON: String?, preferencesFile: Data?) -> Bool {
+        guard livePrefJSON != nil, let preferencesFile,
+              let root = (try? JSONSerialization.jsonObject(with: preferencesFile)) as? [String: Any] else { return false }
+        let omnibox = root["omnibox"] as? [String: Any]
+        return omnibox?["keyword_space_triggering_enabled"] == nil && root["omnibox.keyword_space_triggering_enabled"] == nil
+    }
+
+    /// The pref as Chromium hands it over (JSON, nil until the profile has loaded): on unless it says false.
+    public static func spaceTriggers(prefJSON: String?) -> Bool {
+        prefJSON?.trimmingCharacters(in: .whitespacesAndNewlines) != "false"
     }
 
     /// Arc 1.170's list, in its order; colours measured off its pills.

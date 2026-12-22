@@ -46,6 +46,25 @@ struct MemberCardTests {
         #expect(MemberCard.displayName("   ") == "Cra Member")
     }
 
+    /// Discussion #1585: an optional local name for the card. nil (the default, including older files) means
+    /// macOS's name, and it is personal, so it is never in anonymous stats.
+    @Test func aChosenNameIsOptionalAndStaysLocal() throws {
+        #expect(AppSettings().memberName == nil)
+        let older = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        #expect(older.memberName == nil)
+        var settings = AppSettings()
+        settings.memberName = "Ada Lovelace"
+        let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        #expect(saved.memberName == "Ada Lovelace")
+        settings.memberName = nil
+        let cleared = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        #expect(cleared.memberName == nil)
+        #expect(!UsageStats.reportedSettings.contains("memberName"))
+        let card = MemberCard(fullName: settings.memberName ?? "Victor Kildahl", since: Self.day(2026, 10, 25),
+                              now: Self.day(2026, 11, 12), calendar: Self.utc)
+        #expect(card.name == "Victor Kildahl")
+    }
+
     @Test func aMemberFromCrasFirstYearGetsTheEarlyStamp() {
         #expect(MemberCard.stamps(since: Self.day(2026, 10, 25), now: Self.day(2026, 11, 12), calendar: Self.utc) == [.early(year: 2026)])
         #expect(MemberCard.stamps(since: Self.day(2027, 3, 1), now: Self.day(2027, 3, 20), calendar: Self.utc) == [])
@@ -74,8 +93,10 @@ struct MemberCardTests {
         #expect(MemberCard.stamps(since: Self.day(2027, 5, 1), now: Self.day(2027, 1, 1), calendar: Self.utc) == [])
     }
 
-    @Test func theSharedLinkIsTheSiteTaggedAsAShare() {
-        #expect(ShareCra.link == "https://crabrowser.app/?utm_source=cra-app&utm_campaign=share")
+    /// The friend most likely uses Arc too, so the link opens the site's Move from Arc guide (download, import,
+    /// default browser), tagged as a share and nothing else: no id, nothing about the person who sent it.
+    @Test func theSharedLinkIsTheMoveFromArcGuideTaggedAsAShare() {
+        #expect(ShareCra.link == "https://crabrowser.app/move-from-arc?utm_source=cra-app&utm_campaign=share")
         #expect(ShareCra.text.hasPrefix(ShareCra.message))
         #expect(ShareCra.text.hasSuffix(ShareCra.link))
     }

@@ -53,4 +53,24 @@ public enum FolderPeek {
         let wanted = Set(peeked)
         return tabsInside.filter(wanted.contains)
     }
+
+    /// The tabs a closed folder or group keeps in sight (Discussion #1031): its peeked ones (`listed`), and with Settings ▸
+    /// General ▸ "Show loaded tabs in closed folders" on every tab inside it whose page is loaded as well, in sidebar order
+    /// (`tabsInside`, nested folders included). A tab put to sleep goes back inside until it loads again. Off is Arc's:
+    /// only the peeked ones, and `tabsInside` isn't read. The sidebar's rows and the tabs ⌘W hands over to both come from
+    /// here, so a close never skips a row in sight.
+    public static func shown<ID: Hashable>(peeked: [ID], showsLoaded: Bool, isLoaded: (ID) -> Bool, tabsInside: () -> [ID]) -> [ID] {
+        guard showsLoaded else { return peeked }
+        let kept = Set(peeked)
+        return tabsInside().filter { kept.contains($0) || isLoaded($0) }
+    }
+
+    /// What Arc's − on a closed folder ("Close This Folder", #1493) closes with one press: the tabs it keeps in sight
+    /// (`shown`) and every other tab inside it whose page is loaded, in sidebar order (`tabsInside`, nested folders
+    /// included). Arc keeps only the open tab in sight, but its − closes the folder's other open tabs as well (gdHabits'
+    /// recording, 14 Dec 2026), so none of them comes into sight in its place and asks for another press.
+    public static func closedByMinus<ID: Hashable>(inSight: [ID], isLoaded: (ID) -> Bool, tabsInside: [ID]) -> [ID] {
+        let kept = Set(inSight)
+        return tabsInside.filter { kept.contains($0) || isLoaded($0) }
+    }
 }

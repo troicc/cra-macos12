@@ -4,6 +4,11 @@ import Foundation
 /// The rows under the iPhone app's search field: what was typed, pages the phone knows that
 /// match it, then the search engine's completions, four in all (Arc Search's count).
 public enum MobileSuggestions {
+    public struct Place: Equatable {
+        public var prefix: String
+        public var space: String
+    }
+
     public struct Row: Equatable, Identifiable {
         public enum Kind: Equatable {
             /// Searches the default engine for `text`.
@@ -19,13 +24,15 @@ public enum MobileSuggestions {
         /// How many leading characters of `text` the user typed. Arc Search draws them grey in a
         /// completion and leaves the row for the typed text itself all black.
         public var typedPrefixLength: Int
+        public var place: Place?
 
         public var id: String { "\(kind)|\(text)" }
 
-        public init(kind: Kind, text: String, typedPrefixLength: Int = 0) {
+        public init(kind: Kind, text: String, typedPrefixLength: Int = 0, place: Place? = nil) {
             self.kind = kind
             self.text = text
             self.typedPrefixLength = typedPrefixLength
+            self.place = place
         }
     }
 
@@ -34,10 +41,29 @@ public enum MobileSuggestions {
     public struct Site: Equatable {
         public var title: String
         public var url: String
+        public var place: Place?
 
-        public init(title: String, url: String) {
+        public init(title: String, url: String, place: Place? = nil) {
             self.title = title
             self.url = url
+            self.place = place
+        }
+    }
+
+    /// The Mac's tabs that typed search offers (#650): those pinned in each synced Space and its
+    /// Today tabs, newest first, each saying where it lives: "Pinned in <Space>" or "Today in <Space>".
+    /// Arc Search's label for a Today tab was not seen; "Today" is what Cra's sidebar calls them.
+    public static func macSites(in document: SidebarDocument) -> [Site] {
+        MobileSpaces.tabsWithPlace(in: document).enumerated().filter { !$0.element.tab.url.isEmpty }.sorted { left, right in
+            switch (left.element.tab.timeLastActiveAt, right.element.tab.timeLastActiveAt) {
+            case let (a?, b?): return a == b ? left.offset < right.offset : a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            case (nil, nil): return left.offset < right.offset
+            }
+        }.map { _, entry in
+            Site(title: MobileSpaces.tabTitle(item: entry.item, tab: entry.tab), url: entry.tab.url,
+                 place: Place(prefix: entry.pinned ? L10n.tr("Pinned in ") : L10n.tr("Today in "), space: entry.space))
         }
     }
 
@@ -55,8 +81,8 @@ public enum MobileSuggestions {
         guard !query.isEmpty else { return [] }
         let matches = siteMatches(typed: query, in: sites)
         let shown = Array((matches.byHost + matches.byTitle).prefix(min(maxSiteRows, max(0, limit - 1))))
-        let siteRows = shown.map { Row(kind: .site(url: $0.url), text: title(of: $0)) }
-        let typedRow = Row(kind: TypedURL.looksLikeURL(query) ? .address : .search, text: query)
+        let siteRows = shown.map { Row(kind: .site(url: $0.url), text: title(of: $0), place: $0.place) }
+        let typedRow = Row(kind: TypedURL.looksLikeURL(query, filePaths: false) ? .address : .search, text: query)
         let leadsWithSite = !matches.byHost.isEmpty && !siteRows.isEmpty
         var rows = leadsWithSite ? [siteRows[0], typedRow] + siteRows.dropFirst() : [typedRow] + siteRows
         var seen: Set<String> = [query.lowercased()]
@@ -110,11 +136,22 @@ public enum MobileSuggestions {
         text.split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
-    /// One page whatever its scheme, "www.", trailing slash or fragment.
+    /// One page whatever its scheme, "www.", host case, trailing slash, fragment or default port (80 or 443);
+    /// another port is another page. An address that isn't a web page is its own key.
+    public static func pageKey(_ address: String) -> String {
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased(), !host.isEmpty else { return address }
+        return pageKey(url, host: host)
+    }
+
+    /// One page whatever its scheme, "www.", host case, trailing slash, fragment or default port (80 or 443);
+    /// another port is another page.
     private static func pageKey(_ url: URL, host: String) -> String {
         var path = url.path
         while path.hasSuffix("/") { path.removeLast() }
-        return bare(host) + path + (url.query.map { "?" + $0 } ?? "")
+        // Two apps on one machine are two sites.
+        let port = url.port.flatMap { $0 == 80 || $0 == 443 ? nil : $0 }
+        return bare(host) + (port.map { ":\($0)" } ?? "") + path + (url.query.map { "?" + $0 } ?? "")
     }
 
     /// The questions Arc Search 1.49 puts under the empty field after its onboarding (Victor's
@@ -170,7 +207,7 @@ public enum MobileSuggestions {
     public static func destination(forTyped typed: String, engine: MobileSearch, kind: Row.Kind? = nil,
                                    browsesForMe: Bool = false) -> String {
         let query = typed.trimmingCharacters(in: .whitespaces)
-        let isAddress = kind.map { $0 == .address } ?? TypedURL.looksLikeURL(query)
+        let isAddress = kind.map { $0 == .address } ?? TypedURL.looksLikeURL(query, filePaths: false)
         if isAddress { return TypedURL.fromInput(query) }
         return browsesForMe ? MobileBrowseForMe.tabAddress(query: query) : engine.searchURL(query)
     }

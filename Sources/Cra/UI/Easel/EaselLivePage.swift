@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 import ImageIO
 
 /// A capture shown live (Arc's WebCardState.live: "See an up-to-date, interactive view of whatever
@@ -22,12 +22,21 @@ final class EaselLivePage {
 
     /// How often the card is redrawn from the page.
     static let interval: TimeInterval = 1
+    /// Live pages made this session, for cra://debug?easelLives=.
+    private(set) static var made = 0
+    /// The live pages now open: windowless, but clicked by the user through their cards (AppLinkPrompt).
+    private static let live = NSHashTable<CraBrowser>.weakObjects()
+    static func isLive(_ browser: CraBrowser) -> Bool { live.contains(browser) }
+    /// One live page now open, for cra://debug?easelLiveEval=.
+    static var anyLive: CraBrowser? { live.allObjects.first }
     static let giveUp: TimeInterval = 30
 
     init?(capture: Easel.Capture, profilePath: String?) {
         guard capture.canGoLive, Easel.webAddress(capture.url) != nil else { return nil }
         self.capture = capture
         browser = CraBrowser(agentURL: capture.url, profilePath: profilePath)
+        Self.made += 1
+        if let browser { Self.live.add(browser) }
         browser?.setAudioMuted(true)
         let t = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
         RunLoop.main.add(t, forMode: .common)
@@ -73,7 +82,7 @@ final class EaselLivePage {
         let s = capture.scroll ?? Easel.Point(0, 0)
         let clip: [String: Any] = ["x": s.x + area.x, "y": s.y + area.y, "width": area.width, "height": area.height, "scale": 1]
         let previous = last
-        b.sendDevToolsMethod("Page.captureScreenshot", params: Self.json(["format": "png", "optimizeForSpeed": true, "clip": clip])) { [weak self] result, _ in
+        b.captureScreenshot(params: Self.json(["format": "png", "optimizeForSpeed": true, "clip": clip])) { [weak self] result, _ in
             // Decoding a page-sized PNG takes tens of milliseconds: off the main thread, and only
             // when the page looks different from last time.
             Self.decoder.async {

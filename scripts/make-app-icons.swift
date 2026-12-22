@@ -1,12 +1,18 @@
 // Renders the alternate app icons in Settings ▸ General ▸ App Icon from the brand marks
 // (brand/*.svg) into resources/app-icons/<id>.png, 512 px (Dock tiles top out at 128 pt), on Apple's icon grid:
-// the tile is 824 of 1024 px, centred, the size the Dock gives the edge-to-edge AppIcon.icns.
+// the tile is 824 of 1024 px, centred, with a transparent margin round it.
 // segments.png is only the picker's preview of the bundled icon.
+// On macOS 26 the picker shows segments-glass.png instead, the Icon Composer icon: scripts/render-app-icon-preview.sh.
+// With --icns it renders segments the same way at 1024 px into resources/AppIcon.icns, the icon the app is
+// bundled with. On the grid, macOS can draw it in the Dark, Clear and Tinted icon styles; an icon that fills its
+// canvas edge to edge is drawn as it is in every style (#739).
+//   swift scripts/make-app-icons.swift --icns
 // WebKit draws them so the ribbons' multiply blending survives (see brand/README.md).
 //   swift scripts/make-app-icons.swift
-// With --ios it renders the same four for the iPhone app instead: 1024 px, square and opaque
-// (iOS cuts the corners itself), into iOS/Cra/Resources/Assets.xcassets as the app icon, its
-// alternates, and the pictures the in-app icon picker shows.
+// With --ios it renders Midnight, Mono and Violet for the iPhone app instead: 1024 px, square and opaque,
+// into iOS/Cra/Resources/Assets.xcassets as the pictures the in-app icon picker shows. The icons themselves
+// are Icon Composer icons (GitHub #952, #1399), kept by scripts/render-app-icon-preview.sh, which also
+// pictures Segments.
 //   swift scripts/make-app-icons.swift --ios
 import AppKit
 import WebKit
@@ -36,20 +42,46 @@ let icons: [String: String] = [
         .replacingOccurrences(of: sand, with: ##"<stop offset="0" stop-color="#2c2e36"/><stop offset="1" stop-color="#16171b"/>"##)
         .replacingOccurrences(of: "mix-blend-mode:multiply", with: "mix-blend-mode:normal"),
     // The shadow follows the 12-wide ribbons here, not the 19-wide white edge.
-    "mono": ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a84f8"/><stop offset="1" stop-color="#2f58d8"/></linearGradient></defs><rect width="64" height="64" rx="14.3" fill="url(#t)"/><g transform="translate(3.84 3.84) scale(0.88)">"##
+    "mono": ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><defs><linearGradient id="t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5a84f8"/><stop offset="1" stop-color="#2f58d8"/></linearGradient></defs><rect width="64" height="64" rx="14.3" fill="url(#t)"/><g transform="translate(5.79 3.84) scale(0.88)">"##
         + shadow.replacingOccurrences(of: #"stroke-width="19""#, with: #"stroke-width="12""#) + monoRibbons + "</g></svg>",
     // Arc's flat #100146 tile, with the edge in the #220a7e of the rim round Arc's mark. The
     // ribbons are isolated, so multiply darkens only where they overlap; against the dark
     // edge it would turn them almost black.
-    "violet": ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect width="64" height="64" rx="14.3" fill="#100146"/><g transform="translate(3.84 3.84) scale(0.88)">"##
+    "violet": ##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect width="64" height="64" rx="14.3" fill="#100146"/><g transform="translate(5.79 3.84) scale(0.88)">"##
         + shadow + edge.replacingOccurrences(of: ##"stroke="#fff""##, with: ##"stroke="#220a7e""##)
         + #"<g style="isolation:isolate">"# + violetRibbons + "</g></g></svg>",
 ]
 
 let forIOS = CommandLine.arguments.contains("--ios")
+let forICNS = CommandLine.arguments.contains("--icns")
 let iosCatalog = root.appendingPathComponent("iOS/Cra/Resources/Assets.xcassets")
 /// The iOS icon set each id is: the app's own icon, and its alternates by name.
-let iosIconNames = ["segments": "AppIcon", "midnight": "AppIcon-Midnight", "mono": "AppIcon-Mono", "violet": "AppIcon-Violet"]
+let iosIconNames = ["midnight": "AppIcon-Midnight", "mono": "AppIcon-Mono", "violet": "AppIcon-Violet"]
+
+/// resources/AppIcon.icns from the 1024 px rendering: every size of the icon set, drawn down from it.
+func writeICNS(_ cg: CGImage) {
+    let set = FileManager.default.temporaryDirectory.appendingPathComponent("AppIcon-\(UUID().uuidString).iconset")
+    try! FileManager.default.createDirectory(at: set, withIntermediateDirectories: true)
+    let sizes = [("icon_16x16", 16), ("icon_16x16@2x", 32), ("icon_32x32", 32), ("icon_32x32@2x", 64), ("icon_128x128", 128),
+                 ("icon_128x128@2x", 256), ("icon_256x256", 256), ("icon_256x256@2x", 512), ("icon_512x512", 512), ("icon_512x512@2x", 1024)]
+    for (name, px) in sizes {
+        let context = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.interpolationQuality = .high
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: px, height: px))
+        try! NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
+            .write(to: set.appendingPathComponent("\(name).png"))
+    }
+    let out = root.appendingPathComponent("resources/AppIcon.icns")
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+    task.arguments = ["-c", "icns", set.path, "-o", out.path]
+    try! task.run()
+    task.waitUntilExit()
+    precondition(task.terminationStatus == 0, "iconutil failed")
+    try? FileManager.default.removeItem(at: set)
+    print("wrote \(out.path)")
+}
 
 func writeIOS(_ id: String, _ cg: CGImage) {
     // Redrawn without an alpha channel: App Store Connect refuses an icon that has one.
@@ -58,23 +90,21 @@ func writeIOS(_ id: String, _ cg: CGImage) {
     context.draw(cg, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
     let png = NSBitmapImageRep(cgImage: context.makeImage()!).representation(using: .png, properties: [:])!
     let name = iosIconNames[id]!
-    let iconSet = iosCatalog.appendingPathComponent("\(name).appiconset")
     let preview = iosCatalog.appendingPathComponent("\(name)-Preview.imageset")
-    for folder in [iconSet, preview] { try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-    try! png.write(to: iconSet.appendingPathComponent("AppIcon.png"))
+    try! FileManager.default.createDirectory(at: preview, withIntermediateDirectories: true)
     try! png.write(to: preview.appendingPathComponent("icon.png"))
     let info = #"  "info" : { "author" : "xcode", "version" : 1 }"#
-    try! "{\n  \"images\" : [ { \"filename\" : \"AppIcon.png\", \"idiom\" : \"universal\", \"platform\" : \"ios\", \"size\" : \"1024x1024\" } ],\n\(info)\n}\n"
-        .write(to: iconSet.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
     try! "{\n  \"images\" : [ { \"filename\" : \"icon.png\", \"idiom\" : \"universal\" } ],\n\(info)\n}\n"
         .write(to: preview.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
-    print("wrote \(iconSet.path) and its preview")
+    print("wrote \(preview.path)")
 }
 
 final class Renderer: NSObject, WKNavigationDelegate {
     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 256, height: 256))
     var queue: [(String, String)]
-    init(_ icons: [String: String]) { queue = icons.sorted { $0.key < $1.key } }
+    init(_ icons: [String: String]) {
+        queue = icons.filter { forICNS ? $0.key == "segments" : !forIOS || iosIconNames[$0.key] != nil }.sorted { $0.key < $1.key }
+    }
 
     func next() {
         guard let (_, svg) = queue.first else { exit(0) }
@@ -93,13 +123,17 @@ final class Renderer: NSObject, WKNavigationDelegate {
         let (id, _) = queue.removeFirst()
         // 512 px on any display: 256 pt at 2x, or rendered at 512 pt where the window is 1x.
         let config = WKSnapshotConfiguration()
-        config.snapshotWidth = NSNumber(value: (forIOS ? 1024 : 512) / Double(webView.window?.backingScaleFactor ?? 2))
+        config.snapshotWidth = NSNumber(value: (forIOS || forICNS ? 1024 : 512) / Double(webView.window?.backingScaleFactor ?? 2))
         webView.takeSnapshot(with: config) { image, error in
             guard let image, let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
                 fatalError("\(id): \(error?.localizedDescription ?? "no image")")
             }
             if forIOS {
                 writeIOS(id, cg)
+                return self.next()
+            }
+            if forICNS {
+                writeICNS(cg)
                 return self.next()
             }
             let rep = NSBitmapImageRep(cgImage: cg)

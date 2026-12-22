@@ -9,7 +9,7 @@ struct FaviconView: View {
     var size: CGFloat = CraMetrics.favicon
     /// Whether the icon sits on a dark fill; defaults to the sidebar's.
     var onDark: Bool?
-    @Environment(\.compatFavicons) private var favicons
+    @Environment(FaviconCache.self) private var favicons
 
     var body: some View { WithPerceptionTracking {
         if let img = favicons.image(forKey: key) {

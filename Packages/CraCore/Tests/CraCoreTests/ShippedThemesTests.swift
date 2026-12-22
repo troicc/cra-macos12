@@ -8,7 +8,7 @@ import Testing
 struct ShippedThemesTests {
     /// A new space starts on one of Arc's Brand colours, alone on the pad, on Auto (#170: Edit
     /// Space no longer starts every theme with two colours). Index 3 is the CloudDev red.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/170"), arguments: 0..<9)
+    @Test(.bug("https://github.com/crabrowser/cra/issues/170"), arguments: 0..<9)
     func newSpaceStartsOnOneBrandColour(index: Int) {
         let theme = SpaceColorPresets.newSpaceTheme(index: index)
         #expect(theme.key == [SpaceColorPresets.brand[index]])
@@ -19,7 +19,7 @@ struct ShippedThemesTests {
 
     /// One colour picked in Light is saved as a solid theme, the same shape an Arc `single`
     /// (`blendedSingleColor`) import has: the colour twice, flat, as its own accent (#170).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/170"),
+    @Test(.bug("https://github.com/crabrowser/cra/issues/170"),
           arguments: SpaceColorPresets.pages.flatMap(\.swatches).filter { $0.count == 1 })
     func oneColourIsSavedLikeAnArcSingleImport(swatch: [String]) {
         let hex = swatch[0]
@@ -35,7 +35,7 @@ struct ShippedThemesTests {
     /// (#152). For the reporter's CloudDev space (#F25E6B) they land within 4/255 of the token
     /// table Arc stores for it (fill 55,0,10, title 244,217,222, profile pill 241,204,211), which
     /// ThemeTonesTests checks from Arc's own shadedDark; here it comes from the theme alone.
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/152"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/152"))
     func cloudDevTipTakesArcsTones() {
         let cloudDev = SpaceColorPresets.newSpaceTheme(index: 3).resolved(systemDark: false)
         let tones = TooltipTones(theme: cloudDev)
@@ -52,7 +52,7 @@ struct ShippedThemesTests {
 
     /// Settings ▸ Tabs ▸ "Pages fill the window edge to edge" is off unless chosen, also in a
     /// settings.json from before it existed, and survives a save (#24).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/24"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/24"))
     func edgeToEdgeIsOffUnlessChosen() throws {
         #expect(!AppSettings().edgeToEdgeContent)
         let decode = { (json: String) in try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8)) }
@@ -61,5 +61,21 @@ struct ShippedThemesTests {
         var settings = AppSettings()
         settings.edgeToEdgeContent = true
         #expect(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)).edgeToEdgeContent)
+    }
+
+    /// The tab switcher's selected card and the developer bar take their colour from the half macOS shows: on a dark
+    /// Mac a fresh install's first space (Auto, Sky over Graphite) gave Sky's pale blue, so ⌃Tab's card was a strong
+    /// blue under a Graphite sidebar (tab-switcher-split's snapshot, 12 Dec 2026).
+    @Test func accentsComeFromTheHalfMacOSShows() {
+        let first = SpaceTheme.firstSpace
+        #expect(first.accentSource(systemDark: true) == "#1E1F24", "Graphite while macOS is dark")
+        #expect(first.accentSource(systemDark: false) == "#DCEBFF", "Sky while it is light")
+        var accented = SpaceTheme(light: SpaceTheme(colors: ["#FFFFFF"], intensity: 1, noise: 0, appearance: "light", accent: "#FF0000"),
+                                  dark: SpaceTheme(colors: ["#000000"], intensity: 1, noise: 0, appearance: "dark", accent: "#00FF00"))
+        #expect(accented.accentSource(systemDark: true) == "#00FF00" && accented.accentSource(systemDark: false) == "#FF0000")
+        accented.dark = nil
+        #expect(accented.accentSource(systemDark: true) == "#FF0000", "one set of colours keeps its accent on both sides")
+        let light = SpaceTheme(colors: ["#123456", "#FFFFFF"], intensity: 1, noise: 0, appearance: "light")
+        #expect(light.accentSource(systemDark: true) == "#123456", "a Light theme as it is")
     }
 }

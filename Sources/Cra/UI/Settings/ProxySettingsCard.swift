@@ -1,5 +1,5 @@
 import AppKit
-import CraCEF
+import CraEngine
 import Perception
 import SwiftUI
 
@@ -17,7 +17,7 @@ struct ProxySettingsCard: View {
     private enum Choice: Hashable { case system, direct, server, other }
 
     var body: some View { WithPerceptionTracking {
-        let loaded = CraCEFRuntime.loadState(ofProfile: profilePath) == 2
+        let loaded = CraEngineRuntime.loadState(ofProfile: profilePath) == 2
         let current = privacy.proxy(profilePath: profilePath)
         VStack(alignment: .leading, spacing: 0) {
             SettingsCard {

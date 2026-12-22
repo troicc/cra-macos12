@@ -17,9 +17,17 @@ import CraCore
 /// The card sits in a borderless child panel of the page's window, so it shows over a page that
 /// lives in a window of its own too, and it follows the page when the window or the page moves.
 @MainActor
-final class PermissionPopover: NSObject {
+final class PermissionPopover: NSObject, NSPopoverDelegate {
     let title: String
     let actions: DialogActions
+    /// Arc's question and badge symbol for the popover from the site controls (#943).
+    private let question: String?
+    private let symbol: String
+    private var popover: NSPopover?
+    private(set) var prompt: PermissionPromptView?
+    private var anchor = NSRect.zero
+    /// Runs once the prompt is down, whichever way (#943: the sidebar field lets go of its buttons).
+    var onEnd: (() -> Void)?
     private var completion: ((NSApplication.ModalResponse) -> Void)?
     private var panel: NSPanel?
     private weak var page: NSView?
@@ -32,12 +40,48 @@ final class PermissionPopover: NSObject {
     /// Room around the card for its shadow.
     private static let margin: CGFloat = 24
 
-    /// The cards up, for scenarios and for ordering the window's child panels.
-    private static let showing = NSHashTable<PermissionPopover>.weakObjects()
+    /// The cards up, for scenarios and for ordering the window's child panels. Held, so that whatever becomes of who
+    /// asked, a card on screen has someone behind its buttons: held weakly, one left up answered no click.
+    private static var showing: [PermissionPopover] = []
 
-    init(title: String, actions: [DialogAction]) {
+    init(title: String, actions: [DialogAction], question: String? = nil, symbol: String = "hand.raised.fill") {
         self.title = title
         self.actions = DialogActions(actions)
+        self.question = question
+        self.symbol = symbol
+    }
+
+    /// Arc 1.174 in a browser window (#943): the prompt hangs from the address field's site controls (`anchor`, on
+    /// screen), in AppKit's popover with its arrow, and leaves the window key; the card stays for a page without
+    /// them (a Little Window, a hidden sidebar). `completion` as for the card.
+    func present(from anchor: NSRect, in window: NSWindow, completion: @escaping (NSApplication.ModalResponse) -> Void) {
+        guard let content = window.contentView else { completion(.abort); return }
+        self.completion = completion
+        self.anchor = anchor
+        let view = PermissionPromptView(question: question ?? title, symbol: symbol, actions: actions.buttons) { [weak self] index in
+            self?.finish(index)
+        }
+        prompt = view
+        let controller = NSViewController()
+        controller.view = view
+        let p = NSPopover()
+        p.contentViewController = controller
+        p.contentSize = view.fittingSize
+        p.behavior = .applicationDefined
+        p.delegate = self
+        popover = p
+        page = content
+        let rect = content.convert(window.convertFromScreen(anchor), from: nil)
+        p.show(relativeTo: rect, of: content, preferredEdge: content.isFlipped ? .maxY : .minY)
+        Self.showing.append(self)
+        // The card's line too: what was asked, whichever way (scenarios and web-features read it).
+        CraLog.note("permission card: \(title)")
+        CraLog.note("permission popover: \(question ?? title)")
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        // AppKit took it down (its window closed): unanswered.
+        if popover != nil { end(.abort) }
     }
 
     var isUp: Bool { completion != nil }
@@ -52,7 +96,7 @@ final class PermissionPopover: NSObject {
         pageRect = rect
         let card = PermissionCardView(title: title, actions: actions.buttons) { [weak self] index in self?.finish(index) }
         self.card = card
-        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let p = PermissionCardPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
@@ -68,7 +112,7 @@ final class PermissionPopover: NSObject {
         place()
         window.addChildWindow(p, ordered: .above)
         p.orderFront(nil)
-        Self.showing.add(self)
+        Self.showing.append(self)
         // The page moves with the sidebar, a split's divider and the window's own size.
         view.postsFrameChangedNotifications = true
         let center = NotificationCenter.default
@@ -96,7 +140,15 @@ final class PermissionPopover: NSObject {
     private func end(_ response: NSApplication.ModalResponse) {
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers = []
-        Self.showing.remove(self)
+        Self.showing.removeAll { $0 === self }
+        let ended = onEnd
+        onEnd = nil
+        ended?()
+        if let p = popover {
+            popover = nil
+            p.delegate = nil
+            p.close()
+        }
         if let panel {
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
@@ -107,7 +159,8 @@ final class PermissionPopover: NSObject {
         done?(response)
     }
 
-    private func follow() {
+    /// Back over its page's corner, wherever the page is now.
+    func follow() {
         guard let page else { return }
         pageRect = page.bounds
         place()
@@ -126,15 +179,30 @@ final class PermissionPopover: NSObject {
 
     /// The window's cards, to keep above its page windows (MainWindowController.raiseOverlayPanels).
     static func panels(over window: NSWindow) -> [NSWindow] {
-        showing.allObjects.compactMap(\.panel).filter { $0.parent === window && $0.isVisible }
+        showing.compactMap(\.panel).filter { $0.parent === window && $0.isVisible }
     }
+
+    /// How many cards are on screen, whoever still knows of them: a card whose Peek had gone stayed up with nobody
+    /// behind its buttons, and `debug` said "none".
+    static var panelsShown: Int { NSApp.windows.filter { $0 is PermissionCardPanel && $0.isVisible && $0.alphaValue > 0 }.count }
 
     /// `cra://debug?permissionCard[=<button>]`: the card up (its question, size and where it sits
     /// on its page), after pressing the named button when one is given.
     static func debug(press button: String?) -> String {
-        guard let up = showing.allObjects.first, let card = up.card, let page = up.page, let panel = up.panel else {
-            return "permission card: none"
+        guard let up = showing.first else { return "permission card: none" }
+        if let popover = up.popover, let prompt = up.prompt {
+            // Where it hangs: its arrow's side and how far its middle is from the site controls' middle.
+            let frame = prompt.window.map { $0.convertToScreen(prompt.convert(prompt.bounds, to: nil)) } ?? .zero
+            let side = frame.maxY <= up.anchor.minY + 1 ? "under" : "beside"
+            let line = "permission card: popover: \(up.question ?? up.title) (\(Int(prompt.frame.width))x\(Int(prompt.frame.height)) "
+                + "\(side) the site controls, \(Int(abs(frame.midX - up.anchor.midX))) pt off their middle; "
+                + "key window \(NSApp.keyWindow === prompt.window ? "the popover" : "unchanged"); shown \(popover.isShown ? 1 : 0))"
+            guard let button else { return line }
+            guard let i = up.actions.buttons.firstIndex(where: { $0.title == button }) else { return line + "; no button \(button)" }
+            up.finish(i)
+            return line + "; pressed \(button)"
         }
+        guard let card = up.card, let page = up.page, let panel = up.panel else { return "permission card: none" }
         let pageOnScreen = page.window.map { $0.convertToScreen(page.convert(page.bounds, to: nil)) } ?? .zero
         let cardOnScreen = panel.convertToScreen(card.frame)
         let at = "\(Int(cardOnScreen.minX - pageOnScreen.minX)),\(Int(pageOnScreen.maxY - cardOnScreen.maxY))"
@@ -186,7 +254,7 @@ final class PermissionCardView: NSView {
 
         // Arc's words, the lock drawn inline as the toolbar's and the Site Control Center's.
         let font = NSFont.systemFont(ofSize: 11, weight: .medium)
-        let text = NSMutableAttributedString(string: "Click the ", attributes: [.font: font, .foregroundColor: NSColor.white])
+        let text = NSMutableAttributedString(string: L10n.tr("Click the "), attributes: [.font: font, .foregroundColor: NSColor.white])
         if let lock = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "lock")?
             .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold)) {
             let attachment = NSTextAttachment()
@@ -194,7 +262,7 @@ final class PermissionCardView: NSView {
             attachment.bounds = NSRect(x: 0, y: -0.5, width: lock.size.width, height: lock.size.height)
             text.append(NSAttributedString(attachment: attachment))
         }
-        text.append(NSAttributedString(string: " to change this any time", attributes: [.font: font, .foregroundColor: NSColor.white]))
+        text.append(NSAttributedString(string: L10n.tr(" to change this any time"), attributes: [.font: font, .foregroundColor: NSColor.white]))
         hint.attributedStringValue = text
 
         // Arc: the cancel button first, then the one that allows.
@@ -320,4 +388,12 @@ final class PermissionCardButton: NSView {
         pressed = false
         if bounds.contains(convert(event.locationInWindow, from: nil)) { action() }
     }
+}
+
+/// The card's panel reaches its margin above the card, so on a page right under the menu bar it crosses
+/// it, and AppKit moved it down below it: the card sat 2 pt lower than 12 pt from the page's top on a
+/// built-in display with a notch (the web-features gate's `permission-card` and `page-permission-prompts`
+/// failed there and on GitHub's VM). Its frame is left as asked, as `SplashPanel`'s and the sidebar's are.
+private final class PermissionCardPanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }

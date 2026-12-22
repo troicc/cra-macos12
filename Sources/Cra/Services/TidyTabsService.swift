@@ -11,17 +11,6 @@ import FoundationModels
 /// doesn't show at all. What the answer does to the sidebar is TidyTabs (CraCore) and the store.
 @MainActor @Perceptible
 final class TidyTabsService {
-    static let shared: TidyTabsService = {
-        let service = TidyTabsService()
-        service.activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak service] _ in
-            MainActor.assumeIsolated { service?.refresh() }
-        }
-        return service
-    }()
-
-    /// Where Apple Intelligence stands on this Mac, as Settings explains it (CraCore decides).
-    typealias Status = AppleIntelligenceStatus
-
     /// Read again when Cra comes to the front and while Settings shows it, so turning Apple
     /// Intelligence on in System Settings shows the button without a relaunch.
     private(set) var status: Status = .needsNewerMacOS {
@@ -31,29 +20,21 @@ final class TidyTabsService {
             }
         }
     }
-    var modelAvailable: Bool { status == .available }
-    /// Re-read where it matters (a download's rename, an Ask request and its answer), even before the
-    /// cached status refreshes.
-    var currentModelAvailable: Bool { Self.currentStatus() == .available }
+
     @PerceptionIgnored var downloadsUnavailable: () -> Void = {}
+
     @PerceptionIgnored var previewsUnavailable: () -> Void = {}
+
     @PerceptionIgnored var titlesUnavailable: () -> Void = {}
 
-    typealias Generate = @MainActor (TidyTabs.Request) async throws -> TidyTabsModel.Answer
-    private struct Key: Hashable { let store: ObjectIdentifier; let space: UUID }
-    private struct Run {
-        let token = UUID()
-        weak var store: SidebarStore?
-        let today: UUID
-        let started: Date
-        var task: Task<Void, Never>?
-        var delay: ScheduledWork?
-    }
-    /// A failure keeps the request it sent: Arc hides Tidy after any run, even one that grouped nothing.
-    private enum Outcome { case success(TidyTabsModel.Answer), failure(TidyTabs.Request) }
+    @PerceptionIgnored var notifyMeUnavailable: () -> Void = {}
+
     @PerceptionIgnored private let generate: Generate
+
     @PerceptionIgnored private let availability: (@MainActor () -> Bool)?
+
     @PerceptionIgnored private var runs: [Key: Run] = [:]
+
     @PerceptionIgnored private var activation: NSObjectProtocol?
 
     init(generate: Generate? = nil, modelAvailable: (@MainActor () -> Bool)? = nil) {
@@ -73,11 +54,46 @@ final class TidyTabsService {
             }
         }
     }
+}
+
+extension TidyTabsService {
+    static let shared: TidyTabsService = {
+        let service = TidyTabsService()
+        service.activation = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak service] _ in
+            MainActor.assumeIsolated { service?.refresh() }
+        }
+        return service
+    }()
+
+    /// Where Apple Intelligence stands on this Mac, as Settings explains it (CraCore decides).
+    typealias Status = AppleIntelligenceStatus
+
+    var modelAvailable: Bool { status == .available }
+
+    /// Re-read where it matters (a download's rename, an Ask request and its answer), even before the
+    /// cached status refreshes.
+    var currentModelAvailable: Bool { Self.currentStatus() == .available }
+
+    typealias Generate = @MainActor (TidyTabs.Request) async throws -> TidyTabsModel.Answer
+
+    private struct Key: Hashable { let store: ObjectIdentifier; let space: UUID }
+
+    private struct Run {
+        let token = UUID()
+        weak var store: SidebarStore?
+        let today: UUID
+        let started: Date
+        var task: Task<Void, Never>?
+        var delay: ScheduledWork?
+    }
+
+    /// A failure keeps the request it sent: Arc hides Tidy after any run, even one that grouped nothing.
+    private enum Outcome { case success(TidyTabsModel.Answer), failure(TidyTabs.Request) }
 
     func refresh() {
         let now = Self.currentStatus()
         // Invalidate synchronously even if the unavailable status was already cached.
-        if now != .available { cancelAll(); downloadsUnavailable(); previewsUnavailable(); titlesUnavailable() }
+        if now != .available { cancelAll(); downloadsUnavailable(); previewsUnavailable(); titlesUnavailable(); notifyMeUnavailable() }
         if now != status { status = now }
         else if now != .available {
             // A repeated unavailable refresh must invalidate work even when the UI cache did not change.
@@ -216,8 +232,12 @@ final class TidyTabsService {
         switch outcome {
         case .success(let answer):
             // The adapter may have reduced this request: consume its actual fitted mapping only.
-            store.applyTidy(answer.request.plan(answer.proposals), tabIDs: answer.request.tabIDs, in: key.space)
-            CraLog.note("Tidy Tabs: completed \(answer.request.tabs.count) tabs, \(answer.proposals.count) proposed groups")
+            let plan = answer.request.plan(answer.proposals)
+            store.applyTidy(plan, tabIDs: answer.request.tabIDs, in: key.space)
+            // What the run did: proposals are one per tab since the per-tab answer, so their count said nothing (#594).
+            let names = TidyTabs.distinctNames(answer.proposals)
+            CraLog.note("Tidy Tabs: completed \(answer.request.tabs.count) tabs, \(names) proposed groups, "
+                + "\(plan.newGroups.count) new, \(plan.joins.values.reduce(0) { $0 + $1.count }) joined")
         case .failure(let request):
             store.markTidied(key.space, tabIDs: request.tabIDs)
         }

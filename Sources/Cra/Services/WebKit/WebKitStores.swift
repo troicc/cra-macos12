@@ -30,7 +30,40 @@ enum WebKitStores {
         return s
     }
 
-    /// The last incognito window closed (CraCEFRuntime.endIncognitoSession): the next incognito
+    /// Cookies copied in from the same profile's Chromium (a page moving here for a protected
+    /// video, signed in): into that profile's store, or the incognito session's throwaway one.
+    static func add(_ cookies: [HTTPCookie], profilePath: String?, incognito isIncognito: Bool, done: @escaping @MainActor () -> Void) {
+        guard !cookies.isEmpty else { return done() }
+        let cookieStore = store(profilePath: isIncognito ? nil : profilePath, incognito: isIncognito).httpCookieStore
+        var left = cookies.count
+        for cookie in cookies {
+            cookieStore.setCookie(cookie) {
+                MainActor.assumeIsolated {
+                    left -= 1
+                    if left == 0 { done() }
+                }
+            }
+        }
+    }
+
+    /// Chrome's Delete browsing data in a tab of this folder (a profile's or a container's, #1753): the same from its
+    /// WebKit store. Site data is everything WebKit keeps for a site but its caches.
+    static func clear(_ clear: BrowsingDataClear.WebKitClear, profilePath: String?, done: (@MainActor () -> Void)? = nil) {
+        let all = WKWebsiteDataStore.allWebsiteDataTypes()
+        let caches: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+        var types: Set<String> = []
+        if clear.kinds.contains(.siteData) { types.formUnion(all.subtracting(caches)) }
+        if clear.kinds.contains(.cache) { types.formUnion(all.intersection(caches)) }
+        let key = profileKey(profilePath)
+        store(profilePath: profilePath, incognito: false).removeData(ofTypes: types, modifiedSince: clear.since) {
+            MainActor.assumeIsolated {
+                CraLog.note("webkit data cleared: \(key) \(clear.kinds.contains(.siteData) ? "site data" : "")\(clear.kinds.count == 2 ? " and " : "")\(clear.kinds.contains(.cache) ? "cache" : "")")
+                done?()
+            }
+        }
+    }
+
+    /// The last incognito window closed (CraEngineRuntime.endIncognitoSession): the next incognito
     /// page starts with nothing.
     static func endIncognitoSession() { incognito = nil }
 

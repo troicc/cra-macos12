@@ -11,6 +11,9 @@ public enum MobileSpaces {
             case folder(open: Bool)
             /// The line between the pinned part and Today.
             case todayHeader
+            /// "New Tab", after the pinned part: a search whose page is pinned to the Space (Reddit, u/VonkOne
+            /// 14 Dec 2026, not in Arc Search).
+            case newTab
         }
 
         public var id: UUID
@@ -18,6 +21,8 @@ public enum MobileSpaces {
         public var title: String
         /// How deep inside folders the row sits.
         public var depth: Int
+        /// A folder's icon and glyph colour, as the Mac draws them (#1446).
+        public var folder: FolderLook? = nil
     }
 
     public struct SpaceView: Equatable, Identifiable {
@@ -26,16 +31,51 @@ public enum MobileSpaces {
         /// The Space's emoji, or empty when it uses a symbol.
         public var emoji: String
         public var symbol: String?
+        /// A picture the user gave as the Space's icon (PNG), shown instead of `emoji` and `symbol`.
+        public var iconImage: Data? = nil
+        /// Drawn as a template in the sheet's ink, as the Mac draws a tinted picture (`Space.iconImageTinted`).
+        public var iconImageTinted = false
         /// The theme's colours as "#RRGGBB".
         public var colors: [String]
         public var rows: [Row]
+        /// The Space's theme, which the light sheet draws as the Mac's sidebar shows it (#1446).
+        public var theme: SpaceTheme
+    }
+
+    static func tabTitle(item: SidebarItem, tab: TabData) -> String {
+        item.title ?? (tab.savedTitle.isEmpty ? (URL(string: tab.url)?.host ?? tab.url) : tab.savedTitle)
+    }
+
+    /// Every tab the Spaces view can show, inside folders and splits too: each Space's pinned
+    /// tabs, then its Today tabs. Favorites and blank-window spaces are left out, as in `spaces`.
+    static func tabs(in document: SidebarDocument) -> [(SidebarItem, TabData)] {
+        tabsWithPlace(in: document).map { ($0.item, $0.tab) }
+    }
+
+    static func tabsWithPlace(in document: SidebarDocument) -> [(item: SidebarItem, tab: TabData, space: String, pinned: Bool)] {
+        let items = Dictionary(document.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        // The file comes from another device: a folder inside itself must not loop.
+        func tabs(under parent: UUID, depth: Int) -> [(SidebarItem, TabData)] {
+            guard depth < 32, let container = items[parent] else { return [] }
+            return container.children.flatMap { id -> [(SidebarItem, TabData)] in
+                guard let item = items[id] else { return [] }
+                if case .tab(let tab) = item.data { return [(item, tab)] }
+                return tabs(under: id, depth: depth + 1)
+            }
+        }
+        return document.spaces.filter { $0.standaloneWindowID == nil }.flatMap { space in
+            tabs(under: space.pinnedContainerID, depth: 0).map { ($0.0, $0.1, space.title, true) }
+                + tabs(under: space.todayContainerID, depth: 0).map { ($0.0, $0.1, space.title, false) }
+        }
     }
 
     /// Every Space in the Mac's order, with its pinned tabs and folders, then its Today tabs, as
     /// Arc Search lists them: favorites left out, folders shut unless listed in `openFolders`
     /// (the sidebar keeps no open state; Arc Search opens one on a tap). Blank-window spaces are
-    /// left out.
-    public static func spaces(in document: SidebarDocument, openFolders: Set<UUID> = []) -> [SpaceView] {
+    /// left out. Each folder carries its icon as the Mac draws it, by the Mac's "More folder icons" (#1446).
+    /// `newTab`: a New Tab row after each Space's pinned rows, before Today.
+    public static func spaces(in document: SidebarDocument, openFolders: Set<UUID> = [], moreFolderIcons: Bool = true,
+                              newTab: Bool = false) -> [SpaceView] {
         let items = Dictionary(document.items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let byID = Dictionary(document.spaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = document.spaceOrder.compactMap { byID[$0] } + document.spaces.filter { !document.spaceOrder.contains($0.id) }
@@ -46,11 +86,12 @@ public enum MobileSpaces {
                 guard let item = items[id] else { return [] }
                 switch item.data {
                 case .tab(let tab):
-                    let title = item.title ?? (tab.savedTitle.isEmpty ? (URL(string: tab.url)?.host ?? tab.url) : tab.savedTitle)
+                    let title = tabTitle(item: item, tab: tab)
                     return [Row(id: id, kind: .tab(url: tab.url), title: title, depth: depth)]
                 case .folder:
                     let open = openFolders.contains(id)
-                    let folder = Row(id: id, kind: .folder(open: open), title: item.title ?? "Folder", depth: depth)
+                    let folder = Row(id: id, kind: .folder(open: open), title: item.title ?? L10n.tr("Folder"), depth: depth,
+                                     folder: folderLook(item, moreFolderIcons: moreFolderIcons))
                     return [folder] + (open ? rows(under: id, depth: depth + 1) : [])
                 case .split, .container:
                     // A split's tabs are its children: listed one by one.
@@ -62,9 +103,11 @@ public enum MobileSpaces {
         return ordered.filter { $0.standaloneWindowID == nil }.map { space in
             let pinned = rows(under: space.pinnedContainerID, depth: 0)
             let today = rows(under: space.todayContainerID, depth: 0)
-            let header = today.isEmpty ? [] : [Row(id: space.todayContainerID, kind: .todayHeader, title: "Today", depth: 0)]
+            let header = today.isEmpty ? [] : [Row(id: space.todayContainerID, kind: .todayHeader, title: L10n.tr("Today"), depth: 0)]
+            let newTabRow = newTab ? [Row(id: space.pinnedContainerID, kind: .newTab, title: L10n.tr("New Tab"), depth: 0)] : []
             return SpaceView(id: space.id, title: space.title, emoji: space.emoji, symbol: space.symbol,
-                             colors: space.theme.colors, rows: pinned + header + today)
+                             iconImage: space.iconImage, iconImageTinted: space.iconImageTinted == true,
+                             colors: space.theme.colors, rows: pinned + newTabRow + header + today, theme: space.theme)
         }
     }
 
@@ -132,29 +175,6 @@ public enum MobileSpaces {
     }
 }
 
-extension MobileSpaces {
-    /// The Spaces sheet's colour and its text: the Space's first colour softened a third of the
-    /// way to white, and white text where that comes out dark enough (Arc Search's purple Space,
-    /// #a687c8 in TidBITS' screenshot, has white text).
-    public struct SheetStyle: Equatable {
-        public var fill: String
-        public var lightText: Bool
-
-        public init(fill: String, lightText: Bool) {
-            self.fill = fill
-            self.lightText = lightText
-        }
-    }
-
-    public static func sheetStyle(colors: [String]) -> SheetStyle? {
-        guard let first = colors.first, let c = HexColor.components(first) else { return nil }
-        func softened(_ v: Double) -> Double { v + (1 - v) * 0.35 }
-        let (r, g, b) = (softened(c.r), softened(c.g), softened(c.b))
-        let fill = String(format: "#%02X%02X%02X", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
-        return SheetStyle(fill: fill, lightText: (HexColor.luminance(fill) ?? 1) < 0.62)
-    }
-}
-
 /// "Favorite in App": the sites the phone keeps under the empty search field. `favorites.json`.
 public struct MobileFavorites: Codable, Equatable {
     public struct Site: Codable, Equatable, Identifiable {
@@ -179,10 +199,16 @@ public struct MobileFavorites: Codable, Equatable {
 
     private enum CodingKeys: String, CodingKey { case sites }
 
-    /// A page counts as the favorite of its address without tracking parameters or fragment.
+    /// A page counts as the favorite of its address without tracking parameters or fragment, and a web page whatever
+    /// its scheme, "www.", host case, trailing slash or default port (80 or 443); another port is another page.
+    /// It matches the page the drawer switches to an open tab for
+    /// (`MobileSuggestions.pageKey`). Keyed on its spelling, one site was pinned again for each (#1212).
     static func key(_ url: String) -> String {
         var clean = CleanURL.withoutTrackers(url)
         if let hash = clean.firstIndex(of: "#") { clean = String(clean[..<hash]) }
+        if let url = URL(string: clean), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
+            return MobileSuggestions.pageKey(clean)
+        }
         return clean.hasSuffix("/") ? String(clean.dropLast()) : clean
     }
 
@@ -206,10 +232,9 @@ public struct MobileFavorites: Codable, Equatable {
         sites.insert(sites.remove(at: source), at: destination)
     }
 
-    /// What shows under the empty search field: the first four, as in Arc Search.
-    public func shown(limit: Int = MobileSearchSheet.visibleRows) -> [Site] {
-        Array(sites.prefix(limit))
-    }
+    /// What shows under the empty search field: every favorite, in its order, the list scrolling past the
+    /// four in view.
+    public func shown() -> [Site] { sites }
 }
 
 extension MobileSpaces {
@@ -223,87 +248,16 @@ extension MobileSpaces {
         /// The Space's name, and the rows' text.
         public var title: String
         public var text: String
-        /// The close button's disc; its cross takes `top`.
+        /// The close button's disc.
         public var closeDisc: String
         /// A folder's front, its back (with the tab), and the edge round both.
         public var folderFront: String
         public var folderBack: String
         public var folderEdge: String
-    }
-
-    /// Arc Search in dark mode draws a Space's sheet in shades of the Space's colour whose
-    /// perceived lightness is the same whatever the colour. Victor's screenshots of 13 Nov show it
-    /// for a yellow Space and Arc's default blue one: in OKLCH the sheet's top is L 0.32 in both,
-    /// its bottom 0.32, the close disc 0.515, the rows' text 0.97, a folder's front 0.47 and its
-    /// edge 0.95, each with a small fixed chroma (a folder's front as vivid as the colour allows at
-    /// its lightness). The name, the bar and a folder's back are the yellow Space's (a themed Space;
-    /// the blue one is Arc's no-theme default, a little dimmer there). Only the hue is the Space's: its most colourful
-    /// colour's, turned by what the yellow Space showed (the bottom a little warmer). A grey
-    /// Space stays grey.
-    public static func darkSheetStyle(colors: [String]) -> DarkSheetStyle? {
-        let shades = colors.compactMap(HexColor.components).map(OKLCH.init)
-        guard let base = shades.max(by: { $0.c < $1.c }) else { return nil }
-        let tint: Double = base.c < 0.01 ? 0 : 1
-        func shade(_ l: Double, _ c: Double, _ turn: Double) -> String {
-            OKLCH(l: l, c: c * tint, h: base.h + turn).hex
-        }
-        return DarkSheetStyle(
-            top: shade(0.322, 0.038, 11),
-            bottom: shade(0.321, 0.049, -9),
-            bar: shade(0.404, 0.08, -4.5),
-            title: shade(0.927, 0.092, 12.5),
-            text: shade(0.97, 0.024, 11),
-            closeDisc: shade(0.515, 0.048, 6),
-            folderFront: shade(0.47, 0.3, 4.5),
-            folderBack: shade(0.794, 0.162, 2),
-            folderEdge: shade(0.948, 0.065, 8.5))
-    }
-
-    /// OKLCH: perceived lightness 0...1, chroma, hue in degrees. Colours outside sRGB lose chroma
-    /// until they fit.
-    struct OKLCH {
-        var l: Double, c: Double, h: Double
-
-        init(l: Double, c: Double, h: Double) { (self.l, self.c, self.h) = (l, c, h) }
-
-        init(_ rgb: (r: Double, g: Double, b: Double)) {
-            func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
-            let r = linear(rgb.r), g = linear(rgb.g), b = linear(rgb.b)
-            let lc = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-            let mc = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-            let sc = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-            l = 0.2104542553 * lc + 0.7936177850 * mc - 0.0040720468 * sc
-            let a = 1.9779984951 * lc - 2.4285922050 * mc + 0.4505937099 * sc
-            let bb = 0.0259040371 * lc + 0.7827717662 * mc - 0.8086757660 * sc
-            c = (a * a + bb * bb).squareRoot()
-            h = (atan2(bb, a) * 180 / .pi + 360).truncatingRemainder(dividingBy: 360)
-        }
-
-        private static func rgb(l: Double, c: Double, h: Double) -> (Double, Double, Double) {
-            let a = c * cos(h * .pi / 180), b = c * sin(h * .pi / 180)
-            let lc = pow(l + 0.3963377774 * a + 0.2158037573 * b, 3)
-            let mc = pow(l - 0.1055613458 * a - 0.0638541728 * b, 3)
-            let sc = pow(l - 0.0894841775 * a - 1.2914855480 * b, 3)
-            return (4.0767416621 * lc - 3.3077115913 * mc + 0.2309699292 * sc,
-                    -1.2684380046 * lc + 2.6097574011 * mc - 0.3413193965 * sc,
-                    -0.0041960863 * lc - 0.7034186147 * mc + 1.7076147010 * sc)
-        }
-
-        var hex: String {
-            var chroma = c
-            var value = Self.rgb(l: l, c: chroma, h: h)
-            func fits(_ v: (Double, Double, Double)) -> Bool { [v.0, v.1, v.2].allSatisfy { $0 >= -0.0005 && $0 <= 1.0005 } }
-            while !fits(value), chroma > 0 {
-                chroma = max(0, chroma - 0.002)
-                value = Self.rgb(l: l, c: chroma, h: h)
-            }
-            func byte(_ v: Double) -> Int {
-                let clamped = min(1, max(0, v))
-                let encoded = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * pow(clamped, 1 / 2.4) - 0.055
-                return Int((encoded * 255).rounded())
-            }
-            return String(format: "#%02X%02X%02X", byte(value.0), byte(value.1), byte(value.2))
-        }
+        /// White text over the sheet (a dark theme, or one too dark for its ink), else the theme's ink.
+        public var lightText: Bool
+        /// The close button's cross.
+        public var closeGlyph: String
     }
 
     /// Hue in degrees, saturation and lightness 0...1.

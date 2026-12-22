@@ -1,3 +1,5 @@
+import AppKit
+import CraEngine
 import Foundation
 
 /// Inference deliberately ignores cancellation and can finish in any order.
@@ -135,9 +137,15 @@ enum TidyDownloadsServiceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         setenv("CRA_DATA_DIR", root.appendingPathComponent("profile").path, 1)
         setenv("CRA_TIDY_FAKE_MODEL", "off", 1)
+        try downloadWatchdog(root)
+        pausedBins()
+        if CommandLine.arguments.contains("--watchdog") { return }
         try await replacementDuringEligibility(root)
         try await replacementDuringInference(root)
         try await destinationCallbackOwnership(root)
+        try await extensionFoldersAreMade(root)
+        try await engineAsksWithSaveAs(root)
+        await savePanelGoesOnTheLittleWindow()
         try await replacementBeforeSnapshot(root)
         try await missingSnapshotCanRetry(root)
         try await replacementAtMove(root)
@@ -166,7 +174,136 @@ enum TidyDownloadsServiceTests {
         try await sourceTabCloses(root)
         try await rejectedAnswers(root)
         try await storeLifetime(root)
-        print("Tidy Downloads lifecycle/filesystem/undo: 31 cases passed")
+        stalledDownloadTimeLeft()
+        quietRowKeepsAddress()
+        print("Tidy Downloads lifecycle/filesystem/undo: 37 cases passed")
+    }
+
+    private static func downloadWatchdog(_ root: URL) throws {
+        let clock = ManualScheduler(now: Date(timeIntervalSince1970: 1_800_000_000))
+        let history = DownloadHistory(clock: clock)
+        let file = root.appendingPathComponent("quiet.txt")
+        try Data("hello".utf8).write(to: file)
+        var finished: [UInt32] = []
+        func watch() -> DownloadWatchdog {
+            DownloadWatchdog(history: history) { row, ending, size in
+                precondition(ending == .complete && size == 5 && row.url == "data:text/plain,hello")
+                finished.append(row.id)
+                history.removedByChrome(id: row.id, now: clock.now)
+            }
+        }
+        let old = watch(), next = watch()
+        func report(_ id: UInt32, to owner: DownloadWatchdog, paused: Bool) {
+            history.report(id: id, name: "quiet.txt", path: file.path, received: 1, total: 5, percent: 20,
+                           complete: false, cancelled: false, failed: false, paused: paused, url: "data:text/plain,hello", now: clock.now)
+            owner.report(id, active: !paused)
+        }
+        report(1, to: old, paused: false)
+        report(1, to: old, paused: true)
+        clock.advance(by: 60)
+        precondition(history.hasRunningDownloads && finished.isEmpty && clock.pendingCount == 0,
+                     "a paused file must neither poll nor finish from disk")
+        next.adopt([1], from: old)
+        precondition(clock.pendingCount == 0, "adopting a paused download doesn't wake either window")
+        report(1, to: next, paused: false)
+        report(2, to: next, paused: true)
+        clock.advance(by: 4)
+        precondition(finished.isEmpty, "resume starts a fresh quiet interval")
+        old.adopt([1], from: next)
+        precondition(clock.pendingCount == 1, "only the new owner watches the running download")
+        next.tearDown()
+        next.adopt([1], from: old)
+        report(3, to: next, paused: false)
+        let partial = file.appendingPathExtension("crdownload")
+        try Data().write(to: partial)
+        clock.advance(by: 8)
+        precondition(finished.isEmpty, "a partial file beside the destination prevents a false completion")
+        try FileManager.default.removeItem(at: partial)
+        clock.advance(by: 2)
+        precondition(finished == [1] && clock.pendingCount == 0, "a late report cannot revive a torn-down window")
+        report(4, to: old, paused: false)
+        old.tearDown()
+        precondition(clock.pendingCount == 0, "teardown stops the active watchdog immediately")
+        var orphan: DownloadWatchdog? = watch()
+        report(5, to: orphan!, paused: false)
+        orphan = nil
+        clock.advance(by: 60)
+        precondition(finished == [1] && clock.pendingCount == 0, "the run loop must not keep an orphaned watchdog firing")
+        print("Download watchdog: pause, resume, transfer and teardown passed")
+    }
+
+    private static func pausedBins() {
+        let clock = ManualScheduler(now: Date(timeIntervalSince1970: 1_800_000_000))
+        let history = DownloadHistory(clock: clock)
+        var hidden = 0
+        func pause(_ paused: Bool) {
+            history.report(id: 1, name: "a", path: "", received: 1, total: 5, percent: 20,
+                           complete: false, cancelled: false, failed: false, paused: paused, now: clock.now)
+        }
+        pause(true)
+        let closed = UUID()
+        history.whenBinCanHide(window: closed) { hidden += 1 }
+        history.whenBinCanHide(window: UUID()) { hidden += 1 }
+        history.whenBinCanHide(window: UUID()) { hidden += 1 }
+        history.cancelBin(window: closed)
+        clock.advance(by: 60)
+        precondition(hidden == 0 && clock.pendingCount == 0, "paused downloads hold the bins without polling every window")
+        pause(false)
+        precondition(clock.pendingCount == 1, "all bins wait on the same check")
+        clock.advance(by: 10)
+        pause(true)
+        precondition(clock.pendingCount == 0, "pausing again cancels the outstanding check")
+        history.removedByChrome(id: 1, now: clock.now)
+        clock.advance(by: 29)
+        precondition(hidden == 0)
+        clock.advance(by: 1)
+        precondition(hidden == 2 && clock.pendingCount == 0, "only open windows hide their bins 30 seconds after removal")
+        print("Download bin: pause, removal and shared expiry passed")
+    }
+
+    // promise: #1948
+    /// A running row keeps the address Chromium reported, for the watchdog's ending of a download Chromium went quiet
+    /// about: under an engine build's load that ending came first, with no address, so Tidy Downloads had none and the
+    /// window logged "Download finished from a unknown: address" (download-finish-late-keeps-address.scenario).
+    private static func quietRowKeepsAddress() {
+        let history = DownloadHistory.shared
+        let id: UInt32 = 0x1948
+        func report(url: String) {
+            history.report(id: id, name: "a.txt", path: "/tmp/a.txt", received: 5, total: 5, percent: 100,
+                           complete: false, cancelled: false, failed: false, url: url)
+        }
+        report(url: "data:text/plain,hello")
+        report(url: "")
+        let row = history.live.first { $0.id == id }
+        precondition(row?.url == "data:text/plain,hello", "a running row keeps its address: \(row?.url ?? "no row")")
+        history.report(id: id, name: "a.txt", path: "/tmp/a.txt", received: 5, total: 5, percent: 100,
+                       complete: true, cancelled: false, failed: false)
+    }
+
+    // promise: crash-download-stalled-time-left
+    /// 0.1.60 crashed in the downloads tray: a download that stopped moving got a speed of 0 at each of Chromium's
+    /// reports, the steadied speed shrank toward 0 without reaching it, and the row's time left outgrew a whole number
+    /// of seconds. Minutes of reports later its line still reads, with no time left.
+    private static func stalledDownloadTimeLeft() {
+        let history = DownloadHistory.shared
+        let id: UInt32 = 0xC0FFEE
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func report(_ received: Int64, after seconds: Double) {
+            history.report(id: id, name: "big.iso", path: "", received: received, total: 1_000_000_000, percent: 0,
+                           complete: false, cancelled: false, failed: false, now: start.addingTimeInterval(seconds))
+        }
+        report(1_000_000, after: 0)
+        report(3_000_000, after: 1)
+        func line() -> String {
+            let row = history.live.first { $0.id == id }!.row
+            return DownloadRow.subtitle(row, now: start)
+        }
+        precondition(line().hasPrefix("0.0/1.0 GB · "), "a moving download shows its time left: \(line())")
+        for i in 0..<600 { report(3_000_000, after: 1.5 + Double(i) * 0.5) }
+        precondition(line() == "0.0/1.0 GB", "a stalled download shows its sizes alone: \(line())")
+        report(3_000_000, after: 400)
+        history.report(id: id, name: "big.iso", path: "", received: 3_000_000, total: 1_000_000_000, percent: 0,
+                       complete: true, cancelled: false, failed: false, now: start.addingTimeInterval(401))
     }
 
     private static func replacementDuringEligibility(_ root: URL) async throws {
@@ -241,11 +378,41 @@ enum TidyDownloadsServiceTests {
         }
     }
 
+    /// A titled panel that takes main, as a Little Window does (LittleWindow).
+    private final class MainPanel: NSPanel {
+        override var canBecomeMain: Bool { true }
+    }
+
+    // promise: #1459
+    /// The save panel of a profile that asks where to save goes on a window of Cra's on the Space in front, a Little
+    /// Window too: NSApp.orderedWindows leaves panels out, so with Cra in the background (a click in a Little Window
+    /// doesn't bring it forward) the sheet went on the browser window, full screen on its own Space, and that Space came
+    /// forward (#1459). A page's window is a child: the sheet goes on the window it belongs to. No window: a panel of
+    /// its own.
+    @MainActor private static func savePanelGoesOnTheLittleWindow() {
+        _ = NSApplication.shared
+        precondition(DownloadDestinations.sheetWindow() == nil, "no window of Cra's on screen: the panel opens on its own")
+        let little = MainPanel(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 300),
+                               styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        little.isReleasedWhenClosed = false
+        let page = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 400, height: 260),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        page.isReleasedWhenClosed = false
+        little.orderFront(nil)
+        little.addChildWindow(page, ordered: .above)
+        defer {
+            little.removeChildWindow(page)
+            page.orderOut(nil)
+            little.orderOut(nil)
+        }
+        precondition(DownloadDestinations.sheetWindow() === little, "the Little Window, a panel, takes the save panel")
+    }
+
     private static func destinationCallbackOwnership(_ root: URL) async throws {
         let f = try DownloadFixture(root), path = try f.file(), old = f.finish(path: path)
         await f.model.waitForRequests()
         // The exact production boundary both save-panel handlers use releases the destination
-        // only after retirement/barrier. CEF performs its own approved replacement afterward.
+        // only after retirement/barrier. Chromium performs its own approved replacement afterward.
         let chosen: URL? = await withCheckedContinuation { continuation in
             DownloadDestinations.prepare(URL(fileURLWithPath: path), replacing: false, service: f.service) { continuation.resume(returning: $0) }
         }
@@ -261,6 +428,52 @@ enum TidyDownloadsServiceTests {
             DownloadDestinations.prepare(nil, replacing: true, service: f.service) { continuation.resume(returning: $0) }
         }
         precondition(cancelled == nil, "cancelling a destination must not release a writer")
+    }
+
+    /// GitHub #1982: an extension's chrome.downloads.download({ filename: "Pins/Board/01.jpg" }) is saved in those
+    /// folders below the download folder, made for it, as in Chrome and Arc. A folder that can't be made (a file has its
+    /// name) leaves the file in the download folder, as before.
+    // promise: #1982
+    private static func extensionFoldersAreMade(_ root: URL) async throws {
+        let downloads = root.appendingPathComponent("extension-downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let saved = ProcessInfo.processInfo.environment["CRA_TEST_DOWNLOADS_DIR"]
+        setenv("CRA_TEST_DOWNLOADS_DIR", downloads.path, 1)
+        defer { if let saved { setenv("CRA_TEST_DOWNLOADS_DIR", saved, 1) } else { unsetenv("CRA_TEST_DOWNLOADS_DIR") } }
+        func destination(_ name: String) async -> URL? {
+            await withCheckedContinuation { continuation in
+                DownloadDestinations.destination(profilePath: nil, suggestedName: name) { continuation.resume(returning: $0) }
+            }
+        }
+        let pin = await destination("Pins/Board 2026/01.jpg")
+        precondition(pin?.path == downloads.appendingPathComponent("Pins/Board 2026/01.jpg").path, "saved in the extension's folders (#1982): \(pin?.path ?? "nil")")
+        var dir: ObjCBool = false
+        precondition(FileManager.default.fileExists(atPath: downloads.appendingPathComponent("Pins/Board 2026").path, isDirectory: &dir) && dir.boolValue,
+                     "and the folders are made (#1982)")
+        try Data().write(to: downloads.appendingPathComponent("Blocked"))
+        let blocked = await destination("Blocked/02.jpg")
+        precondition(blocked?.path == downloads.appendingPathComponent("02.jpg").path, "a folder that can't be made leaves it in the download folder: \(blocked?.path ?? "nil")")
+        let plain = await destination("report.pdf")
+        precondition(plain?.path == downloads.appendingPathComponent("report.pdf").path, "a plain name is saved as before")
+    }
+
+    /// GitHub #2321: an engine that says which downloads asked a place for themselves (Save Image As…) gets the handler
+    /// that takes it, instead of the one that doesn't; a download that didn't ask still goes to the download folder.
+    private static func engineAsksWithSaveAs(_ root: URL) async throws {
+        let downloads = root.appendingPathComponent("save-as-downloads", isDirectory: true)
+        try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+        let saved = ProcessInfo.processInfo.environment["CRA_TEST_DOWNLOADS_DIR"]
+        setenv("CRA_TEST_DOWNLOADS_DIR", downloads.path, 1)
+        defer { if let saved { setenv("CRA_TEST_DOWNLOADS_DIR", saved, 1) } else { unsetenv("CRA_TEST_DOWNLOADS_DIR") } }
+        let f = try DownloadFixture(root)
+        CraEngineRuntime.destinationHandler = nil
+        DownloadDestinations.install(store: f.store)
+        precondition(CraEngineRuntime.destinationHandler == nil, "an engine with the Save As handler gets only that one (#2321)")
+        guard let handler = CraEngineRuntime.saveAsDestinationHandler else { preconditionFailure("the Save As handler is installed (#2321)") }
+        let path: String? = await withCheckedContinuation { continuation in
+            handler(nil, "photo.jpg", false) { continuation.resume(returning: $0) }
+        }
+        precondition(path == downloads.appendingPathComponent("photo.jpg").path, "a download that didn't ask goes to the folder: \(path ?? "nil")")
     }
 
     private static func replacementBeforeSnapshot(_ root: URL) async throws {

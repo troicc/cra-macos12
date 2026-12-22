@@ -1,10 +1,10 @@
 import CoreGraphics
 import Foundation
 
-/// A two-finger swipe on the Picture in Picture window (Arc: the window follows the fingers and
-/// is thrown into a corner of the screen when they lift). Arc keeps the window either at a frame
-/// the user dragged it to (`absolute`) or in one of the screen's four corners (`screen`), which is
-/// where a swipe leaves it. Points, frames and velocities are AppKit screen coordinates: origin at
+/// A two-finger swipe on the Picture in Picture window (Arc: the window follows the fingers; let
+/// go with the fingers still it stays there, flicked it is thrown into a corner of the screen,
+/// #886). Arc keeps the window either at a frame the user left it at (`absolute`) or in one of the
+/// screen's four corners (`screen`). Points, frames and velocities are AppKit screen coordinates: origin at
 /// the bottom left, y going up.
 public struct PictureInPictureThrow: Sendable {
     public enum Corner: String, Sendable, Equatable, CaseIterable {
@@ -22,7 +22,7 @@ public struct PictureInPictureThrow: Sendable {
     /// False while the fingers only rest on the window: lifting them then throws nothing.
     public private(set) var hasMoved = false
     private let start: Double
-    private var samples: [(time: Double, dx: CGFloat, dy: CGFloat)] = []
+    private var samples: [(time: Double, dx: CGFloat, dy: CGFloat, fingerX: CGFloat, fingerY: CGFloat)] = []
     /// The window's origin after each move, for `origin(at:)`.
     private var path: [(time: Double, origin: CGPoint)]
     /// The time between the last few moves (a trackpad sends about 120 a second, unevenly).
@@ -49,9 +49,9 @@ public struct PictureInPictureThrow: Sendable {
     public mutating func move(dx: CGFloat, dy: CGFloat, at time: Double) -> CGRect {
         if dx != 0 || dy != 0 { hasMoved = true }
         let next = reachable(frame.offsetBy(dx: dx, dy: dy))
-        let dx = next.minX - frame.minX, dy = next.minY - frame.minY
+        let movedX = next.minX - frame.minX, movedY = next.minY - frame.minY
         frame = next
-        samples.append((time, dx, dy))
+        samples.append((time, movedX, movedY, dx, dy))
         samples.removeAll { $0.time < time - 2 * Self.sampleWindow }
 
         let last = path[path.count - 1]
@@ -126,13 +126,43 @@ public struct PictureInPictureThrow: Sendable {
     /// The corner of `visible` (a screen's visible frame) nearest to where the window would
     /// come to rest.
     public static func corner(for frame: CGRect, velocity: CGVector, in visible: CGRect) -> Corner {
-        let c = restingCentre(of: frame, velocity: velocity)
-        switch (c.x < visible.midX, c.y < visible.midY) {
+        let x = abs(velocity.dx), y = abs(velocity.dy)
+        let left = x > 0 && x >= 0.55 * y ? velocity.dx < 0 : frame.midX < visible.midX
+        let below = y > 0 && y >= 0.55 * x ? velocity.dy < 0 : frame.midY < visible.midY
+        switch (left, below) {
         case (true, false): return .topLeft
         case (false, false): return .topRight
         case (true, true): return .bottomLeft
         case (false, true): return .bottomRight
         }
+    }
+
+    public var lastMoveTime: Double? {
+        samples.last(where: { $0.fingerX != 0 || $0.fingerY != 0 })?.time
+    }
+
+    /// Classify the release from the motion of the fingers, even when macOS does not send
+    /// momentum to this window. Use input deltas so a bezel or Dock cannot erase the launch.
+    /// Trackpad jitter and fingers that slow down or pause before release do not launch.
+    public func releaseVelocity(at time: Double) -> CGVector? {
+        let recent = samples.filter { $0.time >= time - 0.055 && $0.time <= time }
+        guard let first = recent.first, let last = recent.last(where: { $0.fingerX != 0 || $0.fingerY != 0 }),
+              time - last.time <= 0.04 else { return nil }
+        let dx = recent.reduce(CGFloat.zero) { $0 + $1.fingerX }
+        let dy = recent.reduce(CGFloat.zero) { $0 + $1.fingerY }
+        let distance = hypot(dx, dy)
+        let duration = max(time - first.time + 1.0 / 120, 1.0 / 60)
+        guard distance >= 22, distance / duration >= 850 else { return nil }
+        return CGVector(dx: dx / duration, dy: dy / duration)
+    }
+
+    /// Where a window the fingers let go of at `frame`, with no flick, comes to rest: there, at
+    /// `size`, kept `margin` inside `visible` as Arc keeps it (it stopped 10 pt from the screen's
+    /// right edge and under the menu bar). A window bigger than `visible` keeps its top left in.
+    public static func rest(_ frame: CGRect, size: CGSize, visible: CGRect, margin: CGFloat) -> CGRect {
+        let x = max(visible.minX + margin, min(frame.midX - size.width / 2, visible.maxX - margin - size.width))
+        let y = min(max(frame.midY - size.height / 2, visible.minY + margin), visible.maxY - margin - size.height)
+        return CGRect(x: x.rounded(), y: y.rounded(), width: size.width, height: size.height)
     }
 
     /// A window of `size` in `corner` of `visible`, `margin` in from both edges (Arc: 10 pt,

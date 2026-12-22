@@ -42,11 +42,11 @@ public enum InstantLinks {
     // MARK: Arc's text
 
     /// Settings ▸ Max, as Arc words it.
-    public static let settingsTitle = "Instant Links"
-    public static let settingsDetail = "Press Shift + Enter for any web search to instantly open the top result. You can also search multiple queries!"
+    public static let settingsTitle = L10n.tr("Instant Links")
+    public static let settingsDetail = L10n.tr("Press Shift + Enter for any web search to instantly open the top result. You can also search multiple queries!")
     /// The sidebar row while it works, and when it fails.
-    public static let searchingTitle = "Searching the web for you…"
-    public static let errorTitle = "Oops, something went wrong."
+    public static let searchingTitle = L10n.tr("Searching the web for you…")
+    public static let errorTitle = L10n.tr("Oops, something went wrong.")
 
     /// The model's instructions. The examples are what keep a 3B model to one search per thing and its
     /// counts honest; the app pairs them with a guided-generation schema (title, format, up to four
@@ -282,10 +282,10 @@ public enum InstantLinks {
         var links: [URL] = []
         var seen: Set<String> = []
         for case let raw as String in (object["links"] as? [Any]) ?? [] {
-            guard links.count < limit, var url = URL(string: raw), isWeb(url) else { continue }
+            guard links.count < limit, var url = SerializedURL.parse(raw), isWeb(url) else { continue }
             if isGoogle(url), let name = ["/url": "q", "/goto": "url"][url.path],
                let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == name })?.value,
-               let target = URL(string: q), isWeb(target) {
+               let target = SerializedURL.parse(q), isWeb(target) {
                 url = target
             }
             if isGoogle(url) { continue }
@@ -344,7 +344,7 @@ public enum InstantLinks {
 
     /// The words that ask for a folder or a split, taken out of a search ("folder of pizza" → "pizza").
     static func withoutFormatWords(_ s: String) -> String {
-        let pattern = "\\b(?:give me a folder of|a folder of|folder of|in a folder|in a split view|split view of|split view with|"
+        let pattern = L10n.tr("\\b(?:give me a folder of|a folder of|folder of|in a folder|in a split view|split view of|split view with|")
             + "in a split|split of|in split|in una cartella|una cartella di|cartella con|cartella di)\\b"
         let stripped = s.replacingOccurrences(of: pattern, with: " ", options: [.regularExpression, .caseInsensitive])
         return stripped.split(separator: " ").joined(separator: " ")

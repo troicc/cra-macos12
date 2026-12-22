@@ -1,7 +1,7 @@
 import AppKit
 
 /// The divider between two panes (Arc: SplitViewDraggerHandleView). Sits in the
-/// gap, shows a pill while hovered or dragged, resizes with a pan and resets
+/// gap, shows a pill that brightens while hovered or dragged, resizes with a pan and resets
 /// to equal widths on a double-click.
 final class SplitDraggerHandleView: NSView {
     var orientation: SplitOrientation = .horizontal { didSet { needsLayout = true; window?.invalidateCursorRects(for: self) } }
@@ -11,6 +11,7 @@ final class SplitDraggerHandleView: NSView {
     var onDragEnded: (() -> Void)?
     var onDoubleClick: (() -> Void)?
     var hitOutset: CGFloat = SplitPaneLayout.Constants.handleHitOutset
+    private var hitBounds: NSRect { bounds.insetBy(dx: -hitOutset, dy: -hitOutset) }
 
     private let pill = NSView()
     private var tracking: NSTrackingArea?
@@ -18,13 +19,12 @@ final class SplitDraggerHandleView: NSView {
     private var dragging = false
     private(set) var hovered = false
 
+    /// The space is dark: Arc's pill is a little stronger there (SplitPaneLook.pillWhite).
+    var darkSpace = false { didSet { if darkSpace != oldValue { refreshPill() } } }
+
     enum Style {
-        /// Measured on Arc 1.170: a 4 pt wide pill, 10 pt shorter than the gap on each end is far too long;
-        /// Arc shows a short centred capsule.
-        static let pillThickness: CGFloat = 4
-        static let pillLength: CGFloat = 36
-        static let pillColor = NSColor(white: 0, alpha: 0.28)
-        static let pillHighlightColor = NSColor(white: 0, alpha: 0.45)
+        static let pillThickness = CGFloat(SplitPaneLook.pillThickness)
+        static let pillLength = CGFloat(SplitPaneLook.pillLength)
         static let fade: TimeInterval = 0.12
     }
 
@@ -32,9 +32,9 @@ final class SplitDraggerHandleView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         pill.wantsLayer = true
-        pill.layer?.backgroundColor = Style.pillColor.cgColor
+        pill.layer?.backgroundColor = NSColor.white.cgColor
         pill.layer?.cornerRadius = Style.pillThickness / 2
-        pill.alphaValue = 0
+        pill.alphaValue = CGFloat(SplitPaneLook.pillWhite(darkSpace: darkSpace, hovered: false))
         addSubview(pill)
     }
 
@@ -53,7 +53,7 @@ final class SplitDraggerHandleView: NSView {
     /// The gap is narrow; accept hits a little outside it.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let p = convert(point, from: superview)
-        return bounds.insetBy(dx: -hitOutset, dy: -hitOutset).contains(p) ? self : nil
+        return hitBounds.contains(p) ? self : nil
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -63,7 +63,7 @@ final class SplitDraggerHandleView: NSView {
     private var resizeCursor: NSCursor { orientation == .horizontal ? .resizeLeftRight : .resizeUpDown }
 
     override func resetCursorRects() {
-        addCursorRect(bounds.insetBy(dx: -hitOutset, dy: -hitOutset), cursor: resizeCursor)
+        addCursorRect(hitBounds, cursor: resizeCursor)
     }
 
     /// The page window next to us is usually the key window, so track always
@@ -71,24 +71,66 @@ final class SplitDraggerHandleView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let t = tracking { removeTrackingArea(t) }
-        let t = NSTrackingArea(rect: bounds.insetBy(dx: -hitOutset, dy: -hitOutset), options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways], owner: self, userInfo: nil)
+        let t = NSTrackingArea(rect: hitBounds, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeAlways], owner: self, userInfo: nil)
         addTrackingArea(t)
         tracking = t
     }
 
     override func cursorUpdate(with event: NSEvent) { resizeCursor.set() }
-    override func mouseEntered(with event: NSEvent) { hovered = true; refreshPill(); resizeCursor.set() }
+    override func mouseMoved(with event: NSEvent) { resizeCursor.set() }
+    override func mouseEntered(with event: NSEvent) {
+        hovered = true
+        refreshPill()
+        resizeCursor.set()
+        // Chromium can restore the page cursor after AppKit delivers the crossing.
+        // Reassert once after the next display frame, even if the pointer has stopped.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0 / 30) { [weak self] in
+            guard let self, hovered, let window, window.isVisible, !isHiddenOrHasHiddenAncestor,
+                  hitBounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil)) else { return }
+            resizeCursor.set()
+        }
+    }
     override func mouseExited(with event: NSEvent) { hovered = false; refreshPill(); if !dragging { NSCursor.arrow.set() } }
 
-    /// Observed on Arc 1.170: hovering the gap shows nothing; the gap only
-    /// changes the cursor. The pill is shown while dragging.
+    /// While dragging, the cursor stays the resize cursor wherever the pointer is: the snap and the panes' minimum
+    /// leave the divider behind the pointer, and the window's cursor rects would show the arrow there (#1417).
+    private func holdCursor(_ on: Bool) {
+        if on {
+            window?.disableCursorRects()
+            resizeCursor.set()
+        } else {
+            window?.enableCursorRects()
+            window?.invalidateCursorRects(for: self)
+            let p = convert(window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+            (hitBounds.contains(p) ? resizeCursor : NSCursor.arrow).set()
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        // A divider taken away mid-drag must not leave its window's cursor rects off.
+        if dragging, newWindow !== window { window?.enableCursorRects(); dragging = false; dragStart = nil }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// Arc 1.177 (#1521): the pill shows all the time, faint, and brightens while the pointer is on the gap
+    /// or drags it. (Arc 1.170 was noted showing it only while dragging.)
     private func refreshPill() {
-        let visible = dragging
+        let alpha = CGFloat(SplitPaneLook.pillWhite(darkSpace: darkSpace, hovered: hovered || dragging))
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = Style.fade
-            pill.animator().alphaValue = visible ? 1 : 0
+            pill.animator().alphaValue = alpha
         }
-        pill.layer?.backgroundColor = (dragging ? Style.pillHighlightColor : Style.pillColor).cgColor
+    }
+
+    /// `cra://debug?splitLook&pillHover=1`: the pill as the pointer on the gap shows it, without a pointer.
+    func showHover(_ on: Bool) {
+        hovered = on
+        refreshPill()
+    }
+
+    /// What the pill shows: its size and white, for `cra://debug?splitLook`.
+    var pillReadout: String {
+        String(format: "pill=%.0fx%.0f white=%.2f", pill.frame.width, pill.frame.height, pill.alphaValue)
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -97,6 +139,7 @@ final class SplitDraggerHandleView: NSView {
         // and in its own coordinates half the pointer's travel cancelled out.
         dragStart = event.locationInWindow
         dragging = true
+        holdCursor(true)
         refreshPill()
         onDragBegan?()
     }
@@ -107,12 +150,14 @@ final class SplitDraggerHandleView: NSView {
         // Vertical layouts stack downwards; AppKit's y grows upwards.
         let delta = orientation == .horizontal ? p.x - start.x : start.y - p.y
         onDrag?(delta)
+        resizeCursor.set()
     }
 
     override func mouseUp(with event: NSEvent) {
         guard dragging else { return }
         dragging = false
         dragStart = nil
+        holdCursor(false)
         refreshPill()
         onDragEnded?()
     }

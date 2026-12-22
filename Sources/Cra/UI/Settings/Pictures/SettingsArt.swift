@@ -86,6 +86,12 @@ struct ArtWindow<Page: View>: View {
     var selected: Int? = 1
     var toolbar = false
     var edgeToEdge = false
+    /// Edge to edge, the page keeps its rounded corners (#582).
+    var roundedPage = false
+    /// The room round the page in the picture's points, in place of the usual 2 (Margin, #366).
+    var margin: CGFloat? = nil
+    /// The sidebar and the window's ground a dark glass over what is behind the window (#366).
+    var glass = false
     /// The sidebar, and the traffic lights in its top row, on the window's right (#464).
     var sidebarOnRight = false
     @ViewBuilder var page: Page
@@ -94,12 +100,17 @@ struct ArtWindow<Page: View>: View {
 
     var body: some View { WithPerceptionTracking {
         let right = sidebar && sidebarOnRight
-        let inset: CGFloat = edgeToEdge ? 0 : 2
-        let x: CGFloat = right ? inset : sidebar ? sidebarWidth : (edgeToEdge ? 0 : 2)
+        let inset: CGFloat = edgeToEdge ? 0 : margin ?? 2
+        let x: CGFloat = right ? inset : sidebar ? sidebarWidth : inset
         // Where the sidebar's column starts.
         let column: CGFloat = right ? width - sidebarWidth : 0
         ZStack(alignment: .topLeading) {
-            tint.theme
+            if glass {
+                Color.black.opacity(0.5)
+                tint.theme.opacity(0.3)
+            } else {
+                tint.theme
+            }
             ArtLights().at(column + 3, 3.5)
             if sidebar {
                 ForEach(0..<rows, id: \.self) { i in WithPerceptionTracking {
@@ -120,7 +131,7 @@ struct ArtWindow<Page: View>: View {
                 }
             }
             .frame(width: right ? width - sidebarWidth - inset : width - x - inset, height: height - 2 * inset, alignment: .topLeading)
-            .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? 0 : 2.5, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: edgeToEdge ? (roundedPage ? 4 : 0) : 2.5, style: .continuous))
             .at(x, inset)
         }
         .frame(width: width, height: height, alignment: .topLeading)
@@ -147,20 +158,31 @@ struct ArtTabRow: View {
     var title: CGFloat = 0.6
     var selected = false
     var symbol: String?
+    /// An emoji in the favicon's place, as a folder draws one under More folder icons.
+    var emoji: String?
     var ink: Color = .black
+    var height: CGFloat = 9
+    /// The title's size against Arc's 14 pt (Settings ▸ Tabs ▸ Text size).
+    var text: CGFloat = 1
+    /// The selected fill's corner (Settings ▸ Design ▸ Sidebar ▸ Tab size ▸ Corners); Arc's at 2.5.
+    var corner: CGFloat = 2.5
+    /// A tab's own colour behind its row (Settings ▸ Design ▸ Sidebar ▸ Tab colors).
+    var fill: Color?
 
     var body: some View { WithPerceptionTracking {
         HStack(spacing: 3) {
-            if let symbol {
+            if let emoji {
+                Text(emoji).font(.system(size: 4.4)).frame(width: 5, height: 5)
+            } else if let symbol {
                 Image(systemName: symbol).font(.system(size: 5, weight: .bold)).foregroundStyle(ink).frame(width: 5, height: 5)
             } else {
                 RoundedRectangle(cornerRadius: 1.2, style: .continuous).fill(favicon).frame(width: 5, height: 5)
             }
-            Capsule().fill(Color.black.opacity(selected ? 0.35 : 0.22)).frame(width: (width - 14) * title, height: 2.2)
+            Capsule().fill(Color.black.opacity(selected ? 0.35 : 0.22)).frame(width: (width - 14) * title * text, height: 2.2 * text)
         }
         .padding(.horizontal, 3)
-        .frame(width: width, height: 9, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 2.5, style: .continuous).fill(selected ? Color.white : Color.white.opacity(0.001)))
+        .frame(width: width, height: height, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: corner, style: .continuous).fill(selected ? Color.white : fill ?? Color.white.opacity(0.001)))
         .artLiftIf(selected)
     } }
 }

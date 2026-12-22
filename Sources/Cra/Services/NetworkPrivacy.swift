@@ -1,6 +1,6 @@
 import AppKit
 import CFNetwork
-import CraCEF
+import CraEngine
 import Perception
 import Security
 
@@ -20,7 +20,7 @@ final class ProxyCredentialStore: @unchecked Sendable {
         (profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default") + " " + server
     }
 
-    /// What CraCEFRuntime.setProxyCredentialsHandler takes: made here, outside the main actor,
+    /// What CraEngineRuntime.setProxyCredentialsHandler takes: made here, outside the main actor,
     /// because Chromium calls it from its IO thread.
     static func chromiumHandler() -> (String?, String, Int) -> [String]? {
         { path, host, port in
@@ -122,10 +122,10 @@ final class NetworkPrivacy {
         self.store = store
         ProxyCredentialStore.shared.loadAll()
         systemProxyOn = Self.readSystemProxy()
-        CraCEFRuntime.setWebRTCPolicyResolver { json in
+        CraEngineRuntime.setWebRTCPolicyResolver { json in
             MainActor.assumeIsolated { NetworkPrivacy.shared.webRTCPolicy(proxyJSON: json) }
         }
-        CraCEFRuntime.setProxyCredentialsHandler(ProxyCredentialStore.chromiumHandler())
+        CraEngineRuntime.setProxyCredentialsHandler(ProxyCredentialStore.chromiumHandler())
         for (key, info) in Self.cachedInfos() { states[key] = .known(info) }
     }
 
@@ -134,13 +134,13 @@ final class NetworkPrivacy {
         guard !started, let store else { return }
         started = true
         self.clock = clock
-        observeChanges(of: { [store] in store.settings.webRTCAlwaysProxied }) { _ in CraCEFRuntime.refreshWebRTCPolicy() }
+        observeChanges(of: { [store] in store.settings.webRTCAlwaysProxied }) { _ in CraEngineRuntime.refreshWebRTCPolicy() }
         observeChanges(of: { [store] in store.settings.exitIPInMenuBar }) { [weak self] on in self?.showMenuItem(on) }
         observeChanges(of: { [store] in [store.settings.exitIPInMenuBar, store.settings.matchTimeZoneToExitIP] }) { [weak self] _ in
             self?.restartChecks()
         }
         observeChanges(of: { [store] in store.settings.exitIPLookupURL }) { [weak self] _ in self?.checkAll() }
-        CraCEFRuntime.setProxyChangeHandler {
+        CraEngineRuntime.setProxyChangeHandler {
             MainActor.assumeIsolated {
                 NetworkPrivacy.shared.proxyGeneration += 1
                 NetworkPrivacy.shared.signedIn.removeAll()
@@ -171,7 +171,7 @@ final class NetworkPrivacy {
         guard on != systemProxyOn else { return }
         systemProxyOn = on
         CraLog.note("proxy: macOS proxy \(on ? "on" : "off")")
-        CraCEFRuntime.refreshWebRTCPolicy()
+        CraEngineRuntime.refreshWebRTCPolicy()
         checkAll()
     }
 
@@ -180,7 +180,7 @@ final class NetworkPrivacy {
     /// A profile's proxy as Chromium holds it now (nil profilePath is Default). .system until it loads.
     func proxy(profilePath: String?) -> ProxySetting {
         _ = proxyGeneration
-        return ProxySetting(prefJSON: CraCEFRuntime.preference(ProxySetting.pref, forProfile: profilePath))
+        return ProxySetting(prefJSON: CraEngineRuntime.preference(ProxySetting.pref, forProfile: profilePath))
     }
 
     /// Writes the profile's `proxy` pref, and the password for a server (nil credentials remove any).
@@ -192,9 +192,9 @@ final class NetworkPrivacy {
         }
         let ok: Bool
         if let json = setting.prefJSON {
-            ok = CraCEFRuntime.setPreference(ProxySetting.pref, json: json, forProfile: profilePath)
+            ok = CraEngineRuntime.setPreference(ProxySetting.pref, json: json, forProfile: profilePath)
         } else {
-            ok = CraCEFRuntime.resetPreference(ProxySetting.pref, forProfile: profilePath)
+            ok = CraEngineRuntime.resetPreference(ProxySetting.pref, forProfile: profilePath)
         }
         CraLog.note("proxy: \(ok ? "set" : "refused") \(Self.logSummary(setting))\(credentials == nil ? "" : " with a password")")
         proxyGeneration += 1
@@ -229,7 +229,7 @@ final class NetworkPrivacy {
               let store, let url = ExitIPLookup.url(store.settings.exitIPLookupURL) else { return }
         signedIn.insert(Self.key(path))
         if checking { check(path); return }
-        CraCEFRuntime.fetchURL(url.absoluteString, headers: ["Accept": "application/json"], profilePath: path) { status, _, _, _ in
+        CraEngineRuntime.fetchURL(url.absoluteString, headers: ["Accept": "application/json"], profilePath: path) { status, _, _, _ in
             MainActor.assumeIsolated {
                 CraLog.note("proxy: signed in for \(path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default") (HTTP \(status))")
             }
@@ -255,7 +255,7 @@ final class NetworkPrivacy {
     /// Default and every profile Chromium has loaded.
     private var loadedProfiles: [String?] {
         guard let store else { return [nil] }
-        let others = store.profiles.compactMap { store.profilePath(profile: $0.id) }.filter { CraCEFRuntime.loadState(ofProfile: $0) == 2 }
+        let others = store.profiles.compactMap { store.profilePath(profile: $0.id) }.filter { CraEngineRuntime.loadState(ofProfile: $0) == 2 }
         return [nil] + others
     }
 
@@ -270,7 +270,7 @@ final class NetworkPrivacy {
         inFlight.insert(key)
         if states[key] == nil { states[key] = .checking }
         menuItem?.update()
-        CraCEFRuntime.fetchURL(url.absoluteString, headers: ["Accept": "application/json"], profilePath: path) { status, _, _, body in
+        CraEngineRuntime.fetchURL(url.absoluteString, headers: ["Accept": "application/json"], profilePath: path) { status, _, _, body in
             MainActor.assumeIsolated { NetworkPrivacy.shared.finish(key: key, path: path, status: status, body: body) }
         }
     }
@@ -317,8 +317,8 @@ final class NetworkPrivacy {
 
     private func applyTimeZone(path: String?) {
         let zone = ExitTimeZone.override(enabled: store?.settings.matchTimeZoneToExitIP ?? false, info: knownInfo(Self.key(path)))
-        if CraCEFRuntime.timeZoneOverride(forProfile: path) != zone {
-            CraCEFRuntime.setTimeZoneOverride(zone, forProfile: path)
+        if CraEngineRuntime.timeZoneOverride(forProfile: path) != zone {
+            CraEngineRuntime.setTimeZoneOverride(zone, forProfile: path)
             CraLog.note("time zone \(path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default"): \(zone ?? "the Mac's")")
         }
     }
@@ -365,7 +365,7 @@ final class NetworkPrivacy {
         case .known(let i): state = "known \(i.ip) \(i.countryCode ?? "-") \(i.timeZone ?? "-")"
         case .failed(let last): state = "failed last=\(last?.ip ?? "-")"
         }
-        let zone = CraCEFRuntime.timeZoneOverride(forProfile: profilePath) ?? "-"
+        let zone = CraEngineRuntime.timeZoneOverride(forProfile: profilePath) ?? "-"
         return "exit ip \(key.isEmpty ? "Default" : URL(fileURLWithPath: key).lastPathComponent): \(state) tz=\(zone) systemProxy=\(systemProxyOn ? 1 : 0)"
     }
 }
@@ -428,7 +428,7 @@ final class ExitIPMenuItem: NSObject, NSMenuDelegate {
             if !info.place.isEmpty { line("Location: " + info.place) }
             if let org = info.organization { line("Network: " + org) }
             if let zone = info.timeZone {
-                let matched = CraCEFRuntime.timeZoneOverride(forProfile: path) == zone
+                let matched = CraEngineRuntime.timeZoneOverride(forProfile: path) == zone
                 line("Time zone: " + zone + (matched ? " (pages use it)" : ""))
             }
         }
@@ -439,7 +439,7 @@ final class ExitIPMenuItem: NSObject, NSMenuDelegate {
         let proxy = privacy.proxy(profilePath: path)
         let viaSystem = proxy == .system ? (privacy.systemProxyOn ? " (on)" : " (none set)") : ""
         line("Proxy: " + proxy.summary + viaSystem)
-        let policy = privacy.webRTCPolicy(proxyJSON: CraCEFRuntime.preference(ProxySetting.pref, forProfile: path))
+        let policy = privacy.webRTCPolicy(proxyJSON: CraEngineRuntime.preference(ProxySetting.pref, forProfile: path))
         line(policy == WebRTCIPHandling.proxiedOnly ? "WebRTC: kept behind the proxy" : "WebRTC: local address hidden")
         menu.addItem(.separator())
         menu.addItem(BlockMenuItem(title: "Check Now") { [privacy] in privacy.check(path) })

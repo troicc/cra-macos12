@@ -8,6 +8,21 @@ struct SpaceDockTests {
     /// A 300 pt sidebar leaves 217 pt between the Library and + buttons.
     static let room: CGFloat = 217
 
+    /// While a swipe is held, the departing Space's icon dims and only its neighbor lights up.
+    @Test func draggedPageLightsOnlyItsNeighbor() throws {
+        let forward = try #require(SpaceDock.swipeInk(from: 1, count: 4, offset: 0.25))
+        #expect(forward.neighbor == 2)
+        #expect(forward.progress == 0.25)
+        let reverse = try #require(SpaceDock.swipeInk(from: 1, count: 4, offset: -0.5))
+        #expect(reverse.neighbor == 0)
+        #expect(reverse.progress == 0.5)
+        #expect(SpaceDock.swipeInk(from: 1, count: 4, offset: 1.4)?.progress == 1)
+        #expect(SpaceDock.swipeInk(from: 0, count: 4, offset: -0.2) == nil)
+        #expect(SpaceDock.swipeInk(from: 3, count: 4, offset: 0.2) == nil)
+        #expect(SpaceDock.swipeInk(from: 0, count: 1, offset: 0.2) == nil)
+        #expect(SpaceDock.swipeInk(from: 0, count: 4, offset: 0) == nil)
+    }
+
     /// Arc's widths with 4, 12, 16 and 22 spaces (31 Oct 2026): 34 pt each until the share drops
     /// under 22, then the open space keeps 22 and the rest split what is left in half points.
     @Test func cellWidthsMatchArc() {
@@ -26,7 +41,7 @@ struct SpaceDockTests {
     }
 
     /// A space with no icon is an 8 pt dot; emoji and symbols draw themselves (#252).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/252"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/252"))
     func aSpaceWithNoIconIsADot() {
         #expect(SpaceDock.mark(for: .none, isOpen: false, squeezed: false) == .dot(diameter: 8))
         #expect(SpaceDock.mark(for: .none, isOpen: true, squeezed: false) == .dot(diameter: 8))
@@ -36,7 +51,7 @@ struct SpaceDockTests {
 
     /// In a squeezed dock every space but the open one is a 4 pt dot, whatever its icon; the open
     /// one shows its own icon, or the full-size dot (#252).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/252"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/252"))
     func aSqueezedDockIsDots() {
         for icon in [SpaceIcon.emoji("🧪"), .symbol("star.fill"), .none] {
             #expect(SpaceDock.mark(for: icon, isOpen: false, squeezed: true) == .dot(diameter: 4))
@@ -48,7 +63,7 @@ struct SpaceDockTests {
     /// Arc 1.171 (10 Nov 2026, 12 spaces): hovering a squeezed dot gives that space the wide cell
     /// and its icon, an icon-less space its 8 pt dot, lit; the open space becomes a plain 4 pt dot
     /// until the pointer leaves (#252, erkage).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/252"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/252"))
     func aHoveredSqueezedDotTakesTheWideCell() {
         let open = 0, mail = 2, plain = 4
         #expect(SpaceDock.wide(open: open, hovered: nil) == open)
@@ -70,7 +85,7 @@ struct SpaceDockTests {
 
     /// Arc's dot ink over the sidebar: 50 % for the open space, 25 % (light) or 18 % (dark) for
     /// the others (#252).
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/252"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/252"))
     func dotInk() {
         #expect(SpaceDock.dotAlpha(dark: false, lit: true) == 0.5 && SpaceDock.dotAlpha(dark: true, lit: true) == 0.5)
         #expect(SpaceDock.dotAlpha(dark: false, lit: false) == 0.25)

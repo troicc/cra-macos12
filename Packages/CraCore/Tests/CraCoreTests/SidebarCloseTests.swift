@@ -3,7 +3,7 @@ import Testing
 
 /// GitHub #139: Arc 1.171's close buttons, as recorded in an offline Arc.
 struct SidebarCloseTests {
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/139"))
+    @Test(.bug("https://github.com/crabrowser/cra/issues/139"))
     func tabRows() {
         let open = SidebarClose.tab(pinned: true, current: true, navigatedAway: false, peeked: false)
         #expect(open.minus && open.help == "Close and Keep Pinned (⌘W)")
@@ -17,7 +17,19 @@ struct SidebarCloseTests {
         #expect(SidebarClose.tab(pinned: false, current: false, navigatedAway: true, peeked: true).help == "Archive this tab")
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/139"))
+    /// #1445 asked for a minus on a pinned tab that is loaded but not the open one. Arc 1.171 draws an ✕ there, which
+    /// archives it, and Cra keeps Arc's (Victor, 9 Dec 2026): only the open tab, one away from its pinned page or one
+    /// under a closed folder gets the minus.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1445"))
+    func loadedBackgroundPinnedTabArchives() {
+        let loaded = SidebarClose.tab(pinned: true, current: false, navigatedAway: false, peeked: false)
+        #expect(loaded == .init(action: .archive, help: "Archive this tab"))
+        #expect(!loaded.minus)
+        #expect(SidebarClose.tab(pinned: true, current: true, navigatedAway: false, peeked: false).minus, "the open one")
+        #expect(SidebarClose.tab(pinned: true, current: false, navigatedAway: true, peeked: false).minus, "away from its page")
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/139"))
     func splitRows() {
         #expect(SidebarClose.split(pinned: true, current: true) == .row(.init(action: .keep, help: "Close this item (⌘W)")))
         #expect(SidebarClose.split(pinned: true, current: false) == .row(.init(action: .archive, help: "Archive this item")))
@@ -25,7 +37,19 @@ struct SidebarCloseTests {
         #expect(SidebarClose.split(pinned: false, current: true) == .perPane(.init(action: .archive, help: "Archive this item")))
     }
 
-    @Test(.bug("https://github.com/VictorKildahl/cra/issues/139"))
+    /// #1539 (casey, Discord): with ⌥ held, an open split's pane button is Arc's separate button, not its ✕.
+    @Test(.bug("https://github.com/crabrowser/cra/issues/1539"))
+    func optionSeparatesPane() {
+        guard case .perPane(let close) = SidebarClose.split(pinned: false, current: true) else {
+            Issue.record("an open Today split has a button in every pane"); return
+        }
+        #expect(SidebarClose.splitPane(close, option: false) == .close(close))
+        #expect(SidebarClose.splitPane(close, option: true) == .separate)
+        #expect(SidebarClose.PaneButton.separate.help == "Separate from Split View")
+        #expect(SidebarClose.PaneButton.close(close).help == "Archive this item")
+    }
+
+    @Test(.bug("https://github.com/crabrowser/cra/issues/139"))
     func commandW() {
         #expect(SidebarClose.commandW(anyToday: true) == .archive)
         #expect(SidebarClose.commandW(anyToday: false) == .keep)

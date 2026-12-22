@@ -9,7 +9,7 @@ struct LibraryFilterPanel: View {
     struct Chip: Identifiable {
         var id: String
         var label: String
-        var icon: String? = nil
+        var icon: NSImage? = nil
         var on: Bool
     }
 
@@ -35,7 +35,7 @@ struct LibraryFilterPanel: View {
                 Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink.opacity(0.78))
                 Spacer()
                 Button(action: done) {
-                    Text("Done").font(.system(size: 14, weight: .medium)).foregroundStyle(ink.opacity(0.78))
+                    Text(L10n.tr("Done")).font(.system(size: 14, weight: .medium)).foregroundStyle(ink.opacity(0.78))
                         .frame(width: 59, height: 36)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(ink.opacity(0.06)))
                 }
@@ -47,14 +47,21 @@ struct LibraryFilterPanel: View {
             ForEach(sections) { s in WithPerceptionTracking {
                 Text(s.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(ink.opacity(0.55))
                     .padding(.top, 16).padding(.bottom, 7)
-                if #available(macOS 13.0, *) {
-                    FlowRow(spacing: 6) {
-                        chipsView(s.chips)
-                    }
-                } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 80), spacing: 6)], alignment: .leading, spacing: 6) {
-                        chipsView(s.chips)
-                    }
+                FlowRow(spacing: 6) {
+                    ForEach(s.chips) { c in WithPerceptionTracking {
+                        Button { toggle(c.id) } label: {
+                            HStack(spacing: 5) {
+                                if let icon = c.icon { Image(nsImage: icon).accessibilityHidden(true) }
+                                Text(c.label).font(.system(size: 14, weight: c.on ? .semibold : .regular))
+                            }
+                            .foregroundStyle(c.on ? (dark ? Color.black : .white) : ink.opacity(0.7))
+                            .padding(.horizontal, 12).frame(height: 33)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(c.on ? ink.opacity(dark ? 0.85 : 0.68) : ink.opacity(0.05)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(c.on ? [.isButton, .isSelected] : .isButton)
+                    } }
                 }
             } }
         }
@@ -62,52 +69,12 @@ struct LibraryFilterPanel: View {
         .frame(width: width, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
     } }
-
-    @ViewBuilder
-    private func chipsView(_ chips: [Chip]) -> some View {
-        ForEach(chips) { c in WithPerceptionTracking {
-            Button { toggle(c.id) } label: {
-                HStack(spacing: 5) {
-                    if let icon = c.icon { Text(icon).font(.system(size: 13)) }
-                    Text(c.label).font(.system(size: 14, weight: c.on ? .semibold : .regular))
-                }
-                .foregroundStyle(c.on ? (dark ? Color.black : .white) : ink.opacity(0.7))
-                .padding(.horizontal, 12).frame(height: 33)
-                .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(c.on ? ink.opacity(dark ? 0.85 : 0.68) : ink.opacity(0.05)))
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(c.on ? [.isButton, .isSelected] : .isButton)
-        } }
-    }
 }
 
 /// Chips left to right, onto the next line when the row is full.
-@available(macOS 13.0, *)
-private struct FlowRow: Layout {
+struct FlowRow<Content: View>: View {
     var spacing: CGFloat
+    @ViewBuilder var content: Content
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
-        for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x > 0, x + s.width > width { x = 0; y += line + spacing; line = 0 }
-            x += s.width + spacing
-            widest = max(widest, x - spacing)
-            line = max(line, s.height)
-        }
-        return CGSize(width: min(widest, width), height: y + line)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
-        for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + s.width > bounds.maxX { x = bounds.minX; y += line + spacing; line = 0 }
-            v.place(at: CGPoint(x: x, y: y), proposal: .unspecified)
-            x += s.width + spacing
-            line = max(line, s.height)
-        }
-    }
+    var body: some View { WrappingRows(spacing: spacing, lineSpacing: spacing) { content } }
 }

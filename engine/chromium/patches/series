@@ -1,6 +1,5 @@
-# Cra's changes to Chrome's own code, applied in this order by apply.sh. Each comes from
-# scripts/cef-patches (the CEF engine's), without the parts that change CEF; a patch that isn't listed
-# here isn't ported yet (docs/chromium-engine.md, step 2).
+# Cra's changes to Chrome's own code, applied in this order by apply.sh. The first ones were ported from
+# Cra's CEF patches (removed in #1793), without the parts that changed CEF.
 auto-pip-tab-hidden.patch
 blocked-popups.patch
 extension-profiles.patch
@@ -11,7 +10,10 @@ extensions-manifest-v2.patch
 keychain-service-name.patch
 page-live-connections.patch
 safe-browsing-update-interval.patch
+safe-browsing-launch-update.patch
 settings-no-on-startup.patch
+settings-like-arc.patch
+settings-cra-owns.patch
 speech-on-device.patch
 webauthn-keychain-access-group.patch
 extension-install-ui-null-tab.patch
@@ -20,6 +22,7 @@ page-activate.patch
 extension-tab-activate.patch
 extension-window-focus.patch
 cra-hidden-pages-tabs-query.patch
+cra-shown-pages-tabs-discard.patch
 extension-popup-no-popout-wait.patch
 translate-ui.patch
 cra-prefs.patch
@@ -31,6 +34,8 @@ cra-fullscreen-status.patch
 cra-devtools.patch
 cra-download-tabs.patch
 cra-content-blocking.patch
+cra-private-content-filter.patch
+cra-demand-content-filter.patch
 cra-page-menu.patch
 context-menu-embedded-view.patch
 cra-relaunch.patch
@@ -68,3 +73,54 @@ cra-alerts-helper-launch.patch
 webstore-installer-own-install.patch
 cra-file-picker-window.patch
 cra-page-dialogs.patch
+cra-native-page-dialogs.patch
+cra-browser-element-checks.patch
+cra-page-hang.patch
+cra-payments-window.patch
+cra-download-dock-badge.patch
+cra-exclusive-access-notice.patch
+cra-extension-popup-window.patch
+extension-store-copies-install-type.patch
+cra-boost-tint.patch
+cra-cast-dialog.patch
+renderer-startup-reused-process.patch
+cra-close-without-asking.patch
+cra-history-no-expiry.patch
+cra-page-window-bounds.patch
+cra-download-started-animation.patch
+extension-managed-by-cra.patch
+cra-hidden-filter-helper.patch
+extension-shared-storage.patch
+extension-shared-remove-hint.patch
+cra-page-host-tab-strip.patch
+cra-allocator-zone-fallback.patch
+cra-service-worker-bfcache-evict.patch
+blink-xr-camera-update-uaf.patch
+cra-dialog-dismissal-detached-contents.patch
+cra-extension-install-prompt.patch
+cra-page-enable-detached-host.patch
+cra-link-handlers.patch
+cra-pip-session-gone.patch
+cra-input-unreadable-events.patch
+cra-find-bar-hosted-page.patch
+cra-web-app-folder.patch
+cra-adopted-page-draws.patch
+cra-extension-page-chooser.patch
+cra-file-stream-unguard-on-delete.patch
+cra-webauthn-icloud-keychain-window.patch
+cra-dialog-closed-frame-gone.patch
+cra-notifications-modern-client.patch
+cra-returning-page-loads-fresh.patch
+cra-adaptive-dark-mode.patch
+cra-tabs-shown-index.patch
+cra-secure-input-field-blur.patch
+cra-accessibility-selection-no-node.patch
+cra-helper-framework-gone.patch
+cra-feature-observer-after-performance-manager.patch
+cra-password-save-prompt.patch
+cra-paint-holding.patch
+cra-dark-site-own-theme.patch
+cra-dark-websites-background-threshold.patch
+cra-test-pasteboard.patch
+cra-extension-tab-group-maker.patch
+cra-page-picture.patch

@@ -18,7 +18,6 @@ struct SharePromptView: View {
             let middle = geometry.size.height / 2
             let width = geometry.size.width
             ZStack(alignment: .topLeading) {
-                SyncGlow(background: .white)
                 ForEach(Array(lines(MobileSyncIntro.shareTitle).enumerated()), id: \.offset) { index, line in
                     textLine(line, size: 31, weight: .heavy, color: Self.blue)
                         .position(x: width / 2, y: Self.center(baseline: middle - 136 + CGFloat(index) * 29.7, size: 31, weight: .heavy))
@@ -50,6 +49,9 @@ struct SharePromptView: View {
             }
         }
         .ignoresSafeArea(edges: .bottom)
+        .background {
+            SyncGlow(background: .white).ignoresSafeArea(edges: [.horizontal, .bottom])
+        }
         .environment(\.colorScheme, .light)
     }
 
@@ -94,7 +96,8 @@ extension Font.Weight {
 /// Arc's on the 440 pt screen: the sheet's top is at 72, its fixed header 54 tall.
 struct ShareGuideView: View {
     var close: () -> Void
-    var showShareMenu: () -> Void
+    var showShareMenu: (CGRect) -> Void
+    @State private var shareFrame = CGRect.zero
 
     private let grey = Color(white: 0x5E / 255)
     private static let header: CGFloat = 54
@@ -114,7 +117,7 @@ struct ShareGuideView: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.trailing, 440 - 400.5 - 22)
                 .offset(y: 119 - 72 - 22)
-                .accessibilityLabel("Close")
+                .accessibilityLabel(L10n.tr("Close"))
                 .accessibilityIdentifier("share-guide-close")
             }
             .frame(height: Self.header, alignment: .topLeading)
@@ -140,7 +143,7 @@ struct ShareGuideView: View {
                     .accessibilityHidden(true)
             }
             Rectangle().fill(Color(white: 0xEF / 255)).frame(height: 1)
-            Button(action: showShareMenu) {
+            Button { showShareMenu(shareFrame) } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "square.and.arrow.up").font(.system(size: 18, weight: .medium))
                     Text(MobileSyncIntro.guideButton).font(.system(size: 19, weight: .semibold))
@@ -151,6 +154,10 @@ struct ShareGuideView: View {
                 .background(SharePromptView.blue, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(.plain)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shareFrame = $0 }
+            // No wider than SheetHost's content on a wide screen (the open iPhone Duo, #866).
+            .frame(maxWidth: MobileScreenClass.contentCap)
+            .frame(maxWidth: .infinity)
             .padding(.leading, 27)
             .padding(.trailing, 32)
             .padding(.top, 862 - 832)

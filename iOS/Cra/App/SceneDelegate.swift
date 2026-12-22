@@ -16,14 +16,19 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
         self.browser = browser
-        let opened = connectionOptions.urlContexts.first?.url
+        let context = connectionOptions.urlContexts.first
+        // `-CraOpenLink` stands in for a link another app launches Cra with, for a test (#2119).
+        let opened = context?.url ?? LaunchOptions.openLink
         if let action = opened.flatMap(LaunchAction.init(link:)) {
-            LaunchAction.pending = action
+            // A link that launches Cra gets the same check as one while it runs (#1242).
+            LaunchAction.pending = action.fromLink(sourceApplication: context?.options.sourceApplication)
         } else if let url = LaunchOptions.openURL ?? opened?.absoluteString {
             browser.loadViewIfNeeded()
             browser.open(url)
+            // A link from another app opens to its page, not under the search sheet (#2119).
+            browser.launchedWithLink = opened != nil
         }
-        if let item = connectionOptions.shortcutItem, let action = LaunchAction(shortcutType: item.type) {
+        if let action = (connectionOptions.shortcutItem?.type ?? LaunchOptions.value("CraShortcut")).flatMap(LaunchAction.init(shortcutType:)) {
             LaunchAction.pending = action
         }
     }
@@ -40,30 +45,30 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let context = URLContexts.first else { return }
         let url = context.url
         if url.scheme == "cra" {
-            guard var action = LaunchAction(link: url) else { return }
-            // Another app may bring the search sheet up, but not start the microphone: only
-            // Cra's own widget does that.
-            let fromElsewhere = context.options.sourceApplication.map { !$0.hasPrefix("dk.kildahl.cra") } ?? false
-            if fromElsewhere, action == .voiceSearch { action = .search(nil) }
-            LaunchAction.perform(action)
+            guard let action = LaunchAction(link: url) else { return }
+            LaunchAction.perform(action.fromLink(sourceApplication: context.options.sourceApplication))
             return
         }
         browser?.open(url.absoluteString)
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
+        browser?.store.saveHistories()
         browser?.store.saveNow()
     }
 }
 
 /// What a test run passes on the command line: `-CraDataDir <path>` for a data folder of its own
-/// (`fresh` for an empty one), `-CraOpenURL <address>` to start on a page, `-CraType <text>` to
+/// (`fresh` for an empty one), `-CraOpenURL <address>` to start on a page, `-CraOpenLink <address>` to launch with a link as another app does, `-CraType <text>` to
 /// start with that typed in the search field, `-CraSearch NO` to launch without the search sheet,
 /// `-CraFakeModel YES` for canned answers in place of the on-device model, `-CraSummarize YES`
 /// to summarize the first page once it has loaded, `-CraSyncDir <folder>` for the folder the Mac's
 /// sidebar syncs into (`demo` for a made-up sidebar with two Spaces), `-CraFakeVoice <text>` for
 /// what voice search hears instead of the microphone (`-CraShowVoice YES` holds the voice overlay
-/// up with it, for a screenshot), `-CraOnboarding YES` to show onboarding on a test's data folder.
+/// up with it, for a screenshot), `-CraOnboarding YES` to show onboarding on a test's data folder,
+/// `-CraCountHaptics YES` to count every tick: the bar's buttons and the page menu's controls in
+/// their accessibility value, and pull to refresh's in the hidden total (PressHaptics). `-CraHoldPill YES`
+/// for the New Tab pill to stay pressed in, as under a finger.
 enum LaunchOptions {
     /// The argument after `-<name>` on the command line, exactly as given. (UserDefaults would
     /// read it as a property list and drop quotes from it.)
@@ -83,9 +88,21 @@ enum LaunchOptions {
     }()
 
     static var openURL: String? { LaunchOptions.value("CraOpenURL") }
+    /// `-CraOpenLink <address>`: launches as another app's link does ("open in default browser"), not as a test's start page.
+    static var openLink: URL? { LaunchOptions.value("CraOpenLink").flatMap(URL.init(string:)) }
     static var typedText: String? { LaunchOptions.value("CraType") }
     static var skipsSearch: Bool { LaunchOptions.value("CraSearch") == "NO" }
-    static var fakeModel: Bool { LaunchOptions.value("CraFakeModel") == "YES" }
+    /// `-CraOpenTo spaces` (or `search`): App Settings ▸ Open To for this launch, for a test.
+    static var opensTo: MobileOpenTo? { LaunchOptions.value("CraOpenTo").flatMap(MobileOpenTo.init(rawValue:)) }
+    static var fakeModel: Bool { fakeModelMode != nil }
+    /// `-CraFakeModel YES` answers from the page's own sentences; `REFUSES` refuses Summarize's typed
+    /// answer and writes the plain one (#1294); `DECLINES` refuses both.
+    static var fakeModelMode: FakeModel? { LaunchOptions.value("CraFakeModel").flatMap(FakeModel.init(rawValue:)) }
+    enum FakeModel: String {
+        case answers = "YES"
+        case refusesTyped = "REFUSES"
+        case declines = "DECLINES"
+    }
     /// First launch shows onboarding; a test's own data folder skips it unless `-CraOnboarding YES`.
     static func showsOnboarding(seen: Bool) -> Bool {
         if let asked = LaunchOptions.value("CraOnboarding") { return asked == "YES" }
@@ -93,9 +110,14 @@ enum LaunchOptions {
     }
 
     static var fakeVoice: String? { LaunchOptions.value("CraFakeVoice") }
+    /// `-CraFakeWallet YES`: Wallet takes only passes Apple's certificate chain signed, so a test's passes are offered in a
+    /// plain alert that says how many would go to Wallet (DownloadManager.walletSheet).
+    static var fakesWallet: Bool { LaunchOptions.value("CraFakeWallet") == "YES" }
     static var showsVoiceOverlay: Bool { LaunchOptions.value("CraShowVoice") == "YES" }
     /// `-CraHoldConnecting YES` keeps the Spaces sheet on "Connecting", for a screenshot.
     static var holdsConnecting: Bool { LaunchOptions.value("CraHoldConnecting") == "YES" }
+    /// `-CraHoldPill YES` keeps the New Tab pill pressed in, as under a finger, for a test to measure.
+    static var holdsPill: Bool { LaunchOptions.value("CraHoldPill") == "YES" }
     static var summarizesFirstPage: Bool { LaunchOptions.value("CraSummarize") == "YES" }
     /// `-CraAIState off|preparing|unsupported` stands in for Apple Intelligence's state in tests.
     static var aiState: MobileAIState? {

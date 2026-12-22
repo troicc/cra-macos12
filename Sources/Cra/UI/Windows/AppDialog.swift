@@ -5,41 +5,78 @@ import SwiftUI
 @MainActor
 @Perceptible
 final class AppDialog {
-    enum Icon { case mark, application, envelope, none }
-
     let title: String
+
     let message: String
+
     let actions: DialogActions
+
     let icon: Icon
+
+    let list: ListBox?
+
+    /// Space between the title and the message or the box; nil for the confirmation sheets' own.
+    let messageSpacing: CGFloat?
+
     let width: CGFloat
+
     let buttonSpacing: CGFloat
+
     let buttonOutset: CGFloat
+
     /// Arc's older dialog sheet (showDialogSheetDeprecated, the share warning): 48.5 pt margins
     /// instead of 38.5, tighter rows, and Arc's own dark checkbox instead of the system one.
     let older: Bool
-    var inset: CGFloat { older ? 48.5 : 38.5 }
+
+    /// Space above the content, and above the text field. Arc's Rename Space… dialog sits its title and field lower
+    /// than its other sheets (SpaceRenameDialog).
+    let top: CGFloat
+
+    let inputSpacing: CGFloat
+
     var input: String?
+
     let placeholder: String
+
     let requiresInput: Bool
+
     let suppressionTitle: String?
+
     var isSuppressed = false
+
+    /// The default button is off, and Return does nothing, while this is set: the install sheet's first half second (#998).
+    var holdsDefault = false
+
+    /// A key besides Return that presses the first button, auto-repeats aside: ⌘Q again on "Quit Cra?", as in Arc.
+    var firstButtonKey: ((NSEvent) -> Bool)?
+
+    /// Arc's sheet in the app's appearance, read when its window is made: dark in Dark mode, light in Light (#990).
+    private(set) var palette = DialogPalette.dark
+
     private var presentedWindow: DialogPanel?
+
     private var completion: ((NSApplication.ModalResponse) -> Void)?
+
     private var runningModal = false
+
     private var result = NSApplication.ModalResponse.abort
 
-    init(title: String, message: String = "", actions: [DialogAction] = [DialogAction("OK")],
+    init(title: String, message: String = "", actions: [DialogAction] = [DialogAction(L10n.tr("OK"))],
          input: String? = nil, placeholder: String = "", requiresInput: Bool = false, suppressionTitle: String? = nil,
-         icon: Icon = .mark, width: CGFloat = 450, buttonSpacing: CGFloat = 38, buttonOutset: CGFloat = 10.5,
-         older: Bool = false) {
+         icon: Icon = .mark, list: ListBox? = nil, messageSpacing: CGFloat? = nil, width: CGFloat = 450, buttonSpacing: CGFloat = 38,
+         buttonOutset: CGFloat = 10.5, older: Bool = false, top: CGFloat? = nil, inputSpacing: CGFloat = 18) {
         self.title = title
         self.message = message
         self.actions = DialogActions(actions)
         self.icon = icon
+        self.list = list
+        self.messageSpacing = messageSpacing
         self.width = width
         self.buttonSpacing = buttonSpacing
         self.buttonOutset = buttonOutset
         self.older = older
+        self.top = top ?? (older ? 44 : 38.5)
+        self.inputSpacing = inputSpacing
         self.input = input
         self.placeholder = placeholder
         self.requiresInput = requiresInput
@@ -50,20 +87,46 @@ final class AppDialog {
         let error = error as NSError
         self.init(title: error.localizedDescription, message: error.localizedRecoverySuggestion ?? error.localizedFailureReason ?? "")
     }
+}
+
+extension AppDialog {
+    enum Icon: Equatable {
+        case mark, application, envelope, none
+        /// Arc's install sheet (#998): Cra's icon, an arrow to it, and the extension's icon (nil draws a placeholder).
+        case extensionInstall(NSImage?)
+        /// Arc's save-password sheet (#1513): a white key on a 62 pt tile.
+        case passwordKey
+    }
+
+    /// Lines in a box under the title, in Dia's style: the install sheet's "It can:" (#998).
+    struct ListBox {
+        let heading: String
+        let lines: [ExtensionInstallAsk.Permission]
+    }
+
+    var inset: CGFloat { older ? 48.5 : 38.5 }
 
     static func easelDeletion() -> AppDialog {
-        AppDialog(title: "Are you sure you want to delete this Easel?",
-                  message: "Doing so will delete the Easel permanently.",
-                  actions: [DialogAction("Delete", role: .destructive), .cancel])
+        AppDialog(title: L10n.tr("Are you sure you want to delete this Easel?"),
+                  message: L10n.tr("Doing so will delete the Easel permanently."),
+                  actions: [DialogAction(L10n.tr("Delete"), role: .destructive), .cancel])
+    }
+
+    /// Arc's question before a capture on an easel shows the live website (easel.liveWebCardEduDialogSeen), word for word.
+    static func easelLive() -> AppDialog {
+        AppDialog(title: L10n.tr("Replace this screenshot with the live website?"),
+                  message: L10n.tr("See an up-to-date, interactive view of whatever you've captured. This does not work on all sites. You can always flip back to the screenshot from this menu."),
+                  actions: [DialogAction(L10n.tr("Show Live Website")), .cancel])
     }
 
     /// Arc's privacy warning before a share link is made (Share Folder…, Share N Items…; #356,
     /// #357), word for word: Arc 1.17x's Dialogs.SheetWindow, captured at 2x on 11 Nov 2026 (560 pt
     /// card, the envelope 62 × 49.5 pt at 48.5, 44.5). Arc names the picked tabs a Folder too.
-    static func shareLink() -> AppDialog {
-        AppDialog(title: "Send this Folder to anyone, on any browser.",
-                  message: "Anyone with this link can view your Folder. Viewers won’t receive future updates and this permalink cannot be deleted.",
-                  actions: [DialogAction("Copy Link to Folder"), .cancel], suppressionTitle: "Never show me this again.",
+    /// Arc's warning before a share link, worded for what is shared: "Folder", or "Split View" (#600).
+    static func shareLink(kind: String = "Folder") -> AppDialog {
+        AppDialog(title: L10n.tr("Send this \(kind) to anyone, on any browser."),
+                  message: L10n.tr("Anyone with this link can view your \(kind). Viewers won’t receive future updates and this permalink cannot be deleted."),
+                  actions: [DialogAction(L10n.tr("Copy Link to \(kind)")), .cancel], suppressionTitle: L10n.tr("Never show me this again."),
                   icon: .envelope, width: 560, buttonSpacing: 32, buttonOutset: 21, older: true)
     }
 
@@ -92,7 +155,7 @@ final class AppDialog {
 
     @discardableResult
     func runModal(over parent: NSWindow?) -> NSApplication.ModalResponse {
-        if let parent, parent.attachedSheet != nil { return .abort }
+        if let parent, DialogPanel.host(for: parent).attachedSheet != nil { return .abort }
         let window = prepareWindow(over: parent)
         runningModal = true
         Self.presented = self
@@ -105,10 +168,24 @@ final class AppDialog {
 
     /// The dialog's window while it shows, for scenario hooks.
     var window: DialogPanel? { presentedWindow }
+
+    /// For scenarios (#990): the title and the colours the sheet took, as sRGB hex.
+    var debugLook: String {
+        func hex(_ c: RGB) -> String { String(format: "#%02X%02X%02X", Int((c.r * 255).rounded()), Int((c.g * 255).rounded()), Int((c.b * 255).rounded())) }
+        return "\(title) card=\(hex(palette.card)) title=\(hex(palette.title)) cancel=\(hex(palette.secondaryFill)) dark=\(palette.isDark ? 1 : 0)"
+    }
+
     var isShowing: Bool { presentedWindow != nil }
 
+    /// For scenarios: the title, the field's text, and whether the field has the keys with all of its text selected.
+    var debugField: String {
+        let editor = presentedWindow?.firstResponder as? NSTextView
+        let all = editor.map { $0.selectedRange() == NSRange(location: 0, length: ($0.string as NSString).length) } ?? false
+        return "\(title) input=\(input ?? "-") selected=\(all ? "all" : "none")"
+    }
+
     func present(over parent: NSWindow, completion: @escaping (NSApplication.ModalResponse) -> Void) {
-        guard parent.attachedSheet == nil else {
+        guard DialogPanel.host(for: parent).attachedSheet == nil else {
             completion(.abort)
             return
         }
@@ -126,6 +203,7 @@ final class AppDialog {
     func prepareWindow(over parent: NSWindow? = nil) -> DialogPanel {
         if let window = presentedWindow { return window }
         result = .abort
+        palette = DialogPalette(dark: NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) != .aqua)
         let window = DialogPanel(over: parent, content: AppDialogView(dialog: self))
         window.title = title
         window.onDismiss = { [self] in
@@ -135,25 +213,36 @@ final class AppDialog {
             if runningModal { NSApp.stopModal(withCode: result) }
             done?(result)
         }
+        // The panel sees a key before its field and the field's input method do.
         window.handleKey = { [weak self] event in
-            guard let self, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
-            if event.keyCode == 53 {
-                if let index = actions.cancelIndex { select(index) }
+            guard let self else { return false }
+            if !event.isARepeat, firstButtonKey?(event) == true {
+                select(0)
                 return true
             }
-            if event.keyCode == 36 || event.keyCode == 76 {
-                if let index = actions.defaultIndex { select(index) }
+            let hasMarkedText = (event.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
+            switch actions.keyOutcome(keyCode: event.keyCode, modifiers: event.modifierFlags.rawValue, hasMarkedText: hasMarkedText) {
+            case .press(let index):
+                select(index)
                 return true
+            case .swallow:
+                return true
+            case nil:
+                return false
             }
-            return false
         }
         presentedWindow = window
         return window
     }
 
+    /// Whether the button at `index` takes a click or its key now.
+    func isEnabled(at index: Int) -> Bool {
+        actions.isEnabled(at: index, input: input, requiresInput: requiresInput, held: holdsDefault)
+    }
+
     func select(_ index: Int) {
         guard let window = presentedWindow, !window.isDismissing, actions.buttons.indices.contains(index),
-              actions.isEnabled(at: index, input: input, requiresInput: requiresInput) else { return }
+              isEnabled(at: index) else { return }
         result = NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + index)
         window.close()
     }
@@ -161,12 +250,23 @@ final class AppDialog {
 
 private struct AppDialogView: View {
     @Perception.Bindable var dialog: AppDialog
-    @FocusState private var inputFocused: Bool
 
     var body: some View { WithPerceptionTracking {
         VStack(alignment: .leading, spacing: 0) {
             DialogScrollContent(width: dialog.width - 2 * dialog.inset, maximumHeight: max(140, (NSScreen.main?.visibleFrame.height ?? 800) - 250)) {
                 details
+            }
+            if dialog.input != nil {
+                DialogInputField(
+                    text: Binding(get: { dialog.input ?? "" }, set: { dialog.input = $0 }),
+                    placeholder: dialog.placeholder,
+                    width: dialog.width - 2 * dialog.inset,
+                    ink: NSColor(dialog.palette.fieldText)
+                )
+                .frame(height: 37)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color(dialog.palette.fieldFill)))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(dialog.palette.fieldEdge), lineWidth: 1))
+                .padding(.top, dialog.inputSpacing)
             }
             // Arc's extra choice ("Quit, and don’t ask again") sits at the card's left edge, the rest at its right.
             HStack(spacing: 7) {
@@ -179,12 +279,12 @@ private struct AppDialogView: View {
             .padding(.top, dialog.buttonSpacing)
         }
         .padding(.horizontal, dialog.inset)
-        .padding(.top, dialog.older ? 44 : 38.5)
+        .padding(.top, dialog.top)
         .padding(.bottom, 28)
         .frame(width: dialog.width)
         .fixedSize(horizontal: false, vertical: true)
         .modifier(DialogSurface(cornerRadius: 16))
-        .onAppear { inputFocused = dialog.input != nil }
+        .environment(\.dialogPalette, dialog.palette)
     } }
 
     private var details: some View {
@@ -192,6 +292,12 @@ private struct AppDialogView: View {
             if dialog.icon == .envelope {
                 ShareEnvelopeIcon()
                     .frame(width: 62, height: 49.5)
+                    .accessibilityHidden(true)
+            } else if case .extensionInstall(let image) = dialog.icon {
+                ExtensionInstallIcons(extensionIcon: image)
+                    .accessibilityHidden(true)
+            } else if dialog.icon == .passwordKey {
+                PasswordKeyTile()
                     .accessibilityHidden(true)
             } else if dialog.icon != .none {
                 ZStack {
@@ -211,38 +317,30 @@ private struct AppDialogView: View {
             }
             Text(dialog.title)
                 .font(.system(size: 17.5, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color(dialog.palette.title))
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, dialog.icon == .none ? 0 : dialog.icon == .envelope ? 23.5 : dialog.icon == .application ? 18 : 17.5)
+                .padding(.top, titleSpacing)
             if !dialog.message.isEmpty {
                 Text(dialog.message)
                     .font(.system(size: 14))
                     .lineSpacing(0.7)
-                    .foregroundStyle(DialogTheme.body)
+                    .foregroundStyle(Color(dialog.palette.body))
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, dialog.older ? 8 : 16)
+                    .padding(.top, dialog.messageSpacing ?? (dialog.older ? 8 : 16))
             }
-            if dialog.input != nil {
-                TextField(dialog.placeholder, text: Binding(get: { dialog.input ?? "" }, set: { dialog.input = $0 }))
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 14))
-                    .foregroundStyle(.white)
-                    .focused($inputFocused)
-                    .padding(.horizontal, 12)
-                    .frame(height: 37)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(hex: "#383E4F")))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(hex: "#737884"), lineWidth: 1))
-                    .padding(.top, 18)
+            if let list = dialog.list {
+                DialogListBox(heading: list.heading, lines: list.lines)
+                    .padding(.top, dialog.messageSpacing ?? 16)
             }
             if let title = dialog.suppressionTitle, dialog.older {
-                DialogCheckbox(title: title, isOn: $dialog.isSuppressed)
+                DialogCheckbox(title: title, isOn: $dialog.isSuppressed, palette: dialog.palette)
                     .padding(.leading, 1)
                     .padding(.top, 14)
             } else if let title = dialog.suppressionTitle {
                 Toggle(title, isOn: $dialog.isSuppressed)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 13))
-                    .foregroundStyle(DialogTheme.body)
+                    .foregroundStyle(Color(dialog.palette.body))
                     .padding(.top, 18)
             }
         }
@@ -250,11 +348,22 @@ private struct AppDialogView: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var titleSpacing: CGFloat {
+        switch dialog.icon {
+        case .none: return 0
+        case .envelope: return 23.5
+        // Arc 1.176.0's install sheet (2x capture, 30 Nov 2026): the title's caps 120 pt down, 20 pt under the icons' art.
+        case .extensionInstall: return 16.5
+        case .passwordKey: return 17.5
+        case .application: return 18
+        case .mark: return 17.5
+        }
+    }
+
     private func buttons(_ order: [Int]) -> some View {
         ForEach(order, id: \.self) { index in WithPerceptionTracking {
             let action = dialog.actions.buttons[index]
-            DialogButton(title: action.title, key: dialog.actions.key(at: index),
-                         enabled: dialog.actions.isEnabled(at: index, input: dialog.input, requiresInput: dialog.requiresInput),
+            DialogButton(title: action.title, key: dialog.actions.key(at: index), enabled: dialog.isEnabled(at: index),
                          style: style(action.role)) { dialog.select(index) }
         } }
     }
@@ -265,6 +374,22 @@ private struct AppDialogView: View {
         case .destructive: return .destructive
         case .secondary, .cancel: return .secondary
         }
+    }
+}
+
+/// The tile on Arc's save-password sheet (#1513), to the reporter's 2x capture of Arc (issue 1513, 11 Dec 2026): 62 pt
+/// square in #2A2E47 on the card's #111525, a white upright key 33 pt tall in its middle (key.fill draws 38.2 pt high for that).
+struct PasswordKeyTile: View {
+    var body: some View { WithPerceptionTracking {
+        RoundedRectangle(cornerRadius: 13, style: .continuous)
+            .fill(Color(.sRGB, red: 42 / 255, green: 46 / 255, blue: 71 / 255))
+            .frame(width: 62, height: 62)
+            .overlay(key.resizable().renderingMode(.template).scaledToFit().frame(height: 38.2).foregroundStyle(.white))
+    } }
+
+    /// Through NSImage: SwiftUI's Image(systemName:) draws nothing in a view cached to a bitmap (the dialog snapshots).
+    private var key: Image {
+        Image(nsImage: NSImage(systemSymbolName: "key.fill", accessibilityDescription: nil) ?? NSImage())
     }
 }
 
@@ -299,18 +424,68 @@ struct ShareEnvelopeIcon: View {
     } }
 }
 
+/// The row over Arc 1.176.0's install sheet (#998), from its 2x capture (30 Nov 2026; a screenshot, so to about half a
+/// point): the app's icon with its art 62 pt across, an arrow pointing at it from the extension, and the extension's
+/// icon in a 62 pt square, as Chromium's 128 px icons put their art in the middle 96 px (Snake's art is 47 pt). The arrow
+/// is 25.5 × 20.5 pt with a 2.25 pt round stroke, 18.5 pt from the app's art and 17.75 pt from the extension's square.
+struct ExtensionInstallIcons: View {
+    let extensionIcon: NSImage?
+    @Environment(\.dialogPalette) private var palette
+
+    var body: some View { WithPerceptionTracking {
+        HStack(spacing: 0) {
+            // Cra's icon, on macOS's icon grid, has its art in the middle 824 of its 1024 px, so a 77 pt square shows Arc's
+            // 62 pt of art; the row lays out the art alone.
+            Image(nsImage: NSApp.applicationIconImage).resizable()
+                .frame(width: 77, height: 77)
+                .padding(-7.5)
+            InstallArrow()
+                .stroke(Color(palette.arrow), style: StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round))
+                .frame(width: 25.5, height: 20.5)
+                .padding(.leading, 18.5)
+                .padding(.trailing, 17.75)
+            Group {
+                if let extensionIcon {
+                    Image(nsImage: extensionIcon).resizable().interpolation(.high)
+                } else {
+                    // Chromium gives every extension an icon, its puzzle piece when it has none; a made-up prompt has none.
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color(palette.listFill))
+                        .overlay(Image(systemName: "puzzlepiece.extension.fill").font(.system(size: 22)).foregroundStyle(Color(palette.arrow)))
+                        .padding(7.75)
+                }
+            }
+            .frame(width: 62, height: 62)
+        }
+    } }
+
+    /// A left arrow drawn for its stroke: the tip at the left, the head 11 pt long.
+    private struct InstallArrow: Shape {
+        func path(in rect: CGRect) -> Path {
+            let inset = 1.125, mid = rect.midY
+            var path = Path()
+            path.move(to: CGPoint(x: rect.maxX - inset, y: mid))
+            path.addLine(to: CGPoint(x: rect.minX + inset, y: mid))
+            path.move(to: CGPoint(x: rect.minX + 11.25, y: rect.minY + inset))
+            path.addLine(to: CGPoint(x: rect.minX + inset, y: mid))
+            path.addLine(to: CGPoint(x: rect.minX + 11.25, y: rect.maxY - inset))
+            return path
+        }
+    }
+}
+
 /// Arc's checkbox on its older dialog sheet: a 16 pt dark rounded square, no border, and the label
 /// in near-white 13 pt, 14 pt to its right; ticked, Display P3 #397CF7 with a 2 pt white check (2x captures of
 /// the share warning in Arc 1.17x, 11 and 12 Nov 2026).
 struct DialogCheckbox: View {
     let title: String
     @Binding var isOn: Bool
+    var palette = DialogPalette.dark
 
     var body: some View { WithPerceptionTracking {
         Button { isOn.toggle() } label: {
             HStack(spacing: 13) {
                 RoundedRectangle(cornerRadius: 4)
-                    .fill(isOn ? Color(.displayP3, red: 0x39 / 255, green: 0x7C / 255, blue: 0xF7 / 255) : Color(hex: "#2D3243"))
+                    .fill(isOn ? Color(.displayP3, red: 0x39 / 255, green: 0x7C / 255, blue: 0xF7 / 255) : Color(palette.checkboxFill))
                     .frame(width: 16, height: 16)
                     .overlay {
                         if isOn {
@@ -322,11 +497,98 @@ struct DialogCheckbox: View {
                             .stroke(.white, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
                         }
                     }
-                Text(title).font(.system(size: 13)).foregroundStyle(Color(hex: "#DBDCDF"))
+                Text(title).font(.system(size: 13)).foregroundStyle(Color(palette.checkboxLabel))
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? [.isSelected] : [])
     } }
+}
+
+/// Native AppKit text input for `AppDialog` so typing, clicking anywhere in the box,
+/// and Edit-menu shortcuts (`⌘V`, `⌘A`, `⌘C`, `⌘Z`) work reliably inside sheet `NSPanel`s.
+private struct DialogInputField: NSViewRepresentable {
+    @Binding var text: String
+    let placeholder: String
+    let width: CGFloat
+    var ink = NSColor.white
+
+    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
+
+    func makeNSView(context: Context) -> DialogInputContainer {
+        let container = DialogInputContainer(placeholder: placeholder, width: width, ink: ink)
+        container.field.delegate = context.coordinator
+        container.field.stringValue = text
+        return container
+    }
+
+    func updateNSView(_ container: DialogInputContainer, context: Context) {
+        context.coordinator.text = $text
+        if container.field.stringValue != text {
+            container.field.stringValue = text
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var text: Binding<String>
+        init(text: Binding<String>) { self.text = text }
+
+        func controlTextDidChange(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            if text.wrappedValue != field.stringValue {
+                text.wrappedValue = field.stringValue
+            }
+        }
+    }
+}
+
+@MainActor
+final class DialogInputContainer: NSView {
+    let field = NSTextField()
+    private var didAutoFocus = false
+
+    init(placeholder: String, width: CGFloat, ink: NSColor = .white) {
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 37))
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.font = .systemFont(ofSize: 14)
+        field.textColor = ink
+        field.usesSingleLineMode = true
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.placeholderAttributedString = NSAttributedString(
+            string: placeholder,
+            attributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: ink.withAlphaComponent(0.45)]
+        )
+        addSubview(field)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let lineHeight = ceil(field.fittingSize.height)
+        let insetX: CGFloat = 12
+        field.frame = NSRect(x: insetX, y: floor((bounds.height - lineHeight) / 2),
+                             width: max(0, bounds.width - insetX * 2), height: lineHeight)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window, !didAutoFocus else { return }
+        didAutoFocus = true
+        DispatchQueue.main.async { [weak self, weak window] in
+            guard let self, let window, window.isVisible else { return }
+            window.makeFirstResponder(self.field)
+        }
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.mouseDown(with: event)
+    }
 }

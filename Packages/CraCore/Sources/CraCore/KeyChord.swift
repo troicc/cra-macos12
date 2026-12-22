@@ -65,6 +65,12 @@ public struct KeyChord: Codable, Hashable {
         18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0",
     ]
 
+    /// Where each Latin letter sits on an ANSI (QWERTY) keyboard: virtual key codes are places, not characters.
+    static let letterKeyCode: [String: UInt16] = [
+        "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
+        "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
+    ]
+
     static let unshift: [String: String] = [
         "\u{19}": tab, "\u{7F}": delete, "{": "[", "}": "]", "<": ",", ">": ".", "?": "/", "+": "=", "_": "-",
         "~": "`", ":": ";", "\"": "'", "|": "\\",
@@ -89,6 +95,9 @@ public struct KeyChord: Codable, Hashable {
         // Turkish Q types "-" on the ANSI "=" key, and "=" itself as ⇧0: matching "=" by place
         // turned ⌘- into Zoom In (GitHub #212).
         if let code = Self.ansiKeyCode[key], press.keyCode == code, !typable(key) { return .position }
+        // Hebrew, Russian, Greek and Arabic type their own letters on the letter keys; their ⌘ layer is QWERTY, and
+        // the menu bar, Arc and Chrome take a letter's shortcut from the key in its QWERTY place (GitHub #2135).
+        if let code = Self.letterKeyCode[key], press.keyCode == code, !typable(key) { return .position }
         // ⇧ on the digit row types "!", "@", "\"" and so on, which differ by layout: a chord of
         // ⇧ and a digit (Arc's ⌃⇧1, Switch to Split View 1) takes the key in that digit's place.
         if keys.contains(.shift), Self.digitKeyCode[press.keyCode] == key { return .position }
@@ -119,10 +128,37 @@ public struct KeyChord: Codable, Hashable {
     /// The Delete key as a menu's key equivalent wants it (NSBackspaceCharacter), shown ⌫.
     /// Its key events carry U+007F, which the app reads as this.
     public static let delete = "\u{8}"
+    /// The forward Delete key (NSDeleteFunctionKey), shown ⌦ in menus and key caps.
+    public static let forwardDelete = "\u{F728}"
     /// F12 (NSF12FunctionKey): Arc's second Developer Tools key.
     public static let f12 = "\u{F70F}"
     /// The space bar: Arc's Reveal Current Tab is ⌃Space, shown ⌃⎵.
     public static let space = " "
+    /// The Escape key (NSEvent's U+001B), shown ⎋: with a modifier it can be a shortcut, ⇧⎋ for the Task Manager (#855).
+    public static let escape = "\u{1B}"
+
+    /// What a key press does while Settings ▸ Shortcuts records one. Plain Esc stops recording;
+    /// Esc with a modifier records. Plain ⌫/⌦ or ⇧ alone clear; with ⌘, ⌃ or ⌥ they record.
+    public enum RecordingStep: Equatable { case cancel, clear, record }
+
+    /// ⌫/⌦ clear unless ⌘, ⌃ or ⌥ is held; ⇧ alone still clears.
+    public static func recordingStep(keyCode: UInt16, modifiers: UInt) -> RecordingStep {
+        let held = Modifiers(rawValue: modifiers).intersection([.shift, .control, .option, .command])
+        if keyCode == 53 { return held.isEmpty ? .cancel : .record }
+        if keyCode == 51 || keyCode == 117 {
+            return held.intersection([.command, .control, .option]).isEmpty ? .clear : .record
+        }
+        return .record
+    }
+
+    /// Whether a recorded key can be a shortcut: a special key (Tab, the arrows, a function key) or Esc with any
+    /// modifier, else a key with ⌘, ⌃ or ⌥ (a bare letter, or one with only ⇧, is typing).
+    public static func isRecordable(key: String, modifiers: UInt) -> Bool {
+        let held = Modifiers(rawValue: modifiers).intersection([.shift, .control, .option, .command])
+        if key == escape { return !held.isEmpty }
+        let special = [tab, left, right, up, down].contains(key) || (key.unicodeScalars.first.map { $0.value >= 0xF704 && $0.value <= 0xF71F } ?? false)
+        return special || !held.intersection([.command, .control, .option]).isEmpty
+    }
 
     /// How menus and the command bar show it: ⌃⌥⇧⌘ in Apple's order, then the key.
     public var display: String { caps.joined() }
@@ -141,8 +177,10 @@ public struct KeyChord: Codable, Hashable {
         case Self.up: s.append("↑")
         case Self.down: s.append("↓")
         case Self.delete: s.append("⌫")
+        case Self.forwardDelete: s.append("⌦")
         case Self.f12: s.append("F12")
         case Self.space: s.append("⎵")
+        case Self.escape: s.append("⎋")
         default: s.append(key.uppercased())
         }
         return s

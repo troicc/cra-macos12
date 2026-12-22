@@ -10,7 +10,7 @@ import AppKit
 /// widget activation without checking that the window really is key, and `windowDidResignKey`
 /// into deactivation unless the window still is key. So Cra calls them when a page takes or
 /// loses focus. Only one host is active at a time. If the engine stops taking these calls at
-/// face value (a CEF update, or the move off CEF), the `extension-*-context` scenarios fail.
+/// face value (a Chromium update), the `extension-*-context` scenarios fail.
 enum ChromiumPageFocus {
     private static weak var focusedHost: NSWindow?
     private static var changingFocus = false
@@ -26,6 +26,8 @@ enum ChromiumPageFocus {
         // Cra can focus a page while its Chromium host cannot become key, or before
         // AppKit delivers its activation. Extensions must see that page as current now.
         window.delegate?.windowDidBecomeKey?(Notification(name: NSWindow.didBecomeKeyNotification, object: window))
+        // Chrome orders that window's children now, and takes an extension popup's bubble back from Cra's frame (#786).
+        NotificationCenter.default.post(name: ExtensionPopupWindow.chromeFocusMayHaveChanged, object: window)
     }
 
     static func blur(_ window: NSWindow) {
@@ -34,5 +36,6 @@ enum ChromiumPageFocus {
         defer { changingFocus = false }
         focusedHost = nil
         window.delegate?.windowDidResignKey?(Notification(name: NSWindow.didResignKeyNotification, object: window))
+        NotificationCenter.default.post(name: ExtensionPopupWindow.chromeFocusMayHaveChanged, object: window)
     }
 }

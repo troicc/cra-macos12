@@ -24,25 +24,12 @@ struct ImportCategory: Identifiable {
     let symbol: String
     var detail: String
     var state: State = .waiting
+    /// The tile's count of what came over; its skipped items open from the tile.
+    var report: ImportReport?
 }
 
 extension ImportPlan {
-    /// The plan restricted to what the user picked.
-    func selecting(spaces: Set<Int>, favorites: Bool) -> ImportPlan {
-        var p = self
-        p.spaces = spaces.sorted().compactMap { $0 < self.spaces.count ? self.spaces[$0] : nil }
-        if !favorites { p.favorites = [] }
-        return p
-    }
-
     var isEmpty: Bool { spaces.isEmpty && favorites.isEmpty && archive.isEmpty }
-}
-
-extension ImportedSpace {
-    var itemCount: Int {
-        func count(_ items: [ImportedItem]) -> Int { items.reduce(0) { $0 + ($1.isFolder ? count($1.children) : 1) } }
-        return count(pinned) + count(today)
-    }
 }
 
 /// What the app does once the flow ends: focus the first imported space and,
@@ -69,89 +56,123 @@ struct PinCandidate: Identifiable, Hashable {
 final class ImportFlowModel {
     /// Browsers with something to bring over; only these can be picked.
     let sources = ImportSource.allCases.filter(\.isAvailable)
-    /// What the browser step shows: every browser Cra imports from, the available ones first
-    /// and the rest dimmed (ImportSourceList).
-    var listedSources: [ImportSource] {
-        let available = Set(sources.map(\.id))
-        let byID = Dictionary(uniqueKeysWithValues: ImportSource.allCases.map { ($0.id, $0) })
-        return ImportSourceList.ordered(ImportSource.allCases.map(\.id), available: available).compactMap { byID[$0] }
-    }
+
     var step: ImportStep
+
     /// Direction of the last step change, for the slide transition.
     var forward = true
+
     private(set) var source: ImportSource?
+
     private(set) var plan: ImportPlan?
+
     private(set) var loadError: String?
+
+    /// Reads the picked browser's plan; a later pick drops an earlier one's.
+    private let planLoader = ImportPlanLoader()
+
     /// macOS won't let Cra read the picked browser's folder until Cra has Full Disk Access.
     private(set) var needsFullDiskAccess = false
 
     var selectedSpaces: Set<Int> = []
+
     var includeFavorites = true
+
     var includeArchive = true
+
     var includeSettings = true
+
     /// The space the preview shows: the last one hovered or toggled.
-    var previewSpace: Int?
+    var previewSpace: Int? {
+        didSet { if previewSpace != oldValue { openPreviewFolders = [] } }
+    }
+
+    /// The folders open in the preview (ImportPreviewRow.id). Another space starts with its own closed.
+    private(set) var openPreviewFolders: Set<[Int]> = []
 
     private(set) var extensions: [ImportableExtension] = []
+
     var selectedExtensions: Set<String> = []
 
     private(set) var categories: [ImportCategory] = []
+
     private(set) var failures: [String] = []
+
     private(set) var finished = false
+
     private(set) var importedExtensionCount = 0
+
     private var importedSpaceID: UUID?
+
     /// The Cra profiles the import put the source's profiles on (Arc, GitHub #131).
     private var importedProfiles = ImportProfileMap()
 
     // Default browser step: Dia's NewDefaultBrowserViewModel options.
     var setAsDefault = true
-    var addToDock = true
-    var launchAtLogin = false
+
+    var launchAtLogin = LoginItemChoice()
+
     private(set) var applyingSystemOptions = false
+
     private(set) var systemError: String?
+
     let system = SystemIntegration.shared
 
     // Unlock step (Dia's ImportProfilePickerView): profiles whose passwords and cookies come over.
     private(set) var credentialProfiles: [ChromiumProfile] = []
+
     var selectedProfiles: Set<String> = []
+
     private(set) var unlocking = false
+
     /// Read and decrypted, staged for the next launch once the import runs.
     private(set) var credentials = ImportedCredentials()
+
     private(set) var credentialError: String?
+
     /// Dia's sidebar could not be unlocked or read; the unlock step says so and offers a retry.
     private(set) var unlockError: String?
+
     private(set) var credentialsAttempted = false
+
     private(set) var credentialsStaged = false
 
     // Safari export / Firefox passwords file.
     private(set) var exportFileName: String?
+
     private(set) var exportError: String?
+
     private(set) var readingExport = false
+
     private var exportTopSites: [TopSite] = []
 
     // Pinned tabs step.
     private(set) var pinCandidates: [PinCandidate] = []
+
     private(set) var pinIcons: [String: NSImage] = [:]
+
     var selectedPins: Set<String> = []
+
     private var pinsLoaded = false
 
     // Personalization step.
     private(set) var chosenTheme: Int?
 
     private var faviconCache: [String: NSImage] = [:]
+
     private let store: SidebarStore
+
     private let favicons: FaviconCache
+
     /// First launch: the flow is the onboarding, so it cannot be closed, only skipped or finished.
     let firstRun: Bool
-    let onClose: () -> Void
-    private let onFinish: (ImportOutcome) -> Void
 
-    /// Nothing to offer once Cra already opens links and sits in the Dock.
-    static var offersDefaultBrowserStep: Bool {
-        let s = SystemIntegration.shared
-        s.refresh()
-        return !(s.isDefaultBrowser && s.isInDock)
-    }
+    /// The first launch's intro over the cover (#1877), while it plays.
+    private(set) var intro: FirstLaunchIntroPlayer?
+
+    let onClose: () -> Void
+
+    private let onFinish: (ImportOutcome) -> Void
 
     init(store: SidebarStore, favicons: FaviconCache, firstRun: Bool, onClose: @escaping () -> Void,
          onFinish: @escaping (ImportOutcome) -> Void) {
@@ -162,8 +183,41 @@ final class ImportFlowModel {
         self.onFinish = onFinish
         step = firstRun ? .cover : .source
         setAsDefault = !system.isDefaultBrowser
-        addToDock = !system.isInDock
-        launchAtLogin = system.launchesAtLogin
+        if firstRun { startIntro() }
+    }
+
+    /// Once per Mac, before the cover; never with Reduce Motion on.
+    private func startIntro() {
+        let start = FirstLaunchIntro.start(firstRun: firstRun, played: store.settings.introPlayed,
+                                           reduceMotion: ReduceMotion.isOn)
+        switch start {
+        case .plays: CraLog.note("first launch intro: plays")
+        case .notFirstLaunch: return
+        case .alreadyPlayed: CraLog.note("first launch intro: not shown, played before")
+        case .reduceMotion: CraLog.note("first launch intro: not shown, Reduce motion is on")
+        }
+        guard start == .plays else { return }
+        store.settings.introPlayed = true
+        intro = FirstLaunchIntroPlayer { [weak self] _ in self?.intro = nil }
+    }
+}
+
+extension ImportFlowModel {
+    /// What the browser step shows: every browser Cra imports from in ImportSourceList's order, the ones this Mac
+    /// has something to bring over from first and the rest after them, dimmed (#1917).
+    var listedSources: [ImportSource] {
+        let byID = Dictionary(uniqueKeysWithValues: ImportSource.allCases.map { ($0.id, $0) })
+        return ImportSourceList.ordered(ImportSource.allCases.map(\.id), importable: Set(sources.map(\.id))).compactMap { byID[$0] }
+    }
+
+    /// For scenarios (#1917): the browser step's cards in order, "*" after the ones that can be imported.
+    var debugListedSources: String { listedSources.map { $0.id + (sources.contains($0) ? "*" : "") }.joined(separator: ",") }
+
+    /// Nothing to offer once Cra already opens links.
+    static var offersDefaultBrowserStep: Bool {
+        let s = SystemIntegration.shared
+        s.refreshDefaultBrowser()
+        return !s.isDefaultBrowser
     }
 
     func finish() {
@@ -180,8 +234,10 @@ final class ImportFlowModel {
 
     func continueFromCover() { go(Self.offersDefaultBrowserStep ? .defaultBrowser : .privacy) }
 
-    /// Applies the ticked options in Dia's order (the default browser prompt
-    /// first, then Dock and login item), then moves on.
+    /// Applies the ticked options in Dia's order (the default browser prompt first, then the login item), then moves on.
+    /// Dia's "Add to Dock" row isn't here: it rewrote the Dock's preferences and restarted the Dock, which on macOS 26
+    /// could leave the Mac with no Dock, wallpaper or ⌘Tab (#1962). Cra is in the Dock while it runs, and the Dock's
+    /// own Options ▸ Keep in Dock keeps it there.
     func continueFromDefaultBrowser(applying: Bool = true) {
         guard !applyingSystemOptions else { return }
         Task { @MainActor in
@@ -190,8 +246,7 @@ final class ImportFlowModel {
                 applyingSystemOptions = true
                 systemError = nil
                 if setAsDefault && !system.isDefaultBrowser { await system.makeDefaultBrowser() }
-                if addToDock && !system.isInDock && !system.addToDock() { systemError = "Cra could not be added to the Dock." }
-                if launchAtLogin != system.launchesAtLogin, let err = system.setLaunchAtLogin(launchAtLogin) { systemError = err }
+                if let on = launchAtLogin.change(current: system.launchesAtLogin), let err = system.setLaunchAtLogin(on) { systemError = err }
                 applyingSystemOptions = false
                 // A refusal is worth reading before the step goes away.
                 if systemError != nil { return }
@@ -200,10 +255,14 @@ final class ImportFlowModel {
         }
     }
 
-    /// Dia's disclosure step: the ad and tracker blocker checkbox.
-    var blockAdsAndTrackers: Bool {
-        get { store.settings.blockAdsAndTrackers }
-        set { store.settings.blockAdsAndTrackers = newValue }
+    var adAwayEnabled: Bool {
+        get { store.settings.adAwayEnabled }
+        set { store.settings.adAwayEnabled = newValue }
+    }
+
+    var anudeepEnabled: Bool {
+        get { store.settings.anudeepEnabled }
+        set { store.settings.anudeepEnabled = newValue }
     }
 
     /// Dia's disclosure step, its other checkbox ("Help improve Dia by sharing content data"):
@@ -262,14 +321,15 @@ final class ImportFlowModel {
         exportFileName = nil
         exportError = nil
         exportTopSites = []
+        plan = nil
         if s.needsExportedFile || needsFullDiskAccess {
-            plan = nil
+            planLoader.cancel()
         } else {
-            do {
-                setPlan(try s.plan())
-            } catch {
-                plan = nil
-                loadError = error.localizedDescription
+            planLoader.load({ try s.plan() }) { result in
+                switch result {
+                case .success(let p): self.setPlan(p)
+                case .failure(let error): self.loadError = error.localizedDescription
+                }
             }
         }
         credentialProfiles = s.credentialProfiles
@@ -292,9 +352,9 @@ final class ImportFlowModel {
     func continueFromSource() {
         guard canContinueFromSource, let source else { return }
         switch source.kind {
-        case .safari: go(.safariExport)
+        case .safari, .bookmarksFile: go(.safariExport)
         case .firefox, .zen: go(.passwordsFile)
-        case .arc, .dia, .yab, .ardia, .chromium: credentialProfiles.isEmpty ? goToSpaces() : go(.unlock)
+        case .arc, .dia, .yab, .ardia, .phi, .crest, .chromium: credentialProfiles.isEmpty ? goToSpaces() : go(.unlock)
         }
     }
 
@@ -323,7 +383,7 @@ final class ImportFlowModel {
     func profileNames(of e: ImportableExtension) -> [String]? {
         guard let plan else { return nil }
         var map = ImportProfileMap()
-        var names = ["Default": "Default"]
+        var names = ["Default": store.profileName(nil)]
         for sp in plan.selecting(spaces: selectedSpaces, favorites: false).spaces {
             if let p = sp.profile { map.folders[p.folder] = p.folder; names[p.folder] = p.name } else { map.folders["Default"] = "Default" }
         }
@@ -372,8 +432,8 @@ final class ImportFlowModel {
             case .failure(let error)?:
                 // Dia's older files no longer match its sidebar: stay here rather than import them.
                 unlockError = error is CredentialImportError
-                    ? "macOS didn't unlock Dia's data. Dia encrypts your spaces and tabs, so Cra needs your computer password to bring them over."
-                    : "Cra couldn't read your Dia spaces and tabs. This version of Dia may store them differently."
+                    ? L10n.tr("macOS didn't unlock Dia's data. Dia encrypts your spaces and tabs, so Cra needs your computer password to bring them over.")
+                    : L10n.tr("Cra couldn't read your Dia spaces and tabs. This version of Dia may store them differently.")
                 return
             case nil: break
             }
@@ -404,6 +464,7 @@ final class ImportFlowModel {
             let result = await Task.detached(priority: .userInitiated) { () -> Result<SafariExport, Error> in
                 Result {
                     if kind == .safari { return try SafariImporter.read(url) }
+                    if kind == .bookmarksFile { return try BookmarksFileImporter.read(url) }
                     guard url.pathExtension.lowercased() == "csv", let text = try? String(contentsOf: url, encoding: .utf8) else {
                         throw SafariExportError.invalid
                     }
@@ -416,7 +477,7 @@ final class ImportFlowModel {
             switch result {
             case .success(let export):
                 exportFileName = url.lastPathComponent
-                if kind == .safari { setPlan(export.plan) }
+                if kind.takesExportedFile { setPlan(export.plan) }
                 exportTopSites = export.topSites
                 credentials = ImportedCredentials(logins: export.logins)
                 credentialsAttempted = !export.logins.isEmpty
@@ -432,14 +493,14 @@ final class ImportFlowModel {
         exportError = nil
         credentials = ImportedCredentials()
         credentialsAttempted = false
-        if source?.kind == .safari { plan = nil }
+        if source?.kind.takesExportedFile == true { plan = nil }
     }
 
     func continueFromExport() { goToSpaces() }
 
     func skipExport() {
         clearExport()
-        if source?.kind == .safari { afterImport() } else { goToSpaces() }
+        if source?.kind.takesExportedFile == true { afterImport() } else { goToSpaces() }
     }
 
     /// Back to the step that produced the passwords, for "Try Again".
@@ -447,7 +508,7 @@ final class ImportFlowModel {
         guard let source else { return }
         credentialsStaged = false
         switch source.kind {
-        case .safari: go(.safariExport)
+        case .safari, .bookmarksFile: go(.safariExport)
         case .firefox, .zen: go(.passwordsFile)
         default: go(.unlock)
         }
@@ -468,6 +529,25 @@ final class ImportFlowModel {
         return plan.spaces[i].theme
     }
 
+    enum PreviewList: Int { case pinned, today }
+
+    /// What opens in the preview: a folder with something in it. A split's panes share its row.
+    static func previewChildren(_ item: ImportedItem) -> [ImportedItem]? {
+        item.isFolder && item.split == nil && !item.children.isEmpty ? item.children : nil
+    }
+
+    func previewRows(_ items: [ImportedItem], _ list: PreviewList) -> [ImportPreviewRow<ImportedItem>] {
+        ImportPreviewRows.rows(items, list: list.rawValue, open: openPreviewFolders, children: Self.previewChildren)
+    }
+
+    func previewFavorites(of space: ImportedSpace) -> [ImportedItem] {
+        (space.favorites + (includeFavorites ? plan?.favorites ?? [] : [])).filter { !$0.isFolder }
+    }
+
+    func togglePreviewFolder(_ id: [Int]) {
+        if openPreviewFolders.contains(id) { openPreviewFolders.remove(id) } else { openPreviewFolders.insert(id) }
+    }
+
     func favicon(for item: ImportedItem) -> NSImage? {
         guard let url = item.url else { return nil }
         let key = item.faviconPath ?? url
@@ -483,36 +563,41 @@ final class ImportFlowModel {
         let plan = self.plan ?? ImportPlan(source: source?.name ?? "")
         let chosen = withExtensions ? extensions.filter { selectedExtensions.contains($0.id) } : []
         let selection = plan.selecting(spaces: selectedSpaces, favorites: includeFavorites)
+        // A tile with only skips still shows, so a file that could not be read is seen.
+        let expected = selection.report(includeArchive: includeArchive)
         var cats: [ImportCategory] = []
         if !selection.spaces.isEmpty {
-            cats.append(ImportCategory(id: "spaces", title: "Spaces", symbol: "square.stack.fill",
-                                       detail: count(selection.spaces.count, "space")))
-            cats.append(ImportCategory(id: "tabs", title: "Tabs & Folders", symbol: "pin.fill",
-                                       detail: count(selection.spaces.reduce(0) { $0 + $1.itemCount }, "tab")))
+            cats.append(ImportCategory(id: "spaces", title: L10n.tr("Spaces"), symbol: "square.stack.fill",
+                                       detail: L10n.plural("%lld spaces", selection.spaces.count)))
         }
-        let favoriteCount = selection.spaces.reduce(selection.favorites.count) { $0 + $1.favorites.count }
-        if favoriteCount > 0 {
-            cats.append(ImportCategory(id: "favorites", title: "Favorites", symbol: "star.fill", detail: count(favoriteCount, "favorite")))
+        if expected[.tabs].isShown {
+            cats.append(ImportCategory(id: "tabs", title: L10n.tr("Tabs & Folders"), symbol: "pin.fill", detail: L10n.plural("%lld tabs", expected[.tabs].copied)))
         }
-        if includeArchive && !plan.archive.isEmpty {
-            cats.append(ImportCategory(id: "archive", title: "Archive", symbol: "archivebox.fill", detail: count(plan.archive.count, "tab")))
+        if expected[.favorites].isShown {
+            cats.append(ImportCategory(id: "favorites", title: L10n.tr("Favorites"), symbol: "star.fill", detail: L10n.plural("%lld favorites", expected[.favorites].copied)))
+        }
+        if expected[.archive].isShown {
+            cats.append(ImportCategory(id: "archive", title: L10n.tr("Archive"), symbol: "archivebox.fill", detail: L10n.plural("%lld tabs", expected[.archive].copied)))
         }
         if !credentials.logins.isEmpty {
-            cats.append(ImportCategory(id: "passwords", title: "Passwords", symbol: "key.fill", detail: count(credentials.logins.count, "password")))
+            cats.append(ImportCategory(id: "passwords", title: L10n.tr("Passwords"), symbol: "key.fill", detail: L10n.plural("%lld passwords", credentials.logins.count)))
         }
         if !credentials.cookies.isEmpty {
-            cats.append(ImportCategory(id: "cookies", title: "Sign-ins", symbol: "person.badge.key.fill", detail: count(credentials.cookies.count, "cookie")))
+            cats.append(ImportCategory(id: "cookies", title: L10n.tr("Sign-ins"), symbol: "person.badge.key.fill", detail: L10n.plural("%lld cookies", credentials.cookies.count)))
         }
         if !chosen.isEmpty {
-            cats.append(ImportCategory(id: "extensions", title: "Extensions", symbol: "puzzlepiece.extension.fill", detail: count(chosen.count, "extension")))
+            cats.append(ImportCategory(id: "extensions", title: L10n.tr("Extensions"), symbol: "puzzlepiece.extension.fill", detail: L10n.plural("%lld extensions", chosen.count)))
         }
         if includeSettings && !plan.settings.isEmpty {
-            cats.append(ImportCategory(id: "settings", title: "Settings", symbol: "gearshape.fill", detail: "Auto-archive"))
+            cats.append(ImportCategory(id: "settings", title: L10n.tr("Settings"), symbol: "gearshape.fill", detail: L10n.tr("Auto-archive")))
         }
         categories = cats
         failures = []
         finished = false
         go(.progress)
+        // From now on Cra may read this browser's folder for what follows from the import: its
+        // native messaging manifests (1Password, Bitwarden…) link at once, and at every launch (#757).
+        if let source { NativeMessagingHosts.recordImport(from: source, into: AppPaths.chromiumCache) }
 
         // A fresh install starts with one empty space; once real spaces arrive it only gets in the way.
         let emptyBefore = firstRun && !selection.spaces.isEmpty
@@ -522,6 +607,10 @@ final class ImportFlowModel {
                                  replacing: emptyBefore.map(\.id))
         importedSpaceID = result.spaceIDs.first
         importedProfiles = result.profiles
+        // What was typed in the browser's profiles comes with their spaces, so ⌘T completes as it did there (#809).
+        if let source, source.kind.keepsTypedHistory {
+            store.importTypedHistory(userData: source.dataDir, sources: result.historySources, kind: source.kind)
+        }
         favicons.reset()
         let creds = credentials, profiles = result.profiles
         Task { @MainActor in
@@ -537,13 +626,16 @@ final class ImportFlowModel {
                     if !credentialsStaged && credentialError == nil {
                         let ok = await Task.detached(priority: .userInitiated) { CredentialImport.stage(creds, profiles: profiles) }.value
                         credentialsStaged = ok
-                        if !ok { credentialError = "Cra could not save the imported passwords and cookies." }
+                        if !ok { credentialError = L10n.tr("Cra could not save the imported passwords and cookies.") }
                     }
                     try? await Task.sleep(nanoseconds: 420_000_000)
                     categories[i].state = credentialsStaged ? .done : .failed
                 default:
-                    if categories[i].id == "spaces" { categories[i].detail = count(result.spaces, "space") }
-                    if categories[i].id == "tabs" { categories[i].detail = count(result.tabs, "new tab") }
+                    if categories[i].id == "spaces" { categories[i].detail = L10n.plural("%lld spaces", result.spaces) }
+                    if let kind = ["tabs": ImportKind.tabs, "favorites": .favorites, "archive": .archive][categories[i].id] {
+                        categories[i].detail = result.report[kind].summary
+                        categories[i].report = result.report[kind]
+                    }
                     try? await Task.sleep(nanoseconds: 420_000_000)
                     categories[i].state = .done
                 }
@@ -580,12 +672,10 @@ final class ImportFlowModel {
             if ok { importedExtensionCount += 1 } else { failed.append(ext.name) }
         }
         if importedExtensionCount > 0 { store.settings.chromeEngine = true }
-        categories[i].detail = count(importedExtensionCount, "extension")
+        categories[i].detail = L10n.plural("%lld extensions", importedExtensionCount)
         categories[i].state = failed.isEmpty ? .done : .failed
-        if !failed.isEmpty { failures.append("Extensions import failed for \(failed.joined(separator: ", "))") }
+        if !failed.isEmpty { failures.append(L10n.tr("Extensions import failed for \(failed.joined(separator: ", "))")) }
     }
-
-    private func count(_ n: Int, _ noun: String) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
 
     /// Restarting is needed for extensions and for staged passwords and cookies.
     var needsRelaunch: Bool { importedExtensionCount > 0 || credentialsStaged }
@@ -612,11 +702,12 @@ final class ImportFlowModel {
     ]
 
     /// Most visited sites from the browser imported from (Dia's rankedTopSitesTask),
-    /// then the presets, twelve in all; the first four visited sites start ticked.
+    /// then the presets, twelve in all; the first four visited sites start ticked. Without an
+    /// import, only the presets: no other browser's history is read unasked (#757).
     func loadPinCandidates() {
         guard !pinsLoaded else { return }
         pinsLoaded = true
-        let source = self.source?.kind == .safari ? nil : (self.source ?? sources.first { $0.kind != .safari && !$0.needsFullDiskAccess })
+        let source = self.source?.kind.takesExportedFile == true || needsFullDiskAccess ? nil : self.source
         let fromExport = exportTopSites
         let existing = Set(store.tabs(under: store.focusedSpace.favoritesContainerID).compactMap { $0.tab.flatMap { FaviconKey.key(for: $0.url) } })
         pinCandidates = Self.presetPins
@@ -685,6 +776,62 @@ final class ImportFlowModel {
 final class ImportWindowController: NSWindowController, NSWindowDelegate {
     static let size = NSSize(width: 928, height: 544)
     private let model: ImportFlowModel
+    /// For scenarios (#1917): the browser step's cards in order, after going to that step as Get Started does.
+    func debugShowSources() -> String {
+        model.step = .source
+        return model.debugListedSources
+    }
+    /// For scenarios: the space step's preview. "pick" reads Arc, "show" goes to the space step, "folder" clicks the first
+    /// pinned folder's row, "bottom" scrolls to the end and "read" only reports: the rows, and how tall they are against
+    /// the room the preview's scroll view has.
+    func debugPreview(_ action: String) -> String {
+        switch action {
+        case "pick": model.step = .source; model.select(.arc)
+        case "show": model.goToSpaces()
+        case "folder": if let row = debugPreviewRows.first(where: { ImportFlowModel.previewChildren($0.item) != nil }) { model.togglePreviewFolder(row.id) }
+        case "bottom": if let v = debugPreviewScroll, let d = v.documentView { d.scroll(NSPoint(x: 0, y: d.isFlipped ? d.frame.height : 0)) }
+        default: break
+        }
+        guard let plan = model.plan, let i = model.previewSpace else { return "step=\(model.step) plan=none" }
+        let scroll = debugPreviewScroll
+        let tall = scroll?.documentView?.frame.height ?? 0, room = scroll?.contentView.bounds.height ?? 0
+        return "step=\(model.step) favorites=\(model.previewFavorites(of: plan.spaces[i]).count) rows=\(debugPreviewRows.count)"
+            + " tall=\(Int(tall)) room=\(Int(room)) at=\(Int(scroll?.contentView.bounds.minY ?? 0))"
+    }
+
+    private var debugPreviewRows: [ImportPreviewRow<ImportedItem>] {
+        guard let plan = model.plan, let i = model.previewSpace else { return [] }
+        return model.previewRows(plan.spaces[i].pinned, .pinned) + model.previewRows(plan.spaces[i].today, .today)
+    }
+
+    /// The preview's scroll view: the one in the art panel, right of the step's own list.
+    private var debugPreviewScroll: NSScrollView? {
+        func find(_ v: NSView) -> NSScrollView? {
+            if let s = v as? NSScrollView, s.convert(s.bounds, to: nil).minX > ImportMetrics.artX { return s }
+            for sub in v.subviews { if let s = find(sub) { return s } }
+            return nil
+        }
+        return window?.contentView.flatMap(find)
+    }
+    /// For scenarios: the privacy step, and whether its rows' texts fit on their lines (PrivacyStep.debugRows).
+    func debugShowPrivacy() -> String {
+        model.step = .privacy
+        return "step=\(model.step) \(PrivacyStep(model: model, c: ImportColors(dark: false)).debugRows)"
+    }
+    /// For scenarios (#1962): "show" goes to the default browser step, "continue" presses its Continue with nothing
+    /// ticked that asks macOS (the default browser prompt, a login item change), the press that restarted the Dock, and
+    /// "read" says which step is up.
+    func debugDefaultBrowserStep(_ action: String) -> String {
+        switch action {
+        case "show": model.step = .defaultBrowser
+        case "continue":
+            model.setAsDefault = false
+            model.launchAtLogin = LoginItemChoice()
+            model.continueFromDefaultBrowser()
+        default: break
+        }
+        return "step=\(model.step) applying=\(model.applyingSystemOptions) error=\(model.systemError ?? "none")"
+    }
     private let onClosed: () -> Void
 
     init(store: SidebarStore, favicons: FaviconCache, firstRun: Bool,
@@ -715,6 +862,8 @@ final class ImportWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    var intro: FirstLaunchIntroPlayer? { model.intro }
+
     func show(over parent: NSWindow?) {
         guard let window else { return }
         if let p = parent {
@@ -725,6 +874,8 @@ final class ImportWindowController: NSWindowController, NSWindowDelegate {
         }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        // The intro's clock starts once its window is up, so a slow first launch doesn't eat its start.
+        model.intro?.begin()
     }
 
     func windowWillClose(_ notification: Notification) { onClosed() }

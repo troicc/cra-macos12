@@ -8,46 +8,15 @@ import Perception
 /// "Double-click to rename" shows under it for a few seconds.
 @MainActor @Perceptible
 final class TidyTitlesService {
-    static let shared = TidyTitlesService()
-
-    /// A rename the row is showing: what it was called, and since when.
-    struct Effect: Equatable {
-        var token: UUID
-        var oldTitle: String
-        var start: Date
-    }
-
     /// Tabs renamed in the last few seconds: their rows show the subtitle and play the sweep once.
     private(set) var effects: [UUID: Effect] = [:]
 
-    /// Arc 1.171, two 120 fps recordings (4 Nov 2026): the rename started ~1 s after the pin (its
-    /// server's round trip; Cra's model answers in ~0.5 s, so it waits the rest), the sweep and
-    /// sparkles ran 0.55 s, and the subtitle left 3.1 s after that.
-    static let delayAfterPin: TimeInterval = 1.0
-    static let sweep: TimeInterval = 0.55
-    static let subtitleShown: TimeInterval = 3.65
-    static let subtitle = "Double-click to rename"
-
-    private struct Request {
-        let token = UUID()
-        let shown: String
-        let homeURL: String
-        let windowID: UUID
-        let started: Date
-        var task: Task<Void, Never>?
-        var reveal: ScheduledWork?
-        var expiry: ScheduledWork?
-
-        @MainActor func cancel() {
-            task?.cancel()
-            reveal?.cancel()
-            expiry?.cancel()
-        }
-    }
-
     @PerceptionIgnored private var requests: [UUID: Request] = [:]
+
     @PerceptionIgnored private let titleLayout: @MainActor (UUID, UUID) -> TidyTitleLayout?
+
     @PerceptionIgnored private let generate: @MainActor (String, String, String) async -> TidyTitles.Answer?
+
     @PerceptionIgnored private let modelAvailable: @MainActor () -> Bool
 
     init(titleLayout: @escaping @MainActor (UUID, UUID) -> TidyTitleLayout? = { id, window in
@@ -64,6 +33,52 @@ final class TidyTitlesService {
         let pending = Array(requests.values)
         pending.forEach { $0.task?.cancel() }
         Task { @MainActor in pending.forEach { $0.cancel() } }
+    }
+}
+
+extension TidyTitlesService {
+    static let shared = TidyTitlesService()
+
+    /// A rename the row is showing: what it was called, and since when.
+    struct Effect: Equatable {
+        var token: UUID
+        var oldTitle: String
+        var start: Date
+    }
+
+    /// Arc 1.171, two 120 fps recordings (4 Nov 2026): the rename started ~1 s after the pin (its
+    /// server's round trip; Cra's model answers in ~0.5 s, so it waits the rest), the sweep and
+    /// sparkles ran 0.55 s, and the subtitle left 3.1 s after that.
+    /// A test copy with the fake model (CRA_TIDY_FAKE_MODEL=1) can take longer (CRA_TIDY_TITLES_DELAY, seconds), so a
+    /// scenario's rename lands inside it on a slow machine: on Nightly's runners the pin, the rename editor and its
+    /// keys took over a second, and the generated name came first.
+    static let delayAfterPin: TimeInterval = {
+        guard TidyTabsService.fakeModel,
+              let delay = ProcessInfo.processInfo.environment["CRA_TIDY_TITLES_DELAY"].flatMap(Double.init), delay > 0 else { return 1.0 }
+        return delay
+    }()
+
+    static let sweep: TimeInterval = 0.55
+
+    static let subtitleShown: TimeInterval = 3.65
+
+    static let subtitle = L10n.tr("Double-click to rename")
+
+    private struct Request {
+        let token = UUID()
+        let shown: String
+        let homeURL: String
+        let windowID: UUID
+        let started: Date
+        var task: Task<Void, Never>?
+        var reveal: ScheduledWork?
+        var expiry: ScheduledWork?
+
+        @MainActor func cancel() {
+            task?.cancel()
+            reveal?.cancel()
+            expiry?.cancel()
+        }
     }
 
     /// Disabling the feature invalidates work before asking its tasks/timers to stop.

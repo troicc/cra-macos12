@@ -29,7 +29,7 @@ public enum SidebarClose {
     public static func tab(pinned: Bool, current: Bool, navigatedAway: Bool, peeked: Bool) -> Button {
         let keep = pinned && (current || navigatedAway || peeked)
         return Button(action: keep ? .keep : .archive,
-                      help: (keep ? "Close and Keep Pinned" : "Archive this tab") + (current ? " (⌘W)" : ""))
+                      help: (keep ? L10n.tr("Close and Keep Pinned") : L10n.tr("Archive this tab")) + (current ? " (⌘W)" : ""))
     }
 
     /// Where a split row's buttons go: a pinned split, or a Today split in the background, has
@@ -41,10 +41,29 @@ public enum SidebarClose {
     }
 
     public static func split(pinned: Bool, current: Bool) -> SplitButtons {
-        if !pinned && current { return .perPane(Button(action: .archive, help: "Archive this item")) }
+        if !pinned && current { return .perPane(Button(action: .archive, help: L10n.tr("Archive this item"))) }
         let keep = pinned && current
         return .row(Button(action: keep ? .keep : .archive,
-                           help: (keep ? "Close this item" : "Archive this item") + (current ? " (⌘W)" : "")))
+                           help: (keep ? L10n.tr("Close this item") : L10n.tr("Archive this item")) + (current ? " (⌘W)" : "")))
+    }
+
+    /// What a pane's button in an open Today split shows. Holding ⌥ turns its ✕ into Arc's separate
+    /// button, which moves the page out of the split into a tab of its own (Arc flag
+    /// option-click-split-tab-close-button-to-unsplit; GitHub #1539).
+    public enum PaneButton: Equatable, Sendable {
+        case close(Button)
+        case separate
+
+        public var help: String {
+            switch self {
+            case .close(let b): b.help
+            case .separate: L10n.tr("Separate from Split View")
+            }
+        }
+    }
+
+    public static func splitPane(_ close: Button, option: Bool) -> PaneButton {
+        option ? .separate : .close(close)
     }
 
     /// ⌘W on the open tab, or on every picked tab when it is one of them: if any is a Today tab

@@ -16,6 +16,14 @@ public enum MobileAIState: Equatable {
     /// The buttons show: everywhere but on a phone that can never run them.
     public var offersFeatures: Bool { self != .unsupported }
     public var canRun: Bool { self == .ready }
+
+    /// App Settings ▸ Apple Intelligence (#792, not in Arc Search, whose Browse for Me ran on Arc's servers): switched
+    /// off, the phone is treated as one that can't run Browse for Me and Summarize, so nothing offers them and
+    /// nothing asks to turn Apple Intelligence on. For a region where it can't be turned on.
+    public func shown(userWantsThem: Bool) -> MobileAIState { userWantsThem ? self : .unsupported }
+
+    /// The switch is there on a phone that can run Apple Intelligence; elsewhere there is nothing to switch.
+    public var offersSwitch: Bool { offersFeatures }
 }
 
 public enum MobileAI {
@@ -33,12 +41,12 @@ public enum MobileAI {
         case .ready, .unsupported:
             return nil
         case .turnedOff:
-            return Prompt(title: "Turn on Apple Intelligence",
-                          message: "Browse for Me and Summarize run on this iPhone with Apple Intelligence, so nothing you read leaves it. Turn it on in Settings \u{25B8} Apple Intelligence & Siri, then come back.",
+            return Prompt(title: L10n.tr("Turn on Apple Intelligence"),
+                          message: L10n.tr("Browse for Me and Summarize run on this iPhone with Apple Intelligence, so nothing you read leaves it. Turn it on in Settings \u{25B8} Apple Intelligence & Siri, then come back."),
                           opensSettings: true)
         case .preparing:
-            return Prompt(title: "Apple Intelligence is getting ready",
-                          message: "Apple Intelligence is still downloading to this iPhone. Browse for Me and Summarize work as soon as it\u{2019}s done.",
+            return Prompt(title: L10n.tr("Apple Intelligence is getting ready"),
+                          message: L10n.tr("Apple Intelligence is still downloading to this iPhone. Browse for Me and Summarize work as soon as it\u{2019}s done."),
                           opensSettings: false)
         }
     }

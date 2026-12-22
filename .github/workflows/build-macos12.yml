@@ -3,7 +3,7 @@ name: Build Cra for macOS 12.6 (CEF 150)
 on:
   workflow_dispatch:
   push:
-    branches: [macos12]
+    branches: [macos12, macos12-next]
 
 jobs:
   build:

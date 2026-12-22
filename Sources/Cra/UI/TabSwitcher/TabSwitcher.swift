@@ -3,13 +3,59 @@ import Perception
 import SwiftUI
 
 /// Arc's tab switcher (ModalItemSwitcher): ⌃Tab shows the space's five most recent tabs
-/// the way ⌘Tab shows apps. While ⌃ is held, Tab / ⇧Tab and ← / → move the selection
+/// the way ⌘Tab shows apps. While ⌃ is held, Tab / ⇧Tab, ` (back) and ← / → move the selection
 /// (wrapping) and the pointer picks the card it moves over; releasing ⌃, Return or a click
 /// switches, Esc cancels. A quick tap switches to the previous tab without showing the
 /// panel. Arc 1.170 measured 27 Oct 2026: no animation on open, move or close.
 @MainActor
 @Perceptible
 final class TabSwitcher {
+    private(set) var items: [Item] = []
+
+    var selectedIndex = 0
+
+    private(set) var isOpen = false
+
+    /// The space's selection colour and appearance, set before opening.
+    var highlight: Color = .clear
+
+    var isDark = true
+
+    var palette: SpacePalette?
+
+    @PerceptionIgnored var onShow: () -> Void = {}
+
+    @PerceptionIgnored var onHide: () -> Void = {}
+
+    @PerceptionIgnored var onCommit: (UUID) -> Void = { _ in }
+
+    /// The direction a key press cycles in when it is one of the switcher's own shortcuts.
+    @PerceptionIgnored var direction: (NSEvent) -> Int? = { _ in nil }
+
+    @PerceptionIgnored private var hold: NSEvent.ModifierFlags = []
+
+    @PerceptionIgnored private var monitor: Any?
+
+    @PerceptionIgnored private var showWork: DispatchWorkItem?
+
+    /// Reads Esc while ⌘ holds the switcher open (SwitcherEscapeWatch, #2366).
+    @PerceptionIgnored private var escapeTimer: Timer?
+
+    /// When reading Esc closed the switcher, until the next other key press: that Esc can still come as a key (#2366).
+    @PerceptionIgnored private var escapeReadAt: TimeInterval?
+
+    @PerceptionIgnored private var lateMonitor: Any?
+
+    @PerceptionIgnored private var pointerAtShow: NSPoint?
+
+    init() {
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.cancel() }
+        }
+    }
+}
+
+extension TabSwitcher {
     struct Item: Identifiable {
         /// The tab picking the card goes to (a split's pane on screen or used last).
         let id: UUID
@@ -36,49 +82,32 @@ final class TabSwitcher {
         var icon: NSImage?
     }
 
-    private(set) var items: [Item] = []
-    var selectedIndex = 0
-    private(set) var isOpen = false
-    /// The space's selection colour and appearance, set before opening.
-    var highlight: Color = .clear
-    var isDark = true
-    var palette: SpacePalette?
+    /// Testing (#1759): the modifier keys a posted ⌃Tab finds held, as a person's hand on ⌃ keeps them, until the
+    /// switcher closes. A scenario's posted key leaves the keyboard's own state alone.
+    static var debugKeysHeld: NSEvent.ModifierFlags?
 
-    @PerceptionIgnored var onShow: () -> Void = {}
-    @PerceptionIgnored var onHide: () -> Void = {}
-    @PerceptionIgnored var onCommit: (UUID) -> Void = { _ in }
-    /// The direction a key press cycles in when it is one of the switcher's own shortcuts.
-    @PerceptionIgnored var direction: (NSEvent) -> Int? = { _ in nil }
-
-    @PerceptionIgnored private var hold: NSEvent.ModifierFlags = []
-    @PerceptionIgnored private var monitor: Any?
-    @PerceptionIgnored private var showWork: DispatchWorkItem?
-    @PerceptionIgnored private var pointerAtShow: NSPoint?
-
-    init() {
-        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.cancel() }
-        }
-    }
+    /// Testing (#2366): Esc as the keyboard's state has it, with no key press coming to Cra.
+    static var debugEscapeDown: Bool?
 
     /// The switcher's shortcut (⌃Tab forward, ⌃⇧Tab back). The first press opens it on the
     /// next (or last) card; the shortcut's modifiers are what holds it open.
-    func cycle(_ delta: Int, event: NSEvent?, items make: () -> [Item]) {
+    func cycle(_ delta: Int, current: UUID?, event: NSEvent?, items make: () -> [Item]) {
         if isOpen { move(delta); return }
         let list = make()
         // Arc 1.171 shows the switcher with one open tab too (its only card); with none, nothing.
         guard !list.isEmpty else { return }
         items = list
-        selectedIndex = list.count == 1 ? 0 : delta > 0 ? 1 : list.count - 1
+        selectedIndex = delta > 0 ? (list[0].id == current ? 1 % list.count : 0) : list.count - 1
         isOpen = true
         // From a menu or the command bar nothing is held: switch straight away.
         let pressed = event.flatMap { $0.type == .keyDown ? $0.modifierFlags : nil } ?? []
         hold = pressed.intersection([.control, .option, .command])
-        guard !hold.isEmpty, NSEvent.modifierFlags.isSuperset(of: hold) else { commit(); return }
+        guard !hold.isEmpty, (Self.debugKeysHeld ?? NSEvent.modifierFlags).isSuperset(of: hold) else { commit(); return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown]) { [weak self] event in
             guard let self else { return event }
             return self.handle(event)
         }
+        watchEscape()
         // Arc waits a moment, so a quick tap never flashes the panel.
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.isOpen else { return }
@@ -86,16 +115,32 @@ final class TabSwitcher {
             self.onShow()
         }
         showWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + TabSwitcherMetrics.showDelay, execute: work)
+        let wait = TabSwitcherReveal.wait(pressedAt: event?.timestamp, now: ProcessInfo.processInfo.systemUptime)
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: work)
     }
 
-    /// Testing: open on the second card without a held key.
-    func debugOpen(_ list: [Item]) {
+    /// Testing: open on the second card without a held key. `held`: as if those keys were held, so
+    /// the keys go to the switcher as they do from ⌃Tab and letting go of them switches (#696).
+    func debugOpen(_ list: [Item], held: NSEvent.ModifierFlags = []) {
         guard !list.isEmpty else { return }
         items = list
         selectedIndex = min(1, list.count - 1)
         isOpen = true
+        if !held.isEmpty, monitor == nil {
+            hold = held
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+                guard let self else { return event }
+                return self.handle(event)
+            }
+            watchEscape()
+        }
         onShow()
+    }
+
+    /// Scenarios (#696): "open=1 card=2/5 Title" or "open=0".
+    var debugState: String {
+        guard isOpen, items.indices.contains(selectedIndex) else { return "open=0" }
+        return "open=1 card=\(selectedIndex)/\(items.count) \(items[selectedIndex].title)"
     }
 
     func move(_ delta: Int) {
@@ -137,14 +182,64 @@ final class TabSwitcher {
         close()
     }
 
+    private static var escapeDown: Bool { debugEscapeDown ?? CGEventSource.keyState(.combinedSessionState, key: 53) }
+
+    /// ⌘Esc can go to macOS or another program and never come to Cra as a key (SwitcherEscapeWatch, #2366).
+    private func watchEscape() {
+        endLateEscape()
+        guard SwitcherEscapeWatch.needed(hold: hold.rawValue) else { return }
+        var watch = SwitcherEscapeWatch(escDown: Self.escapeDown)
+        let timer = Timer(timeInterval: SwitcherEscapeWatch.interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isOpen, watch.cancels(escDown: Self.escapeDown) else { return }
+                CraLog.note("tab switcher: Esc is down, with no key press so far")
+                self.cancel()
+                self.escapeReadAt = ProcessInfo.processInfo.systemUptime
+                self.lateMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                    self?.takesLateEscape(event) == true ? nil : event
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        escapeTimer = timer
+    }
+
+    /// The Esc that closed the switcher by its reading, coming as a key press after all: not the page's.
+    private func takesLateEscape(_ event: NSEvent) -> Bool {
+        guard let escapeReadAt else { return false }
+        if SwitcherEscapeWatch.isLatePress(keyCode: event.keyCode, pressedAt: event.timestamp, isRepeat: event.isARepeat,
+                                           closedAt: escapeReadAt) { return true }
+        endLateEscape()
+        return false
+    }
+
+    private func endLateEscape() {
+        escapeReadAt = nil
+        if let lateMonitor { NSEvent.removeMonitor(lateMonitor) }
+        lateMonitor = nil
+    }
+
     private func close() {
         isOpen = false
+        escapeTimer?.invalidate()
+        escapeTimer = nil
+        Self.debugKeysHeld = nil
         showWork?.cancel()
         showWork = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         pointerAtShow = nil
         onHide()
+    }
+
+    /// A key press a window got without the app's key monitors seeing it: Chrome hands the keys of a page that has
+    /// the keyboard straight to its window, so the open switcher saw ⌃Tab (its shortcut, through the menu) but none of
+    /// its other keys, the arrows among them (#1611). True when the switcher took it.
+    func takesKey(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }
+        guard isOpen else { return takesLateEscape(event) }
+        guard monitor != nil else { return false }
+        return handle(event) == nil
     }
 
     /// Every key goes to the switcher while it is open; releasing the held modifier switches.
@@ -159,13 +254,12 @@ final class TabSwitcher {
             return event
         }
         if let d = direction(event) { move(d); return nil }
-        switch event.keyCode {
-        case 48: move(event.modifierFlags.contains(.shift) ? -1 : 1)  // Tab
-        case 124: move(1)  // →
-        case 123: move(-1)  // ←
-        case 53: cancel()  // Esc
-        case 36, 76: commit()  // Return, Enter
-        default: break
+        // Tab, ` (back, #696), the arrows, Return and Esc: TabSwitcherKeys.
+        switch TabSwitcherKeys.action(keyCode: event.keyCode, shift: event.modifierFlags.contains(.shift)) {
+        case .move(let d): move(d)
+        case .cancel: cancel()
+        case .commit: commit()
+        case nil: break
         }
         return nil
     }

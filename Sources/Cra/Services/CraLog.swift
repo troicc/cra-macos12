@@ -8,6 +8,9 @@ enum CraLog {
     private static let queue = DispatchQueue(label: "dk.kildahl.cra.log", qos: .utility)
     nonisolated(unsafe) private static var handle: FileHandle?
     nonisolated(unsafe) private static var written = 0
+    /// Lines noted before startSession opens the file (AppIconManager takes a leftover Finder icon off before then,
+    /// #724): written once it opens, after the session's first line, instead of dropped. nil once the session started.
+    nonisolated(unsafe) private static var early: [Data]? = []
     /// A runaway loop must not fill the disk; a session's log is a few hundred kB.
     private static let limit = 8 << 20
 
@@ -28,13 +31,22 @@ enum CraLog {
         // Above 10: Chromium's DevTools pipe needs descriptors 3 and 4 free (CraCDPPipeSetUp),
         // and this file is opened before Chromium starts.
         let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o644)
+        var opened: FileHandle?
         if fd >= 0 {
             let high = fcntl(fd, F_DUPFD_CLOEXEC, 10)
             close(fd)
-            if high >= 0 { handle = FileHandle(fileDescriptor: high, closeOnDealloc: true) }
+            if high >= 0 { opened = FileHandle(fileDescriptor: high, closeOnDealloc: true) }
         }
         let info = Bundle.main.infoDictionary
-        note("Cra \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?")) starts, pid \(getpid())\(owner ? "" : ", another Cra owns the data folder")")
+        let firstMsg = "Cra \(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?")) starts, pid \(getpid())\(owner ? "" : ", another Cra owns the data folder")"
+        let startedAt = Date()
+        queue.async {
+            handle = opened
+            let waiting = early ?? []
+            early = nil
+            write(line(firstMsg, at: startedAt))
+            waiting.forEach(write)
+        }
     }
 
     /// Faults this session (the tests read it; persistence reports from its own queue).
@@ -56,13 +68,25 @@ enum CraLog {
     }
 
     static func note(_ message: String) {
-        NSLog("Cra: %@", message)
-        let line = "\(timestamp.string(from: Date())) \(message)\n"
+        let now = Date()
         queue.async {
-            guard let handle, written < limit, let data = line.data(using: .utf8) else { return }
-            written += data.count
-            try? handle.write(contentsOf: data)
+            let data = line(message, at: now)
+            // A process that never opens the log (a harness) keeps no more than the first 500.
+            if let held = early { if held.count < 500 { early?.append(data) } } else { write(data) }
         }
+    }
+
+    /// Logs `message` to stderr (stdout.log in a scenario) and returns its cra.log line. Runs on `queue`.
+    private static func line(_ message: String, at now: Date) -> Data {
+        NSLog("Cra: %@", message)
+        return Data("\(timestamp.string(from: now)) \(message)\n".utf8)
+    }
+
+    /// On `queue`.
+    private static func write(_ data: Data) {
+        guard let handle, written < limit else { return }
+        written += data.count
+        try? handle.write(contentsOf: data)
     }
 
     /// Waits for lines still being written (before the log is copied).
