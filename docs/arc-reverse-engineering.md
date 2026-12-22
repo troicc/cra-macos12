@@ -4692,6 +4692,9 @@ event with `shiftClickModalEntryPointEnabled` set for the run, AX frames and 60 
   their places until it lands. Animating the windows' frames (the first version) resized and laid out the card
   and its page window on every frame and stuttered; Chromium also sets its page window's alpha back to 1 as it
   shows it, so the page waits hidden (contentView.isHidden), not transparent.
+  A card drawn in the browser window with its page in it moves itself (PeekCardMotion): the same moments on its own
+  layers, the page laid out once and drawing in every frame, no picture made and nothing swapped as it lands. Pictures are
+  left for a page in a window of its own, as beside docked DevTools on stock CEF, and for a Peek in windows of its own.
 - Cra: PeekLayout (CraCore) has the geometry; PeekBarView and PeekControlsPanel (PeekChrome.swift) the card's bar
   and the buttons; MainWindowController.setPeekVeil fades the page; ShinyToast.Action.share the button.
 - [S, 12 Nov, GitHub #385] The buttons' hover and press, from Arc 1.172.2's arm64 code (no symbols: the body
@@ -4842,10 +4845,10 @@ links, A near the top left and B near the bottom right, real HID Shift-clicks (`
 - [O] Closing from link A went back into link A the same way (.09, .26, .44, .66, .78, .86, .92 a frame apart,
   the link's red fading in over the blue). Only the very first Peek after launch (Arc's toolbar grew 8 pt during
   that run) shrank about its own centre instead and faded out in ~0.07 s; taken as a first-run glitch.
-- Cra: PeekLayout.opening / closing / content / column (CraCore) sample the motion; PeekTransition plays it as
-  Core Animation keyframes at 120 Hz. MainWindowController.peekSource finds the link under the pointer (else
-  the focused link) with a script in Cra's isolated world and cuts its picture out of Chromium's screenshot,
-  within 90 ms. The script looks inside open shadow roots (Reddit's post links, GitHub #359) and same-origin frames (#1771). When it finds no
+- Cra: PeekLayout.opening / closing / content / column (CraCore) sample the motion; PeekCardMotion (or PeekTransition)
+  plays it as Core Animation keyframes, 240 a second. MainWindowController.peekSource finds the link under the pointer
+  (else the focused link) with a script in Cra's isolated world, asked as the button goes down (askAheadForPeek) and
+  waited for at most 90 ms. The script looks inside open shadow roots (Reddit's post links, GitHub #359) and same-origin frames (#1771). When it finds no
   link but a mouse button went down on the page under a second ago (a closed shadow root, another site's
   frame, a page too busy to answer in time), the card grows from a 20 pt square at the click, fading itself,
   and closes back there (PeekLayout.origin). With neither, the card grows from the whole

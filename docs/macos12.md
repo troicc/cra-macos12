@@ -44,13 +44,26 @@ Xcode for macOS 12 can't build Cra. `.github/workflows/build-macos12.yml` does o
 it; a commit whose message says `[scenarios]` also makes an Intel app and takes it through upstream's user journeys, six
 Macs at once (GitHub's Intel Macs start at once, its arm64 ones often don't).
 
-GitHub has no Mac on macOS 12. What only Monterey shows is checked on one, in under a minute:
+GitHub has no Mac on macOS 12. What only Monterey shows is checked on one, in about a minute:
 
     scripts/macos12/check.sh /path/to/Cra.app
 
 It starts a throwaway copy (its own data folder and home, never key, never in front) and measures real pixels and real
-menus: whole traffic lights on their row's line, presses in the title band, hover areas, the page menu, window and dialog
-corners, dialogs' text, the Library button's frames.
+menus: whole traffic lights on their row's line (window, floating sidebar, Library, Little Window), presses in the title band
+and in a Little Window's strip, hover areas, the page menu, pages and DevTools drawn where their clicks land, the floating
+sidebar's shadow, window and dialog corners, dialogs' text, the Library button's frames.
+
+Upstream's journeys (`Tests/Scenarios`) run on such a Mac too: `CRA_APP=/path/to/Cra.app scripts/scenario.sh <name>`.
+Some can't pass on this build whatever Cra does. `Tests/scenario-requires.tsv` names them, each with what it needs: Cra's own
+Chromium (`engine chromium`, with the patch or the call that makes the difference) or a newer macOS (`macos 14`). The runner
+skips those and prints the reason. A row says what the engine or the macOS can't do; a scenario that only fails here has a
+fault to find. They are in a list because the scenarios are upstream's, and most are locked (`Tests/promises`): a line in each
+would meet upstream's own edits in every merge. After a merge, `scripts/test-scenario-files.sh` says which rows name a
+scenario upstream took away. The port's own scenarios say it themselves: `requires engine cef <why>`, and
+`requires macos-before 13 <why>` for what only macOS 12 does, which no Mac of GitHub's runs. Pictures (`snapshot`) are
+compared on macOS 26 and later, where the references come from; below it a difference is only noted.
+
+The macOS 12 build's own `cra://debug?` readouts are in `AppDelegate+DebugURLMonterey.swift` and `AppDelegate+DebugURLPrivacy.swift`.
 
 ## What this engine lacks
 

@@ -105,6 +105,17 @@ import CraCore
         try Self.check(PeekLayout.sourceScript(pointer: row.pointer), on: row.build, answers: row.expected, row.name)
     }
 
+    /// Asked as the button goes down, before the page has seen the press, the focus is still where it was: only the link under
+    /// the pointer is the one this click opens, never one focused elsewhere on the page.
+    @Test func aPressCountsOnlyTheLinkUnderIt() throws {
+        let page = "el(top, [200, 100, 50, 20], {href: 'https://example.com/under'}); var b = el(top, [600, 600, 50, 20], {href: 'https://example.com/focused'}); document.activeElement = b;"
+        let on = CGPoint(x: 0.21, y: 0.13), off = CGPoint(x: 0.1, y: 0.1)
+        let under = CGRect(x: 0.2, y: 0.125, width: 0.05, height: 0.025), focused = CGRect(x: 0.6, y: 0.75, width: 0.05, height: 0.025)
+        try Self.check(PeekLayout.sourceScript(pointer: on, orFocused: false), on: page, answers: under, "on the link")
+        try Self.check(PeekLayout.sourceScript(pointer: off, orFocused: false), on: page, answers: nil, "beside it")
+        try Self.check(PeekLayout.sourceScript(pointer: off), on: page, answers: focused, "as the Peek opens")
+    }
+
     /// One close: a page built by `build`, with what `sourceScript` kept, the place the Peek grew from (`near`, fractions;
     /// nil: none), and the rect the script answers (fractions; nil: no link).
     struct AgainRow: Sendable, CustomTestStringConvertible {

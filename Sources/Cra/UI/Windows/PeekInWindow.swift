@@ -9,9 +9,9 @@ extension LittleWindowController {
         return (w as? PeekDimPanel)?.inWindowHost as? PeekInWindowHost ?? (w as? PeekControlsPanel)?.inWindowHost
     }
 
-    /// The card, catcher or buttons get a host view instead of a window of their own (with the setting on).
+    /// The card, catcher or buttons get a host view instead of a window of their own (for a Peek drawn in the window).
     func hostPeekPanel(_ w: NSWindow, in pw: NSWindow) {
-        guard PeekInWindowHost.isOn, host(of: w) == nil else { return }
+        guard drawnInWindow, host(of: w) == nil else { return }
         if let card = w as? LittleWindow { card.draw(in: pw); return }
         guard let content = w.contentView else { return }
         w.contentView = NSView()

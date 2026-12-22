@@ -2470,7 +2470,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             for item in comps?.queryItems ?? [] { if let v = item.value { dict[item.name] = v } }
             // The commands are in AppDelegate+DebugURL1…6.swift, in this order: one case of 4,000 lines made
             // every edit to this file compile all of it.
-            if debugURLPrivacy(dict) || debugURL1(u, dict) || debugURL2(u, dict) || debugURL3(u, dict) || debugURL4(u, dict) || debugURL5(u, dict) || debugURL6(u, dict) { return }
+            // The macOS 12 build's own come first, on a line of their own: the one below is upstream's.
+            if debugURLPrivacy(dict) || debugURLMonterey(dict) { return }
+            if debugURL1(u, dict) || debugURL2(u, dict) || debugURL3(u, dict) || debugURL4(u, dict) || debugURL5(u, dict) || debugURL6(u, dict) { return }
         case "dismiss":
             main.dismissTransientUI()
             settingsWindow?.close()

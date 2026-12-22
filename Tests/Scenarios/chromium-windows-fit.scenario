@@ -1,0 +1,58 @@
+# Every window Chromium draws in itself shows its picture where its clicks land: DevTools docked at the right and at the
+# bottom with the page's own window beside them, undocked, and docked in a Little Window and in a Peek. On macOS 12 the view
+# Chromium draws in stayed 18 pt taller than a window that was first made smaller than its title bar, so pages and DevTools
+# were drawn 18 pt above the place that took their clicks (ChromiumOwnWindow, FirstWindowBounds in CraCEF.mm).
+requires engine cef on the engine a page and its docked DevTools are views in Cra's own window
+budget rss=1100 stalls50=50
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "peekInEveryTab": true, "defaultLinkDestination": {"littleWindow": {}}}
+cra://debug?windowSize=1280x800
+cra://open?url=${PAGE}?n=fit
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+# A tab's page is in the card and draws in Cra's window.
+cra://debug?chromiumFits=tab
+expect-log chromium fits tab: windows=[0-9]+ off=0$
+
+# DevTools docked: their window and the page's.
+cra://action/devTools
+wait 3
+cra://debug?chromiumFits=right
+expect-log chromium fits right: windows=[2-9] off=0$
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('bottom')})
+wait 2
+cra://debug?chromiumFits=bottom
+expect-log chromium fits bottom: windows=[2-9] off=0$
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('undocked')})
+wait 2
+cra://debug?chromiumFits=undocked
+expect-log chromium fits undocked: windows=[1-9] off=0$
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('right')})
+wait 2
+cra://action/devTools
+wait 1
+
+# In a Little Window.
+cra://debug?externalURL=${PAGE}?n=little
+expect-log "GET /page.html\?n=little
+wait 3
+cra://action/devTools
+wait 3
+cra://debug?chromiumFits=little
+expect-log chromium fits little: windows=[2-9] off=0$
+cra://action/devTools
+wait 1
+cra://action/closeLittleWindows
+wait 1
+
+# In a Peek.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=peek'))","userGesture":true}
+expect-log peek: from
+wait 2
+cra://action/devTools
+wait 3
+cra://debug?chromiumFits=peek
+expect-log chromium fits peek: windows=[2-9] off=0$
+cra://action/devTools
+wait 1
+reject-log fault:

@@ -305,7 +305,10 @@ extension MainWindowController {
     var debugHomeCaret: String {
         guard homeShown, let editor = homePage.search?.field.currentEditor() as? NSTextView else { return "caret=-" }
         guard let color = editor.insertionPointColor else { return "caret=none" }
-        if #available(macOS 14.0, *), color == .textInsertionPointColor { return "caret=system" }
+        // macOS 14 gave the caret a colour of its own; before it AppKit draws it in the text's.
+        let system: NSColor
+        if #available(macOS 14.0, *) { system = .textInsertionPointColor } else { system = .textColor }
+        if color == system { return "caret=system" }
         var rgb = "?"
         editor.effectiveAppearance.performAsCurrentDrawingAppearance {
             if let c = color.usingColorSpace(.sRGB) {

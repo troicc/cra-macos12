@@ -59,6 +59,13 @@ final class LittleToolbarView: NSView {
         return "back=\(back.isHidden ? 0 : 1) pillX=\(Int(pill.frame.minX)) pressMoves=\(moves ? 1 : 0)"
     }
 
+    /// For `cra://debug?pressArea`: where the strip takes a press, in its own coordinates; nil for what doesn't show.
+    var debugPressAreas: [(name: String, frame: NSRect?)] {
+        layoutSubtreeIfNeeded()
+        let controls: [(String, NSView)] = [("pill", pill), ("open", openButton), ("back", back)]
+        return controls.map { (name: $0.0, frame: $0.1.isHidden ? nil : $0.1.frame) }
+    }
+
     /// cra://debug?littleNav=…&click=back: a mouse up where Back sits (x 78…108), through the bar's own mouseUp, whether
     /// it shows or not.
     func debugClickBack() -> Bool {

@@ -393,6 +393,12 @@ built release app with a test profile. Note anything that fails in the release's
   while the sidebar stays still, and closing brings it back in one smooth motion with no jump at the
   end. With "Pages fill the window edge to edge" on, the page only fades. (The values are checked
   by the peek-backdrop scenario; this is the motion.)
+- **The Peek's own card moves:** in a pinned tab, click a link to another site: the card grows out of the link with
+  its page already in it, and nothing blinks as it lands. ✕ sends it back into the link. Two fingers right over the
+  page around it take the card along from the first move, its buttons going under it; let go early, it settles.
+  Double-click a link: the Peek opens and stays. Once more on a 120 or 144 Hz display and with a page that plays a
+  video. (`peek-opening-page`, `peek-swipe-dismiss` and `scripts/test-peek-card-motion.sh` check where the card is;
+  this is how it looks.)
 - **#195:** in a Peek and a Little Window, click in the page, then Back, Forward, Refresh, the
   address and "Open in": each works on the first click. Capture and scroll: the page moves and
   the grey picture and the lens follow. With another app full screen, ⌥⌘N opens a Little

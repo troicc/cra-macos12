@@ -440,6 +440,24 @@ final class PaneToolbarView: NSView {
     func debugPressDeveloperGlyph() -> String { urlButton.debugPressDeveloperGlyph() }
     /// cra://debug?developerBar: the developer bar's glyph, its hover, the URL's font and tooltip (#1731).
     func debugDeveloperBar() -> String { urlButton.debugDeveloperBar() }
+    /// cra://debug?developerBarFits: the developer bar's buttons that show, from left to right, how many of them and of the
+    /// rules between them lie past the bar's edges or over one another or the address, and the address's width
+    /// (DeveloperBarRoom).
+    func debugDeveloperBarFits() -> String {
+        guard model.kind == .developer else { return "not a developer bar" }
+        layoutSubtreeIfNeeded()
+        let shown = ((left as [NSView]) + right).filter { !$0.isHidden && $0.superview === self }.sorted { $0.frame.minX < $1.frame.minX }
+        let names = shown.compactMap { v in buttons.first { $0.value === v }?.key }
+        var clipped = 0
+        var end: CGFloat = 0
+        for v in shown {
+            let f = v.frame, address = urlButton.frame.insetBy(dx: 0.5, dy: 0)
+            let outside = f.minX < -0.5 || f.maxX > bounds.width + 0.5
+            if outside || f.minX < end - 0.5 || (address.width > 0 && f.intersects(address)) { clipped += 1 }
+            end = max(end, f.maxX)
+        }
+        return "shown=\(names.joined(separator: ",")) clipped=\(clipped) address=\(Int(urlButton.frame.width))"
+    }
 
     /// Scenarios (#944): the symbol on the bar's extensions button, and that button pressed.
     /// For scenarios (#1733): the ↻ glyph, "double-headed" for Refresh (Ignore Cache).

@@ -8,10 +8,11 @@ import AppKit
 final class PeekDimPanel: NSPanel {
     private final class Shade: NSView {
         var onClick: () -> Void = {}
+        var peekOpens = false
         var onScroll: (NSEvent) -> Void = { _ in }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override var mouseDownCanMoveWindow: Bool { false }
-        override func mouseDown(with event: NSEvent) { onClick() }
+        override func mouseDown(with event: NSEvent) { if !(peekOpens && event.clickCount > 1) { onClick() } }
         override func rightMouseDown(with event: NSEvent) { onClick() }
         override func scrollWheel(with event: NSEvent) { onScroll(event) }
     }
@@ -46,9 +47,12 @@ final class PeekDimPanel: NSPanel {
     }
 
     /// The Peek card's shadow, cast here behind it rather than by the window server, whose shadow drew a line round
-    /// the card that Arc's has none of (#2005). Only its shape draws: the layer itself is clear.
-    private let cardShadow = CALayer()
-    private weak var shade: NSView?
+    /// the card that Arc's has none of (#2005). Only its shape draws: the layer itself is clear. PeekCardMotion moves it with the card.
+    let cardShadow = CALayer()
+    private weak var shade: Shade?
+
+    /// The Peek is opening: the second press of a double click on its link, beside where the card will be, doesn't close it.
+    var peekOpens = false { didSet { shade?.peekOpens = peekOpens } }
 
     /// With the Peek in the browser window (PeekInWindow.swift), the view there that holds what this panel shows, and what
     /// follows its frame.
@@ -73,16 +77,24 @@ final class PeekDimPanel: NSPanel {
         defer { CATransaction.commit() }
         guard let card = shadowCard, card.width > 0, card.height > 0 else { cardShadow.isHidden = true; return }
         let local = NSRect(x: card.minX - frame.minX, y: card.minY - frame.minY, width: card.width, height: card.height)
-        let r = min(PeekLayout.cornerRadius, card.width / 2, card.height / 2)
         cardShadow.frame = local
-        cardShadow.shadowPath = CGPath(roundedRect: CGRect(origin: .zero, size: local.size), cornerWidth: r, cornerHeight: r, transform: nil)
+        cardShadow.shadowPath = Self.outline(of: local.size)
         cardShadow.isHidden = false
     }
 
+    /// The shape a card of `size` casts its shadow in.
+    static func outline(of size: CGSize) -> CGPath {
+        let r = min(PeekLayout.cornerRadius, size.width / 2, size.height / 2)
+        return CGPath(roundedRect: CGRect(origin: .zero, size: size), cornerWidth: r, cornerHeight: r, transform: nil)
+    }
+
     /// cra://debug?peekShadow (#2005): the shadow cast for the card, from the card's own frame.
-    var shadowReadout: String {
-        guard let card = shadowCard, !cardShadow.isHidden else { return "none" }
-        let f = cardShadow.frame
+    var shadowReadout: String { shadowReadout(of: nil) }
+
+    /// The same for a card on its way (PeekCardMotion): both as they are drawn now, the card at `drawn` on screen.
+    func shadowReadout(of drawn: NSRect?) -> String {
+        guard let card = drawn ?? shadowCard, !cardShadow.isHidden else { return "none" }
+        let f = drawn == nil ? cardShadow.frame : cardShadow.presentation()?.frame ?? cardShadow.frame
         let dx = f.minX + frame.minX - card.minX, dy = f.minY + frame.minY - card.minY
         return String(format: "%.0fx%.0f off the card by %.1f,%.1f radius %.1f opacity %.2f drop %.1f", f.width, f.height, dx, dy,
                       cardShadow.shadowRadius, cardShadow.shadowOpacity, -cardShadow.shadowOffset.height)

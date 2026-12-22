@@ -1,0 +1,50 @@
+# DevTools open docked and stay so. The CEF bridge learns from the frontend where it docks, and took one that hadn't said so
+# within 80 ms for undocked: on a loaded Mac DevTools jumped out into a window of their own and back into the card. And docked
+# again after a window of their own, they kept the page 28 pt down, where that window's title bar had been. Opened three
+# times, undocked by the frontend's own menu and docked again, then with the Library open, which moves the card: their
+# window stays inside Cra's.
+requires engine cef docked DevTools are a window hung on Cra's there; the engine's are in the card (devtools-docked)
+budget rss=900 stalls50=45
+pace 0.3
+cra://debug?windowSize=1280x800
+cra://open?url=${PAGE}?n=steady
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://action/devTools
+wait 3
+cra://debug?devToolsShown=first
+expect-log tab [0-9A-F]+ DevTools docked$
+expect-log devtools window first: top=0 inside=1$
+expect-log tab devtools first: windows=0 open=1 drawn=1 docked=1 side=right hits=1,1,1
+cra://action/devTools
+wait 1
+cra://action/devTools
+wait 3
+cra://debug?devToolsShown=second
+expect-log tab devtools second: windows=0 open=1 drawn=1 docked=1 side=right hits=1,1,1
+cra://action/devTools
+wait 1
+cra://action/devTools
+wait 3
+cra://debug?devToolsShown=third
+expect-log tab devtools third: windows=0 open=1 drawn=1 docked=1 side=right hits=1,1,1
+reject-log DevTools in a window of their own
+
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('undocked')})
+expect-log tab [0-9A-F]+ DevTools in a window of their own$
+wait 2
+cra://debug?devToolsShown=undocked
+expect-log tab devtools undocked: windows=0 open=1 drawn=1 docked=0 undocked=1
+cra://debug?devtoolsjs=import('./ui/legacy/legacy.js').then(function(m){m.DockController.DockController.instance().setDockSide('right')})
+wait 2
+cra://debug?devToolsShown=again
+expect-log devtools window again: top=0 inside=1$
+expect-log tab devtools again: windows=0 open=1 drawn=1 docked=1 side=right hits=1,1,1
+
+cra://action/viewDownloads
+wait 1.5
+cra://debug?devToolsShown=library
+expect-log devtools window library: top=0 inside=1$
+cra://action/viewDownloads
+wait 1
+reject-log fault:

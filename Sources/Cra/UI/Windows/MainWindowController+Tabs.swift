@@ -10,8 +10,12 @@ import UniformTypeIdentifiers
 extension MainWindowController {
     // MARK: Tabs
 
-    /// cra://debug?devtoolsjs=…: run script in the current tab's DevTools frontend.
-    func debugRunInDevTools(_ script: String) { currentBrowser?.executeJavaScript(script, inDevTools: true) }
+    /// cra://debug?devtoolsjs=…: run script in the current tab's DevTools frontend. Upstream's scenarios import its module by a
+    /// relative address, which fails from a script of the CEF bridge: they get the whole one (DevToolsFrontendCalls.legacyModule).
+    func debugRunInDevTools(_ script: String) {
+        let script = script.replacingOccurrences(of: "import('./ui/legacy/legacy.js')", with: DevToolsFrontendCalls.legacyModule)
+        currentBrowser?.executeJavaScript(script, inDevTools: true)
+    }
 
     func closeCurrentTab() {
         // ⌘W with tabs picked in the sidebar takes all of them. As in Arc (SidebarClose.commandW),

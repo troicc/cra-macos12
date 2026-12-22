@@ -211,6 +211,17 @@ public enum PeekLayout {
         }
     }
 
+    /// How often a motion is sampled for Core Animation, which draws straight between two samples. At 240 a second a card 1,100 pt
+    /// tall is never more than 0.6 pt off Arc's spring once it shows, 30 ms in; at 120 it was up to 2.4 pt off, on a display that
+    /// draws between the samples (144 Hz).
+    static let samplesPerSecond: Double = 240
+
+    /// `moment` over `duration`, evenly spaced, from its first to exactly its last.
+    public static func samples(over duration: Double, _ moment: (Double) -> Moment) -> [Moment] {
+        let steps = max(1, Int((duration * samplesPerSecond).rounded(.up)))
+        return (0...steps).map { moment($0 == steps ? duration : duration * Double($0) / Double(steps)) }
+    }
+
     /// The open, `t` seconds in, growing from `source` (the link) to `card`.
     public static func opening(from source: CGRect, to card: CGRect, at t: Double, reduceMotion: Bool = false) -> Moment {
         if reduceMotion { return stillMoment(card: card, shown: progress(t, delay: 0, duration: Design.Motion.fade, .easeOut)) }
@@ -313,6 +324,12 @@ public enum PeekLayout {
         return .click(CGRect(x: x, y: y, width: w, height: h))
     }
 
+    /// Whether the link a page named as the button went down is the one a Peek opens from: that press was the click, under
+    /// `clickRecency` ago, and the pointer hasn't left it since.
+    public static func pressStands(at press: CGPoint, pointer: CGPoint, sincePress: Double) -> Bool {
+        sincePress < clickRecency && hypot(pointer.x - press.x, pointer.y - press.y) < 4
+    }
+
     /// Where a Peek that ⇧⌘T brings back grows from: a `clickSourceSize` square at the `pointer`, wherever it
     /// rests in the window (`bounds`, the window's own coordinates, as `pointer`), kept inside it; nil, the whole
     /// area, with the pointer outside the window. Never a link: the key brought it back, not a click, and a link
@@ -342,8 +359,9 @@ public enum PeekLayout {
     /// can't be placed (`start`), and a click in either grows from the click (`origin`). Its answer is the
     /// link's rect in fractions of the visual
     /// viewport, or null. It keeps the link for `sourceAgainScript`. Runs in Cra's isolated world,
-    /// where the page can't replace the DOM's functions.
-    public static func sourceScript(pointer: CGPoint?) -> String {
+    /// where the page can't replace the DOM's functions. `orFocused` false: only the link under the pointer, for a press
+    /// the page hasn't seen yet, with the focus still where it was before.
+    public static func sourceScript(pointer: CGPoint?, orFocused: Bool = true) -> String {
         let x = pointer.map { "\(Double($0.x))" } ?? "NaN", y = pointer.map { "\(Double($0.y))" } ?? "NaN"
         return """
         (() => {
@@ -352,7 +370,7 @@ public enum PeekLayout {
           \(deepJS)
           const px = \(x) * vv.width + vv.offsetLeft, py = \(y) * vv.height + vv.offsetTop;
           let a = isFinite(px) ? link(deep((r, x, y) => r.elementFromPoint(px - x, py - y))) : null;
-          if (!a) a = link(deep(r => r.activeElement));
+          if (!a && \(orFocused)) a = link(deep(r => r.activeElement));
           window.__craPeekSource = a || null;
           window.__craPeekHref = a ? a.href : null;
           return a ? \(sourceRectJS) : null;
@@ -430,20 +448,20 @@ public enum PeekLayout {
         }
     }
 
-    /// The close, `t` seconds in, from `start` (the card, or where a swipe left it) to `target`.
+    /// The close, `t` seconds in, from `start` (the card, where a swipe left it, or as it looks halfway open: faint, its
+    /// buttons not in yet) to `target`.
     public static func closing(from start: Moment, to target: CloseTarget, swiped: Bool, at t: Double, reduceMotion: Bool = false) -> Moment {
-        if reduceMotion {
-            var moment = stillMoment(card: start.frame, column: start.column, shown: 1 - progress(t, delay: 0, duration: Design.Motion.fade, .easeOut))
-            moment.buttonsOpacity *= start.buttonsOpacity
-            return moment
-        }
         var moment: Moment
         switch target {
+        case _ where reduceMotion:
+            moment = stillMoment(card: start.frame, shown: 1 - progress(t, delay: 0, duration: Design.Motion.fade, .easeOut))
         case .link(let rect) where swiped: return closingToOrigin(from: start, to: rect, at: t)
         case .link(let rect): moment = closing(from: start.frame, to: rect, at: t, duration: closeScaleDuration)
         case .area(let rect): moment = closing(from: start.frame, to: rect, at: t, duration: closeToAreaDuration)
         }
         moment.column = start.column
+        moment.sourceOpacity = 1 - moment.cardOpacity * start.cardOpacity
+        moment.buttonsOpacity *= start.buttonsOpacity
         return moment
     }
 

@@ -89,6 +89,7 @@ if [ "${1:-}" != core ]; then
   suite "Extension popup candidate" scripts/test-extension-popup-candidate.sh
   suite "Extension popup window" scripts/test-extension-popup-window.sh
   suite "Peek dismiss panel" scripts/test-peek-dim-panel.sh
+  suite "The Peek's own card moving" scripts/test-peek-card-motion.sh
   suite "Shiny toast" scripts/test-shiny-toast.sh
   suite "Docked window accessibility" scripts/test-docked-window-accessibility.sh
   suite "Page host strip (crash-page-host-layout-loop)" scripts/test-page-host-windows.sh
@@ -144,6 +145,8 @@ if [ "${1:-}" != core ]; then
   suite "Resize handle cursor (#994)" scripts/test-resize-handle-cursor.sh
   suite "Theme noise" scripts/test-theme-noise.sh
   suite "Chromium window corners" scripts/test-chromium-window-corners.sh
+  suite "Chromium's own windows (macOS 12)" scripts/test-chromium-own-window.sh
+  suite "Traffic lights in a taller title row (macOS 12)" scripts/test-title-bar-room.sh
   suite "Tooltip cover (#770)" scripts/test-tooltip-cover.sh
   suite "Picture in Picture corners" scripts/test-pip-corners.sh
   suite "Picture in Picture overlay" scripts/test-pip-overlay.sh

@@ -447,8 +447,8 @@ extension AppDelegate {
             let little = dict["target"] == "little"
             WindowColourProbe.record(seconds: seconds, at: at, view: { [weak self] in
                 guard let self else { return nil }
-                if little { return self.littleWindows.count > before ? self.littleWindows.last?.browser?.containerView : nil }
-                return self.main.currentBrowser?.containerView
+                if little { return self.littleWindows.count > before ? self.littleWindows.last?.browser?.pageInputView : nil }
+                return self.main.currentBrowser?.pageInputView
             }) { CraLog.note("Cra page colours \(label): \($0)") }
             return true
         }
@@ -1167,7 +1167,7 @@ extension AppDelegate {
         // dropFile=<path>: that file let go in the middle of the shown page, as from the Finder (#593).
         // installCrx=<path>: what Settings ▸ Extensions ▸ Install from .crx File… does once a file is picked (#1065).
         if let path = dict["installCrx"] { installCrx(URL(fileURLWithPath: path)); return true }
-        if let path = dict["dropFile"], let container = main.currentBrowser?.containerView {
+        if let path = dict["dropFile"], let container = main.currentBrowser?.pageInputView {
             PageFileDrop.drop(path, on: container)
             return true
         }
@@ -1237,7 +1237,7 @@ extension AppDelegate {
         // for it (OneTimeCodeAutoFillAnchor), whether those two are in the field, and the page's left edge as its view
         // has it and Chromium's (window.screenX, its column's left: cra-page-window-bounds.patch) less that (#2219).
         if let label = dict["otpAutoFillAnchor"] {
-            guard let browser = main.currentBrowser, let view = EmbeddedPages.renderView(in: browser.containerView), view.window != nil else {
+            guard let browser = main.currentBrowser, let view = EmbeddedPages.renderView(in: browser.pageInputView), view.window != nil else {
                 CraLog.note("otp autofill anchor \(label): no page")
                 return true
             }

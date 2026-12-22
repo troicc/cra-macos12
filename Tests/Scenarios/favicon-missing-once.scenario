@@ -1,0 +1,17 @@
+# A page with no icon has /favicon.ico looked for as it loads, by Chrome and by Cra, and not again. The CEF bridge kept no note
+# of an icon that wasn't there, and Chromium names a page's icon address anew each time the page's size changes: every step
+# of a window's resize asked the server again (16 times in 20 s) and left one more error in the page's console.
+budget rss=700 stalls50=20
+cra://debug?windowSize=1280x800
+cra://open?url=${PAGE}?n=no-icon
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+expect-log favicon\.ico asked for 1 time
+wait 1
+cra://debug?windowSize=1180x760
+wait 1
+cra://debug?windowSize=1080x720
+wait 1
+cra://debug?windowSize=1240x800
+wait 2
+reject-log favicon\.ico asked for ([3-9]|[1-9][0-9]+) time
+reject-log fault:

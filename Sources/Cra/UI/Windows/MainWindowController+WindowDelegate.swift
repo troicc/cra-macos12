@@ -102,7 +102,7 @@ extension MainWindowController {
         coverageRecheckWork = nil
         // A transition AppKit never finished or never announced leaves the layout wrong until here.
         updateFullscreenLayout(.becameKey)
-        if let host = browsers.visibleRuntime?.hostWindow { ChromiumPageFocus.focus(host) }
+        if let host = keyPageHost { ChromiumPageFocus.focus(host) }
         refreshMaterialActive()
         drawnShadow?.place()
         raiseOverlayPanelsIfBack()
@@ -143,7 +143,7 @@ extension MainWindowController {
     func windowDidResignKey(_ notification: Notification) {
         if (notification.object as? NSWindow) === window {
             browsers.clearLinkStatus()
-            if let host = browsers.visibleRuntime?.hostWindow { ChromiumPageFocus.blur(host) }
+            if let host = keyPageHost { ChromiumPageFocus.blur(host) }
             drawnShadow?.place()
             leaveIfCovered()
             startCoverageRecheck()

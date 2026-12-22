@@ -742,6 +742,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// The tab whose embedded page should take keyboard focus once it is in its card.
     var embedFocusTab: UUID?
 
+    /// The link under the last press on a page that can open a Peek (askAheadForPeek).
+    var peekAhead: PeekSourceQuestion?
+
     var devToolsTreeDumps = 0
 
     /// The Peek closed last over this window and the tab it came from: Arc's ⇧⌘T brings it back

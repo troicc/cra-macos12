@@ -1,6 +1,7 @@
 # The macOS 12 build has no Media page in the Library (turned off by its user, 21 Nov 2026): the rail
 # offers Downloads, Easels, Spaces, Boosts and Archived Tabs, and View Media… opens Downloads, so the
 # Mac's picture folders are never read.
+requires macos-before 13 the page is left out on macOS 12 only (LibraryPage.offersMedia)
 budget rss=700 stalls50=10
 cra://debug?windowSize=1280x800
 cra://action/viewMedia

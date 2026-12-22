@@ -1,5 +1,6 @@
-# A local page must reach the moving card before the live window takes over.
-# The opening callback ignores screenshots delivered after landing.
+# The card itself grows out of the link with its page in it: the page is there, seen by Chromium and painted, while the card is
+# still on its way, and nothing changes as it lands. Before, a picture of the card grew, blank until Chromium had made a
+# screenshot of the page, and the page waited hidden until the picture had landed.
 budget rss=900 stalls50=40
 pace 0.5
 seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "peekInEveryTab": true}
@@ -14,7 +15,14 @@ wait 2
 cra://debug?cdp=Runtime.evaluate&params={"expression":"document.getElementById('plain').focus();String(!!window.open('${PAGE}?n=button'))","userGesture":true}
 expect-log peek: from a link at
 expect-log peek opening card shows the page after [0-9]+ ms$
+cra://debug?peekNow=opening
+expect-log peek now opening: moves=card width=(0\.\d\d|1\.00) corner=8\.0 shadow=0\.0,0\.0 page=in-card$
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"document.visibilityState+' painted='+performance.getEntriesByName('first-contentful-paint').length","returnByValue":true}
+expect-log "value":"visible painted=1"
+reject-log peek lands$
 expect-log peek lands$
+cra://debug?peekNow=landed
+expect-log peek now landed: moves=nothing width=1\.00 corner=8\.0 shadow=- page=in-card$
 
 # Once the live card takes over, only the parent should be veiled. Closing restores it.
 wait 1

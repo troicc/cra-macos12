@@ -76,6 +76,41 @@ why=$(CRA_SCENARIO_MACOS=26 older_macos_reason "$work/macos.scenario") || { echo
 ! CRA_SCENARIO_MACOS=28 older_macos_reason "$work/macos.scenario" > /dev/null || { echo 'Expected it to run on macOS 28' >&2; exit 1; }
 ! CRA_SCENARIO_MACOS=26 older_macos_reason "$work/screen.scenario" > /dev/null || { echo 'Expected other scenarios to run on macOS 26' >&2; exit 1; }
 older_macos_reason "$work/screen.scenario" > /dev/null && { echo 'Expected this Mac to run scenarios without the line' >&2; exit 1; }
+# "requires macos-before <major> <why>": the other way round, what only an older macOS does (the Library without Media).
+printf 'requires macos-before 13 the Library has no Media there\ncra://open\n' > "$work/older.scenario"
+why=$(CRA_SCENARIO_MACOS=15 newer_macos_reason "$work/older.scenario") || { echo 'Expected a reason on macOS 15' >&2; exit 1; }
+[ "$why" = "only below macOS 13: the Library has no Media there" ] || { echo "Wrong reason: $why" >&2; exit 1; }
+! CRA_SCENARIO_MACOS=12 newer_macos_reason "$work/older.scenario" > /dev/null || { echo 'Expected it to run on macOS 12' >&2; exit 1; }
+! CRA_SCENARIO_MACOS=15 newer_macos_reason "$work/macos.scenario" > /dev/null || { echo 'Expected "macos" not taken for "macos-before"' >&2; exit 1; }
+! CRA_SCENARIO_MACOS=12 older_macos_reason "$work/older.scenario" > /dev/null || { echo 'Expected "macos-before" not taken for "macos"' >&2; exit 1; }
+# "requires engine <chromium|cef> <why>": skipped on an app built on the other engine, which its framework tells.
+printf 'requires engine chromium the page menu says Translate\ncra://open\n' > "$work/engine.scenario"
+printf 'requires engine cef docked DevTools are a window there\ncra://open\n' > "$work/cef.scenario"
+mkdir -p "$work/Cef.app/Contents/Frameworks/Chromium Embedded Framework.framework" "$work/Own.app/Contents/Frameworks/Cra Framework.framework"
+why=$(other_engine_reason "$work/engine.scenario" "$work/Cef.app") || { echo 'Expected a reason on the CEF build' >&2; exit 1; }
+[ "$why" = "needs Cra's own Chromium: the page menu says Translate" ] || { echo "Wrong reason: $why" >&2; exit 1; }
+! other_engine_reason "$work/engine.scenario" "$work/Own.app" > /dev/null || { echo "Expected it to run on Cra's own Chromium" >&2; exit 1; }
+why=$(other_engine_reason "$work/cef.scenario" "$work/Own.app") || { echo "Expected a reason on Cra's own Chromium" >&2; exit 1; }
+[ "$why" = "needs the CEF build: docked DevTools are a window there" ] || { echo "Wrong reason: $why" >&2; exit 1; }
+! other_engine_reason "$work/cef.scenario" "$work/Cef.app" > /dev/null || { echo 'Expected it to run on the CEF build' >&2; exit 1; }
+! CRA_SCENARIO_ENGINE=cef other_engine_reason "$work/screen.scenario" "$work/Cef.app" > /dev/null || { echo 'Expected other scenarios to run on the CEF build' >&2; exit 1; }
+# Tests/scenario-requires.tsv says the same of a scenario without a line in it, by its whole name.
+printf '# a comment\nscreen\tengine chromium\tread from the list\nplain-too\tmacos 14\tanother one\n' > "$work/list.tsv"
+why=$(CRA_SCENARIO_REQUIRES="$work/list.tsv" other_engine_reason "$work/screen.scenario" "$work/Cef.app") || { echo 'Expected the reason from the list' >&2; exit 1; }
+[ "$why" = "needs Cra's own Chromium: read from the list" ] || { echo "Wrong reason: $why" >&2; exit 1; }
+printf 'cra://open\n' > "$work/plain.scenario"
+! CRA_SCENARIO_MACOS=12 CRA_SCENARIO_REQUIRES="$work/list.tsv" older_macos_reason "$work/plain.scenario" > /dev/null || { echo "Expected plain not to take plain-too's row" >&2; exit 1; }
+# Each row of the real list names a scenario there is, once, with a requirement the runner knows and a why. One that upstream
+# renamed or took away shows here after a merge.
+bad=$(awk -F'\t' '!/^#/ && (NF != 3 || $2 !~ /^(engine chromium|macos [0-9]+)$/ || $3 == "" || seen[$1]++) { print $1 }' Tests/scenario-requires.tsv)
+while IFS=$'\t' read -r row _; do
+  case "$row" in '#'*) continue ;; esac
+  [ -f "Tests/Scenarios/$row.scenario" ] || bad="$bad $row"
+done < Tests/scenario-requires.tsv
+[ -z "$bad" ] || { echo "Tests/scenario-requires.tsv: no such scenario, or a row it can't read: $bad" >&2; exit 1; }
+# Snapshots are compared for real only where the references could have been drawn.
+CRA_SCENARIO_MACOS=26 draws_as_references || { echo 'Expected snapshots compared on macOS 26' >&2; exit 1; }
+! CRA_SCENARIO_MACOS=12 draws_as_references || { echo 'Expected snapshots only noted on macOS 12' >&2; exit 1; }
 # Lanes (scenario.sh all, CRA_LANES): what may run beside other scenarios.
 printf 'cra://open\n' > "$work/plain.scenario"
 printf 'requires alone counts helpers reaped, slower beside two other Cras\ncra://open\n' > "$work/alone.scenario"

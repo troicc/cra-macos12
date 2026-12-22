@@ -39,6 +39,24 @@ struct PeekTriggerTests {
         #expect(!Self.opens(Self.same, shift: true) { $0.peekOnShiftClick = false })
     }
 
+    /// Asked as the button goes down, before the page or its link says where the click leads: never no where a click opens a Peek.
+    @Test func aPressAsksWhereItsClickMayPeek() {
+        func may(shift: Bool = false, pinned: Bool = true, _ change: (inout AppSettings) -> Void = { _ in }) -> Bool {
+            var s = AppSettings()
+            change(&s)
+            return PeekTrigger.mayOpen(shiftClick: shift, fromPinned: pinned, settings: s)
+        }
+        #expect(may() && may(shift: true, pinned: false) && may(pinned: false) { $0.peekInEveryTab = true })
+        #expect(!may(pinned: false) && !may { $0.peekLinksToOtherSites = false } && !may(shift: true) { $0.peekOnShiftClick = false })
+        for shift in [false, true] {
+            for pinned in [false, true] {
+                for newTab in [false, true] where Self.opens(Self.other, shift: shift, newTab: newTab, pinned: pinned) {
+                    #expect(may(shift: shift, pinned: pinned))
+                }
+            }
+        }
+    }
+
     @Test func settingsAndSchemes() {
         #expect(!Self.opens(Self.other) { $0.peekLinksToOtherSites = false })
         #expect(!Self.opens("file:///tmp/a.html", newTab: true))

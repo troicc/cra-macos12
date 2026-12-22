@@ -313,9 +313,12 @@ fi
 # Every app in the bundle shows Cra's icon. macOS takes a bundle's icon from its asset catalog (CFBundleIconName)
 # before its .icns, and Chrome's alerts helpers carry Chromium's: the "Cra" notification prompt and every page's
 # notification showed Chromium's icon (0.1.44, a user's screenshot). Cra.app's own catalog is Cra's icon (#739).
-[ "$ENGINE" = cef ] && [ -s "$APP/Contents/Resources/AppIcon.icns" ] ||
+if [ "$ENGINE" = cef ]; then
+  [ -s "$APP/Contents/Resources/AppIcon.icns" ] || { echo "Cra.app lacks its AppIcon.icns" >&2; exit 1; }
+else
 [ "$(/usr/libexec/PlistBuddy -c "Print :CFBundleIconName" "$APP/Contents/Info.plist" 2>/dev/null)" = AppIcon ] &&
   [ -s "$APP/Contents/Resources/Assets.car" ] || { echo "Cra.app lacks its AppIcon catalog (scripts/compile-app-icon.sh)" >&2; exit 1; }
+fi
 for plist in $(find "$APP" -path '*.app/Contents/Info.plist' | tr ' ' '\001'); do
   plist="$(tr '\001' ' ' <<<"$plist")"
   [ "$plist" = "$APP/Contents/Info.plist" ] && continue

@@ -1,0 +1,58 @@
+# alert, confirm and prompt on a stock CEF, where they are Chrome's own dialog: over the page that asked and in front, in a tab,
+# in a Little Window and in a Peek, whose pages sit in the cards of Cra's windows, and the answer reaches the page. The engine's
+# are macOS sheets (page-dialogs).
+requires engine cef alert, confirm and prompt are macOS sheets on the engine (page-dialogs)
+budget rss=1000 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "peekInEveryTab": true}
+cra://debug?windowSize=1200x800
+cra://open?url=${ORIGIN}/dialogs.html?n=main
+expect-log GET /dialogs.html\?n=main
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"ask('alert')"}
+wait 1
+cra://debug?pageDialogs=alert&press=OK
+expect-log page dialog alert: chrome [0-9]+x[0-9]+ at=page front=1 text=.*Alert from the page.* buttons=OK fields=0
+expect-log page dialogs alert: pressed OK
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"ask('confirm')"}
+wait 1
+cra://debug?pageDialogs=confirm&press=Cancel
+expect-log page dialog confirm: chrome [0-9]+x[0-9]+ at=page front=1 text=.*Delete this page\?.* buttons=.*Cancel
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"ask('prompt')"}
+wait 1
+cra://debug?pageDialogs=prompt&fill=Grace&press=OK
+expect-log page dialog prompt: chrome [0-9]+x[0-9]+ at=page front=1 .* fields=1
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'said '+said.join(',')"}
+expect-log "value":"said alert:undefined,confirm:false,prompt:Grace"
+cra://debug?pageDialogs=gone
+expect-log page dialogs gone: n=0
+
+cra://action/newLittleWindow
+wait 1
+cra://debug?littleCard=go:${ORIGIN}/dialogs.html?n=little
+expect-log GET /dialogs.html\?n=little
+wait 2
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"ask('alert')"}
+wait 1
+cra://debug?target=little&pageDialogs=little&press=OK
+expect-log page dialog little: chrome [0-9]+x[0-9]+ at=page front=1 text=.*Alert from the page
+wait 1
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"'little said '+said.join(',')"}
+expect-log "value":"little said alert:undefined"
+cra://action/closeLittleWindows
+wait 1
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${ORIGIN}/dialogs.html?n=peek'))","userGesture":true}
+expect-log peek: from
+wait 2
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"ask('confirm')"}
+wait 1
+cra://debug?target=little&pageDialogs=peek&press=OK
+expect-log page dialog peek: chrome [0-9]+x[0-9]+ at=page front=1 text=.*Delete this page
+wait 1
+cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"'peek said '+said.join(',')"}
+expect-log "value":"peek said confirm:true"
+reject-log (^|[^[:alnum:]_])fault:

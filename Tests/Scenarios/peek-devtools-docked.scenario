@@ -1,0 +1,65 @@
+# DevTools docked in a Peek, and a Peek over a page with docked DevTools. On stock CEF Chrome's frontend lays the page out in the
+# page's own window, which no layer of the Peek's card carries along: pictures of the card follow two fingers and close it then
+# (PeekTransition), and the windows are out of sight meanwhile. DevTools closed, the page is back in the card, which moves
+# itself again (PeekCardMotion). A page that lies over the browser window that way would also cover a Peek drawn in the window, so
+# the Peek opens in windows of its own there. On Cra's own engine all of it stays in the window and the card moves itself.
+budget rss=1200 stalls50=60
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "peekInEveryTab": true}
+cra://open?url=${PAGE}?n=under
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=peek'))","userGesture":true}
+expect-log peek: from
+wait 2
+cra://debug?peekNow=alone
+expect-log peek now alone: moves=nothing width=1\.00 corner=8\.0 shadow=- page=in-card$
+
+# Docked in the Peek: two fingers still take the card, and let go it is back with its page and DevTools.
+cra://debug?target=little&inspectAt=40,40
+wait 5
+cra://debug?devToolsShown=docked
+expect-log little devtools docked: little0 peek=1 parked=0 open=1 docked=1 shown=1
+cra://debug?peekSwipe=held&fingers=right&points=100&lift=0
+wait 0.5
+cra://debug?peekSwipeLook=held
+expect-log peek swipe held: state=tracking travel=100 tug=6\.0 look=following scale=0\.994
+cra://debug?peekSwipe=lift&points=0&begin=0
+expect-log peek swipe let go at 100 pt .* settles back
+wait 0.8
+cra://debug?devToolsShown=settled
+expect-log little devtools settled: little0 peek=1 parked=0 open=1 docked=1 shown=1
+
+# Closed, the page has the card to itself, and is in it.
+cra://action/devTools
+wait 3
+cra://debug?devToolsShown=closed
+expect-log little devtools closed: little0 peek=1 parked=0 open=0 pageFills=1
+cra://debug?peekNow=again
+expect-log peek now again: moves=nothing width=1\.00 corner=8\.0 shadow=- page=in-card$
+
+# Open once more, they go with the Peek as it closes.
+cra://action/devTools
+wait 5
+cra://debug?devToolsShown=last
+expect-log little devtools last: little0 peek=1 parked=0 open=1 docked=1 shown=1
+cra://debug?peekClose=with&attempt=closeButton
+expect-log peek closes 
+wait 2
+cra://debug?peeks=gone
+expect-log Cra peeks gone: none$
+
+# Docked in the tab: a Peek from it opens over the page and its DevTools, and closes.
+cra://action/devTools
+wait 5
+cra://debug?devToolsShown=tab
+expect-log tab devtools tab: windows=[0-9]+ open=1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=over'))","userGesture":true}
+wait 2.5
+cra://debug?peeks=over
+expect-log Cra peeks over: shown \S+n=over$
+cra://debug?peekClose=over&attempt=closeButton
+wait 2
+cra://debug?peeks=end
+expect-log Cra peeks end: none$
+reject-log fault:

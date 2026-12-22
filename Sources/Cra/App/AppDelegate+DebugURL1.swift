@@ -469,7 +469,7 @@ extension AppDelegate {
         if let label = dict["pageDialogs"] {
             let little = dict["target"] == "little" ? littleWindows.last : nil
             let browser = little?.browser ?? main.currentBrowser
-            CraLog.note(PageDialogs.readout(label, page: browser?.containerView, window: little?.window ?? main.window,
+            CraLog.note(PageDialogs.readout(label, page: browser?.pageInputView, window: little?.window ?? main.window,
                                             press: dict["press"], fill: dict["fill"].map { $0.components(separatedBy: ",") }))
             return true
         }
@@ -805,7 +805,7 @@ extension AppDelegate {
                 let roots: [NSView] = dict["target"] == "focused" ? []
                     : dict["devtools"] == "1"
                     ? [EmbeddedDevTools.holder(of: devTools).flatMap { $0.superview != nil ? $0 : nil } ?? devTools?.contentView].compactMap { $0 }
-                    : [page.hostWindow?.contentView, page.containerView].compactMap { $0 }
+                    : [page.hostWindow?.contentView, page.pageInputView].compactMap { $0 }
                 TestGesture.pageKey(String(k[0]), keyCode: code, modifiers: flags, in: roots, window: w, fromKeyboard: dict["source"] == "keyboard",
                                     throughApp: dict["app"] == "1", throughQueue: dict["queue"] == "1", label: dict["heard"],
                                     pressedAgo: dict["pressedAgo"].flatMap(Double.init) ?? 0)

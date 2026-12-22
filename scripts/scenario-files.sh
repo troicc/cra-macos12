@@ -40,6 +40,15 @@ collect_crash_reports() {
   done < <(find "$directory" -name '*.ips' -newer "$started" -print0 2>/dev/null)
 }
 
+# A scenario's requirements: the `requires` lines in its file, then the row Tests/scenario-requires.tsv has for it (what
+# upstream's scenarios need that the macOS 12 build lacks, kept out of upstream's files). CRA_SCENARIO_REQUIRES names
+# another list (tests).
+scenario_requires() {
+  local list="${CRA_SCENARIO_REQUIRES:-Tests/scenario-requires.tsv}" name="${1##*/}"
+  sed -n 's/^requires  *//p' "$1"
+  [ ! -f "$list" ] || awk -F'\t' -v name="${name%.scenario}" '$1 == name { print $2 " " $3 }' "$list"
+}
+
 # A scenario that can't pass on GitHub's virtual Mac says why ("requires real-mac <why>"): on it (CRA_SCENARIO_VM=1, the
 # Nightly) this prints the why and the scenario is skipped; on a Mac it runs. Victor, 7 Dec 2026: no reason to run what
 # never passes there.
@@ -60,12 +69,48 @@ layer_backdrop_reason() {
 # the scenario is skipped. CRA_SCENARIO_MACOS stands in for this Mac's major version (tests).
 older_macos_reason() {
   local needed why have
-  needed=$(sed -n 's/^requires macos  *\([0-9][0-9]*\).*/\1/p' "$1" | head -1)
+  needed=$(scenario_requires "$1" | sed -n 's/^macos  *\([0-9][0-9]*\).*/\1/p' | head -1)
   [ -n "$needed" ] || return 1
   have=${CRA_SCENARIO_MACOS:-$(sw_vers -productVersion | cut -d. -f1)}
   [ "$have" -lt "$needed" ] || return 1
-  why=$(sed -n 's/^requires macos  *[0-9][0-9]*  *//p' "$1" | head -1)
+  why=$(scenario_requires "$1" | sed -n 's/^macos  *[0-9][0-9]*  *//p' | head -1)
   echo "needs macOS $needed${why:+: $why}"
+}
+
+# "requires macos-before <major> <why>": what it checks only an older macOS does (the Library without Media, macOS 12).
+# On that one and later, GitHub's Macs among them, this prints the why and the scenario is skipped.
+newer_macos_reason() {
+  local before why have
+  before=$(scenario_requires "$1" | sed -n 's/^macos-before  *\([0-9][0-9]*\).*/\1/p' | head -1)
+  [ -n "$before" ] || return 1
+  have=${CRA_SCENARIO_MACOS:-$(sw_vers -productVersion | cut -d. -f1)}
+  [ "$have" -ge "$before" ] || return 1
+  why=$(scenario_requires "$1" | sed -n 's/^macos-before  *[0-9][0-9]*  *//p' | head -1)
+  echo "only below macOS $before${why:+: $why}"
+}
+
+# The engine a Cra.app is built on: cef (CRA_ENGINE=cef, the macOS 12 build), or chromium, Cra's own (engine/chromium).
+app_engine() {
+  if [ -d "$1/Contents/Frameworks/Chromium Embedded Framework.framework" ]; then echo cef; else echo chromium; fi
+}
+
+# "requires engine <chromium|cef> <why>": what it checks only that engine does. On an app of the other one ($2) this prints
+# the why and the scenario is skipped. CRA_SCENARIO_ENGINE stands in for the app's engine (tests).
+other_engine_reason() {
+  local needed why name
+  needed=$(scenario_requires "$1" | sed -n 's/^engine  *\([a-z][a-z]*\).*/\1/p' | head -1)
+  [ -n "$needed" ] || return 1
+  [ "${CRA_SCENARIO_ENGINE:-$(app_engine "${2:-}")}" != "$needed" ] || return 1
+  case "$needed" in chromium) name="Cra's own Chromium" ;; cef) name="the CEF build" ;; *) name="$needed" ;; esac
+  why=$(scenario_requires "$1" | sed -n 's/^engine  *[a-z][a-z]*  *//p' | head -1)
+  echo "needs $name${why:+: $why}"
+}
+
+# Whether this Mac draws as the one Tests/Snapshots was drawn on, macOS 26 or later. An older one smooths every letter's edge
+# differently and has other system symbols (on macOS 12.6, 16 pictures of 16 differed), so there a picture that differs is
+# noted and says nothing about Cra. CRA_SNAPSHOTS=strict fails on it all the same.
+draws_as_references() {
+  [ "${CRA_SCENARIO_MACOS:-$(sw_vers -productVersion | cut -d. -f1)}" -ge 26 ]
 }
 
 # Whether `scenario.sh all` may run it beside others (CRA_LANES): not one that takes the screen, serves a fixed port or

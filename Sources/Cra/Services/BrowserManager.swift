@@ -3821,6 +3821,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         if !docked { devToolsPlaceholders[id] = nil }
         guard devToolsDockedState[id] != docked else { return }
         devToolsDockedState[id] = docked
+        log(id, docked ? "DevTools docked" : "DevTools in a window of their own")
         delegate?.browserManagerDevToolsChanged()
     }
 

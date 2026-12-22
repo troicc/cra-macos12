@@ -1,0 +1,29 @@
+# Every button in the top 28 pt of the browser window keeps its press, and none of them moves the window, by the shape macOS
+# was given. macOS 12 counted that band as the title bar unless a view there takes the keys: a click on a button's upper half
+# nudged the window, and a drag of the bar ended as a click on it (CraMonterey). With the toolbar hidden and shown, in
+# Developer Mode, with the sidebar on the right and hidden.
+budget rss=700 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+cra://debug?windowSize=1280x800
+cra://open?url=${PAGE}?n=band
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?titleBand=hidden
+expect-log title band hidden: reached [1-9][0-9]* lost 0$
+cra://action/toggleToolbar
+wait 1
+cra://debug?titleBand=toolbar
+expect-log title band toolbar: reached [1-9][0-9]* lost 0$
+cra://action/toggleDeveloperMode
+wait 2
+cra://debug?titleBand=developer
+expect-log title band developer: reached [1-9][0-9]* lost 0$
+cra://debug?sidebarSide=right
+wait 1
+cra://debug?titleBand=right
+expect-log title band right: reached [1-9][0-9]* lost 0$
+cra://action/toggleSidebar
+wait 1
+cra://debug?titleBand=no-sidebar
+expect-log title band no-sidebar: reached [1-9][0-9]* lost 0$
+reject-log fault:

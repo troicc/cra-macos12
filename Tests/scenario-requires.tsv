@@ -1,0 +1,257 @@
+# What upstream's scenarios need that the macOS 12 build or an older macOS doesn't have: the scenario, a tab, the words of a
+# `requires` line, a tab, why. scripts/scenario.sh skips them and prints the why, as for a line in the scenario itself.
+# They stand here because the scenarios are upstream's and most are locked (Tests/promises): a line in each met upstream's
+# own edits about seven times a week. A scenario of the port's says what it needs itself.
+# A row is for what the engine or the macOS can't do, never for a scenario that merely fails here. "engine chromium" is Cra's
+# own Chromium (engine/chromium), and the .patch names are its patches; docs/macos12.md says what runs where.
+# Sound, calls and media
+favorite-close-playing	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+favorite-mute	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+music-notes	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+pip-app-hidden	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+pip-cmd-tab-back	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+pip-mission-control	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+pip-press-space-elsewhere	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+pip-window-covered	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+pip-window-covered-late	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+pip-window-minimised	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+pip-window-parked	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-card-overlay-ground	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-floating-card-blurs-page	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-floating-card-ground	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-glass-floating-sidebar	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-glass-fullscreen	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-glass-reduce-transparency	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-island	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-island-click	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-island-clock	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-island-narrow	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-island-no-length	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-no-card-while-pip-opens	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-paused-tab-no-card	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-space-handoff	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-title-row-fades	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-title-text-fades	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+player-volume-accessibility	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+sidebar-player-off	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+speaker-holds-quiet-gaps	engine chromium	a stock CEF never says that a page makes sound; the player, the speaker and automatic Picture in Picture go by it
+meet-auto-picture-in-picture	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+meet-auto-pip-after-tab-switch	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+meet-auto-pip-empty-space	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+meet-auto-pip-hidden-page	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+meet-auto-pip-space-switch	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+meet-auto-pip-three-profiles	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+meet-auto-pip-video-comes-home	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+page-marks-every-window	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+peek-call-confirm	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+player-after-call	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+player-call-buttons	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+player-call-island	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+recording-dot	engine chromium	a stock CEF never says that a page uses the camera or microphone; the call's player, marks and Picture in Picture go by it
+pause-all-media	engine chromium	each page is asked with Cra.pauseMedia; without it only the video and audio in the page's top frame pause
+player-follows-session	engine chromium	the player follows the page's media session, which only the engine reports
+player-skips-dings	engine chromium	the player follows the page's media session, which only the engine reports
+peek-autoplay	engine chromium	a Peek's page counts as opened by the click, so its video starts, only where the engine loads it (PeekClick)
+fullscreen-video-own-space	engine chromium	a page can go to a Space of its own only where Cra holds its view; on CEF it hangs on a window of Chrome's
+# Pages
+dialog-closed-frame-gone	engine chromium	alert, confirm and prompt are macOS sheets on the engine (cra-native-page-dialogs.patch); on CEF they are Chrome's own
+page-alert-tab-closed	engine chromium	alert, confirm and prompt are macOS sheets on the engine (cra-native-page-dialogs.patch); on CEF they are Chrome's own
+page-dialog-split	engine chromium	alert, confirm and prompt are macOS sheets on the engine (cra-native-page-dialogs.patch); on CEF they are Chrome's own
+page-dialogs	engine chromium	alert, confirm and prompt are macOS sheets on the engine (cra-native-page-dialogs.patch); on CEF they are Chrome's own
+translate	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
+translate-first-part-at-once	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
+translate-on-device	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
+translate-page-menu	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
+translate-page-says-english	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
+translate-with-google	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
+translate-zh-page	engine chromium	Chrome's translation reaches Cra through Cra.translate (translate-ui.patch), which a stock CEF doesn't have
+blocked-popups	engine chromium	a stock CEF doesn't say which pop-ups it blocked (blocked-popups.patch)
+blocked-popups-open-all-order	engine chromium	a stock CEF doesn't say which pop-ups it blocked (blocked-popups.patch)
+blocked-popups-open-all-order-off	engine chromium	a stock CEF doesn't say which pop-ups it blocked (blocked-popups.patch)
+page-fullscreen-in-fullscreen-window	engine chromium	Chrome's "press Esc" notice and the key that leaves come from cra-exclusive-access-notice.patch
+page-fullscreen-keyboard-lock	engine chromium	Chrome's "press Esc" notice and the key that leaves come from cra-exclusive-access-notice.patch
+page-pointer-lock	engine chromium	Chrome's "press Esc" notice and the key that leaves come from cra-exclusive-access-notice.patch
+window-fullscreen-escape	engine chromium	Chrome's "press Esc" notice and the key that leaves come from cra-exclusive-access-notice.patch
+page-save-password	engine chromium	Chrome's Save password question reaches Cra's sheet through cra-password-save-prompt.patch
+page-payment	engine chromium	Chrome's payment sheet comes up over the page through cra-payments-window.patch
+page-hung	engine chromium	Chrome shows no Page Unresponsive dialog while a DevTools session is on the page, as Cra's always is (cra-page-hang.patch)
+quit-leave-site	engine chromium	Chrome's own quit asks the pages; the CEF bridge closes every page itself, without asking
+quit-leave-site-stay-engine	engine chromium	Chrome's own quit asks the pages; the CEF bridge closes every page itself, without asking
+page-shared-tab-marks	engine chromium	Chrome's tab sharing state and buttons reach Cra only from the engine
+tab-row-share-hover	engine chromium	Chrome's tab sharing state and buttons reach Cra only from the engine
+page-input-unreadable-event	engine chromium	Chromium gives up a page's input for good after such an event; cra-input-unreadable-events.patch drops the event
+little-window-opener-kept	engine chromium	keeping the page its opener holds is asked by the engine only (keepsOpenedPageForURL)
+window-open-keeps-opener	engine chromium	keeping the page its opener holds is asked by the engine only (keepsOpenedPageForURL)
+background-tab-autoplay	engine chromium	whether a new page starts out of sight is asked by the engine only (browserStartsHidden)
+background-tab-video-queue	engine chromium	whether a new page starts out of sight is asked by the engine only (browserStartsHidden)
+macos27-occlusion-shutoff	engine chromium	Cra picks Chromium's features at start through the engine; the CEF bridge takes a fixed list
+page-share-screen-native-picker	engine chromium	Cra picks Chromium's features at start through the engine; the CEF bridge takes a fixed list
+cross-site-link-no-white	engine chromium	the old page stays up until the new one draws through cra-paint-holding.patch
+secure-input-behind	engine chromium	whether a password field holds the keyboard is told by the engine only
+secure-input-field-blur	engine chromium	whether a password field holds the keyboard is told by the engine only
+copy-image-no-toast	engine chromium	Copy Image would go to this Mac's real clipboard: only the engine can be given a test one (cra-test-pasteboard.patch)
+incognito-space-profile	engine chromium	CEF has one incognito, Default's; the engine gives each profile its own
+# Links, history and web apps
+agent-page-app-links	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
+app-link-always-allow	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
+app-link-blank-window	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
+app-link-first-load-no-app	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
+app-link-first-load-redirect	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
+app-link-handed-back	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
+easel-live-app-links	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
+external-app-links	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
+link-handler-sites	engine chromium	the sites that open a kind of link come from Chrome's handler registry (cra-link-handlers.patch)
+arc-import-whole-history	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
+command-bar-delete-suggestion	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
+command-bar-whole-history	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
+history-title-replaced-address	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
+yab-import-own-history	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
+yab-import-shared-history	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
+page-history-relaunch	engine chromium	a page's Back and Forward list is read and put back with Cra.getHistory and Cra.restoreHistory
+restored-tab-loads-fresh	engine chromium	a page's Back and Forward list is read and put back with Cra.getHistory and Cra.restoreHistory
+reopen-dock-minimized-web-app	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-launch-app-window	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-launch-no-browser-window	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-notification-icon	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-pip-focuses-window	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-window	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-apps	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+# Sleep, spare pages and duplicates
+freezing-live-connection	engine chromium	whether a page is frozen, and what keeps it from it, comes from Cra.getFreezingState
+keep-active-sites	engine chromium	whether a page is frozen, and what keeps it from it, comes from Cra.getFreezingState
+tab-sleep-notifications	engine chromium	whether a page is frozen, and what keeps it from it, comes from Cra.getFreezingState
+perf-runaway-sleeps	engine chromium	which process a page runs in comes from Cra.getProcessInfo
+spare-pages	engine chromium	spare pages are the engine's (Cra.setSpare)
+duplicate-session-storage	engine chromium	a duplicate takes the page's session storage along only when the engine makes it
+# Blocking, dark websites, Boosts and fingerprinting
+block-list-counts	engine chromium	lists' network rules run in Cra's own extension, which cra-hidden-filter-helper.patch hides; on CEF Cra blocks by domain
+blocked-request-fails	engine chromium	lists' network rules run in Cra's own extension, which cra-hidden-filter-helper.patch hides; on CEF Cra blocks by domain
+filter-helper-hidden	engine chromium	lists' network rules run in Cra's own extension, which cra-hidden-filter-helper.patch hides; on CEF Cra blocks by domain
+filter-list-network-exceptions	engine chromium	lists' network rules run in Cra's own extension, which cra-hidden-filter-helper.patch hides; on CEF Cra blocks by domain
+blocked-frame-collapses	engine chromium	CEF can only cancel a listed frame, which leaves it empty at its size; the engine collapses it
+safe-browsing-launch-update	engine chromium	the update at launch is safe-browsing-launch-update.patch's
+fingerprinting-protection	engine chromium	the protection is in the engine (fingerprinting-protection.patch)
+fingerprinting-switch	engine chromium	the protection is in the engine (fingerprinting-protection.patch)
+dark-websites-chrome-flag	engine chromium	the engine darkens a page by its own rule (cra-adaptive-dark-mode.patch)
+dark-websites-mid-bright	engine chromium	which backgrounds are darkened is set by cra-dark-websites-background-threshold.patch
+dark-websites-undeclared-dark	engine chromium	a site dark by its own theme is left alone through cra-dark-site-own-theme.patch
+boost-tint	engine chromium	a Boost's tint is drawn by the engine (cra-boost-tint.patch); on CEF by the page's own style
+# Chrome's windows and DevTools
+clear-browsing-data-cancel	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
+engine-host-closes-page-added	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
+engine-host-closes-profile-stays	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
+engine-tab-group-closed-window	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
+host-paints-active	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
+new-window-search-stays	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
+page-host-resize-edges	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
+page-resize-window	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
+devtools-worker-window	engine chromium	counts Chrome's windows on screen: none on the engine; on CEF each page has one, clear and click-through
+find-hidden-page-no-chrome-find-bar	engine chromium	counts Chrome's windows on screen: none on the engine; on CEF each page has one, clear and click-through
+space-switch-chrome-hidden	engine chromium	counts Chrome's windows on screen: none on the engine; on CEF each page has one, clear and click-through
+page-view-fits-card	engine chromium	looks at the page's view in the engine's container; on CEF the view sits in the card itself
+little-window-page-shows	engine chromium	a Little Window's page is judged this way only where it has no window of Chrome's (LittlePageHealth)
+download-arrow-off-primary	engine chromium	Chrome's own download arrow is counted and kept away by the engine (cra-download-started-animation.patch)
+devtools-actions	engine chromium	docked DevTools are a window of their own on CEF, which takes the keys only in the app in front; a test copy isn't
+devtools-picker-keys	engine chromium	docked DevTools are a window of their own on CEF, which takes the keys only in the app in front; a test copy isn't
+devtools-docked-clicks	engine chromium	its clicks go to Cra's window, where the engine draws page and DevTools; on CEF both are windows hung on it (devtools-docked)
+devtools-undocked-cmd-w	engine chromium	undocked DevTools are in a window of Cra's own; on CEF in Chrome's
+devtools-hidden-window-ax	engine chromium	looks at the window Chrome keeps once Cra has the DevTools view; on CEF the view stays in its window
+# Extensions
+extension-link-context	engine chromium	to an extension each page on CEF is a pop-up window of its own, on the engine a tab of one normal window
+extension-little-window-context	engine chromium	to an extension each page on CEF is a pop-up window of its own, on the engine a tab of one normal window
+extension-peek-context	engine chromium	to an extension each page on CEF is a pop-up window of its own, on the engine a tab of one normal window
+extension-split-window-context	engine chromium	to an extension each page on CEF is a pop-up window of its own, on the engine a tab of one normal window
+extension-normal-window	engine chromium	a window an extension makes is kept and adopted by the engine; on CEF its page opens again in a tab
+extension-action-other-profiles	engine chromium	the tab chrome.tabs.create gives an extension is Cra's only on the engine; on CEF Cra opens the address in another
+extension-tab-from-incognito	engine chromium	the tab chrome.tabs.create gives an extension is Cra's only on the engine; on CEF Cra opens the address in another
+extension-tabs-create	engine chromium	the tab chrome.tabs.create gives an extension is Cra's only on the engine; on CEF Cra opens the address in another
+tab-container-extension-tab	engine chromium	the tab chrome.tabs.create gives an extension is Cra's only on the engine; on CEF Cra opens the address in another
+tab-container-space-extension-tab	engine chromium	the tab chrome.tabs.create gives an extension is Cra's only on the engine; on CEF Cra opens the address in another
+extension-share-tab	engine chromium	on CEF a page's window is a pop-up to extensions, and those take no tab groups
+extension-menu-own-items	engine chromium	an extension's own menu rows and its site access come from Chrome's extension code, which CEF doesn't reach
+extension-site-access	engine chromium	an extension's own menu rows and its site access come from Chrome's extension code, which CEF doesn't reach
+extension-shortcut-command	engine chromium	an extension's shortcut that opens no popup is run by Chrome's extension code, which CEF doesn't reach
+search-engine-extension-turn-off	engine chromium	an extension is turned on and off in Chrome's extension code, which CEF doesn't reach
+ublock-origin-old-copy	engine chromium	an extension is turned on and off in Chrome's extension code, which CEF doesn't reach
+extension-download-folders	engine chromium	a stock CEF cancels a download an extension's popup starts
+extension-popup-download	engine chromium	a stock CEF cancels a download an extension's popup starts
+extension-action-updates	engine chromium	a button an extension changes later is told by extensions-action-updates.patch
+extension-open-popup	engine chromium	chrome.action.openPopup wants the page's Chrome window active, which it never is (cra-extension-popup-window.patch)
+extension-popup-after-unlock	engine chromium	chrome.action.openPopup wants the page's Chrome window active, which it never is (cra-extension-popup-window.patch)
+extension-crx-drop	engine chromium	Chrome's install question reaches Cra's sheet through cra-extension-install-prompt.patch; on CEF Chrome asks
+extension-crx-drop-mv2	engine chromium	Chrome's install question reaches Cra's sheet through cra-extension-install-prompt.patch; on CEF Chrome asks
+extension-crx-settings	engine chromium	Chrome's install question reaches Cra's sheet through cra-extension-install-prompt.patch; on CEF Chrome asks
+extension-dialogs	engine chromium	Chrome's install question reaches Cra's sheet through cra-extension-install-prompt.patch; on CEF Chrome asks
+extension-install-engine-prompt	engine chromium	Chrome's install question reaches Cra's sheet through cra-extension-install-prompt.patch; on CEF Chrome asks
+extension-install-engine-prompt-escape-close	engine chromium	Chrome's install question reaches Cra's sheet through cra-extension-install-prompt.patch; on CEF Chrome asks
+quit-during-web-store-install	engine chromium	the engine installs from the Chrome Web Store (webstore-installer-own-install.patch)
+web-store-install-after-tab-closes	engine chromium	the engine installs from the Chrome Web Store (webstore-installer-own-install.patch)
+web-store-install-asked-by-new-version	engine chromium	the engine installs from the Chrome Web Store (webstore-installer-own-install.patch)
+web-store-install-copy-reloads	engine chromium	the engine installs from the Chrome Web Store (webstore-installer-own-install.patch)
+web-store-install-dock-badge	engine chromium	the engine installs from the Chrome Web Store (webstore-installer-own-install.patch)
+web-store-install-no-download	engine chromium	the engine installs from the Chrome Web Store (webstore-installer-own-install.patch)
+web-store-install-quit-guards	engine chromium	the engine installs from the Chrome Web Store (webstore-installer-own-install.patch)
+web-store-install-refused-once	engine chromium	the engine installs from the Chrome Web Store (webstore-installer-own-install.patch)
+extension-remove-in-its-profile	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
+extension-remove-other-profile	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
+extension-shared-data	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
+extension-shared-exclude	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
+extension-shared-managed	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
+tab-container-extension-data	engine chromium	one extension for several profiles needs Chrome's extension policy and storage (extension-shared-storage.patch)
+extension-side-panel	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
+extension-side-panel-active-tab	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
+extension-side-panel-focus	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
+extension-side-panel-look	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
+extension-side-panel-tab-switch	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
+extension-store-copy-install-type	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
+side-panel-closed-cursor	engine chromium	an extension's side panel is given to Cra by extension-side-panels.patch
+manifest-v2-extensions	engine chromium	Chromium 150 runs no Manifest V2 extension; extensions-manifest-v2.patch brings them back
+extensions-renderer-reused-on-exit	engine chromium	the renderer is taken again by a hook of the engine's (renderer-startup-reused-process.patch)
+# Chrome's own pages, the engine's files and hooks
+about-chromium-no-update-check	engine chromium	Chrome's own page is changed by the engine's patches (settings-like-arc.patch and its neighbours)
+chromium-about-cra-danish	engine chromium	Chrome's own page is changed by the engine's patches (settings-like-arc.patch and its neighbours)
+chromium-settings-cra-owns	engine chromium	Chrome's own page is changed by the engine's patches (settings-like-arc.patch and its neighbours)
+chromium-settings-like-arc	engine chromium	Chrome's own page is changed by the engine's patches (settings-like-arc.patch and its neighbours)
+settings-on-startup	engine chromium	Chrome's own page is changed by the engine's patches (settings-like-arc.patch and its neighbours)
+chromium-appearance-mode	engine chromium	a mode picked in chrome://settings is told by the engine only
+sidebar-bookmarks	engine chromium	the bookmarks come from Chrome's bookmark model, which CEF doesn't reach
+sidebar-bookmarks-before-load	engine chromium	the bookmarks come from Chrome's bookmark model, which CEF doesn't reach
+download-erased-by-extension	engine chromium	a download erased from Chrome's list is told by the engine only (cra-downloads.patch)
+alerts-helper-launched-bare	engine chromium	is about Cra Framework's own versions, helpers and files
+app-framework-gone	engine chromium	is about Cra Framework's own versions, helpers and files
+app-replaced-on-another-chrome	engine chromium	is about Cra Framework's own versions, helpers and files
+helper-framework-gone	engine chromium	is about Cra Framework's own versions, helpers and files
+helper-launched-bare	engine chromium	is about Cra Framework's own versions, helpers and files
+update-prewarm-refused	engine chromium	is about Cra Framework's own versions, helpers and files
+allocator-zone-swap-free	engine chromium	sets its case up with a debug hook of the engine's own
+page-session-host-disconnected	engine chromium	sets its case up with a debug hook of the engine's own
+permission-element-system-denied	engine chromium	sets its case up with a debug hook of the engine's own
+quit-file-stream-guard	engine chromium	sets its case up with a debug hook of the engine's own
+system-profile-downloads	engine chromium	sets its case up with a debug hook of the engine's own
+# A newer macOS
+window-drawn-shadow	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
+window-drawn-shadow-menu-bar	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
+window-drawn-shadow-screen	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
+window-drawn-shadow-top	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
+window-outline-macos26	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
+window-rim	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
+window-shadow-macos27	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
+window-shadow-macos27-3	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
+tab-container-clear-data-webkit	macos 14	WebKit keeps one store per profile and container from macOS 14 (WKWebsiteDataStore(forIdentifier:))
+webkit-fullscreen-title-bar	macos 13	WebKit tells that a page is in its own full screen from macOS 13 (WKWebView.fullscreenState)
+webkit-tab-closed-entering-fullscreen	macos 13	WebKit tells that a page is in its own full screen from macOS 13 (WKWebView.fullscreenState)
+download-indicator-opens-downloads	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-copies-picture-and-file	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-escape-closes	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-media-follows-folder	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-media-grid	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-media-hover	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-rail-icons	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-shortcut-toggle	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-swipe-arc-pace	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-swipe-incognito	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-swipe-recedes	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+page-corners-one-radius	macos 26	windowRound=16 is macOS 26's window corner
+settings-tab-look-macos27	macos 26	one of the two looks is NSGlassEffectView's
+app-icon-composer	macos 26	macOS 26 draws an Icon Composer icon; older ones show its picture
+app-icon-layered	macos 26	macOS 26 draws an Icon Composer icon; older ones show its picture

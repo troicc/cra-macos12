@@ -388,6 +388,15 @@ extension MainWindowController {
         }
     }
 
+    /// A page on screen is in a window of its own hung on this one (its DevTools open on stock CEF, or CRA_EMBED_PAGES=0), over
+    /// everything drawn in this window.
+    var pageLiesOverWindow: Bool {
+        browsers.visibleTabIDs.contains { id in
+            guard let host = browsers.runtime(for: id)?.hostWindow else { return false }
+            return host.parent === window && !EmbeddedPages.isHost(host)
+        }
+    }
+
     /// Moves the page's view from its Chrome window into its card (EmbeddedPages). With its
     /// DevTools open the page goes back: Chrome's docked frontend lays it out in its window.
     private func embedPage(_ id: UUID, from w: NSWindow) {
@@ -516,6 +525,15 @@ extension MainWindowController {
         guard let window else { return }
         let page = browsers.visibleRuntime?.pageViews.last.flatMap { $0.window === window ? EmbeddedPages.renderView(in: $0) : nil }
         window.makeFirstResponder(page)
+        // This window was key all along, so windowDidBecomeKey doesn't say it: extensions see the tab's page in front again.
+        if page != nil, let host = browsers.visibleRuntime?.hostWindow { ChromiumPageFocus.focus(host) }
+    }
+
+    /// The Chrome window of the page that has this window's keys, for ChromiumPageFocus: a Peek's, drawn in this window and in
+    /// front, before the open tab's. None on an engine without such windows.
+    var keyPageHost: NSWindow? {
+        guard let peek = peeks.first(where: \.hasKeysInWindow) else { return browsers.visibleRuntime?.hostWindow }
+        return peek.browser?.hostWindow
     }
 
     /// Whether a Peek drawn in this window currently holds focus.
@@ -1486,6 +1504,8 @@ extension MainWindowController {
     /// When the page names no link but the Peek came from a click on it (a closed shadow root,
     /// another site's frame, a page too busy to answer), the card grows from the click instead
     /// (GitHub #359); with neither, nil, and it grows from the whole area.
+    /// A click asked for its link as the button went down (askAheadForPeek), so the answer is mostly here already, and
+    /// `completion` runs before this returns.
     /// `pointer` (screen coordinates) and `sinceMouseDown` stand in for the mouse's own for cra://debug?peekFrom.
     func peekSource(fromTab tabID: UUID?, pointer: NSPoint? = nil, sinceMouseDown: Double? = nil, reopenedAt: NSPoint? = nil,
                     completion: @escaping (PeekSource?) -> Void) {
@@ -1515,8 +1535,6 @@ extension MainWindowController {
         }
         let m = pointer ?? NSEvent.mouseLocation
         let clickAge = sinceMouseDown ?? CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-        let fractionPointer = pageFrame.contains(m)
-            ? CGPoint(x: (m.x - pageFrame.minX) / pageFrame.width, y: (pageFrame.maxY - m.y) / pageFrame.height) : nil
         var answered = false
         let finish: (CGRect?) -> Void = { [weak window] found in
             guard !answered, let window else { return }
@@ -1532,14 +1550,31 @@ extension MainWindowController {
                 completion(nil)
             }
         }
-        let script = PeekLayout.sourceScript(pointer: fractionPointer)
-        let params = (try? JSONSerialization.data(withJSONObject: ["expression": script, "returnByValue": true]))
-            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-        rt.browser.evaluate(inIsolatedWorld: PageScript.world, params: params) { result, _ in
-            let found = PeekSource.value(result).flatMap(PeekLayout.fraction(fromScript:))
-            DispatchQueue.main.async { finish(found) }
+        let ask = { PeekSourceQuestion(rt.browser, tab: tabID, pointer: m, page: pageFrame, orFocused: true).whenAnswered(finish) }
+        let ahead = pointer == nil ? peekAhead : nil
+        peekAhead = nil
+        if let ahead, ahead.tabID == tabID,
+           PeekLayout.pressStands(at: ahead.pointer, pointer: m, sincePress: ProcessInfo.processInfo.systemUptime - ahead.asked) {
+            // No link under the press (a script's window.open): asked again, the focused one counting too.
+            ahead.whenAnswered { found in if let found { finish(found) } else { ask() } }
+        } else {
+            ask()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + PeekSource.wait) { finish(nil) }
+    }
+
+    /// The button went down in a page whose links can open a Peek: where the link under it is, asked for now, while the finger
+    /// is still on its way up. The card then grows out of the link in the click's own turn (peekSource).
+    func askAheadForPeek(_ event: NSEvent) {
+        peekAhead = nil
+        guard event.type == .leftMouseDown, let window, event.window === window, let root = window.contentView, let frameView = root.superview,
+              let hit = root.hitTest(frameView.convert(event.locationInWindow, from: nil)),
+              let tab = browsers.visibleTabIDs.first(where: { id in
+                  browsers.runtime(for: id)?.pageViews.contains { hit.isDescendant(of: $0) } == true
+              }),
+              PeekTrigger.mayOpen(shiftClick: event.modifierFlags.contains(.shift), fromPinned: store.isPinned(tab), settings: store.settings),
+              let rt = browsers.runtime(for: tab), let page = rt.pageScreenFrame, rt.browser.isCreated, !rt.browser.isClosed else { return }
+        peekAhead = PeekSourceQuestion(rt.browser, tab: tab, pointer: window.convertPoint(toScreen: event.locationInWindow), page: page, orFocused: false)
     }
 
     /// cra://debug?peekFrom: where a Peek from the selected tab would grow from with the pointer at

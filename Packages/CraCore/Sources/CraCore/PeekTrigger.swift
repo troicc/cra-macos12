@@ -19,6 +19,12 @@ public enum PeekTrigger {
             && (newTab || PinnedNavigation.linkLeavesHost(url, from: page))
     }
 
+    /// Whether a click in a page can open a Peek at all, whatever link it is on. The press asks the page where that link is
+    /// then, and the card grows out of it as the button comes up (MainWindowController.askAheadForPeek).
+    public static func mayOpen(shiftClick: Bool, fromPinned: Bool, settings: AppSettings) -> Bool {
+        shiftClick ? settings.peekOnShiftClick : settings.peekLinksToOtherSites && (settings.peekInEveryTab || fromPinned)
+    }
+
     /// Whether a link clicked on a page on Safari's engine is put to the delegate's
     /// `browser(_:opensPeekForURL:shiftClick:newTab:)` before it loads, which decides: any link in the top frame
     /// (`mainFrame`), and a ⇧- or ⌥⇧-clicked web address (`shiftClick`, LinkPreview.isWebAddress) in a frame below it, as

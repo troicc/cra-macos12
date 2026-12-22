@@ -2022,6 +2022,17 @@ final class FloatingSidebarController {
             + String(format: " top %g r%g", ((window.frame.maxY - body.maxY) * 2).rounded() / 2, slider.layer?.cornerRadius ?? 0)
     }
 
+    /// For `cra://debug?floatingSidebarEdge`: the colours on screen 1 pt past the sidebar's edge, at the middle of its height,
+    /// and 30 pt past it, clear of its shadow: "beside=EFEFEF page=FFFFFF"; `-` while it is in or in a panel of its own.
+    /// macOS 12 cut the shadow off square at the sidebar's own edge, and both were the page's.
+    var edgeColours: String {
+        guard isShown, Self.inWindow, let root = window.contentView else { return "-" }
+        let body = root.convert(slider.convert(slider.bounds, to: nil), from: nil)
+        let past: (CGFloat) -> NSPoint = { [side] d in NSPoint(x: side == .right ? body.minX - d : body.maxX + d, y: body.midY) }
+        guard let c = WindowColourProbe.colours(in: root, at: [past(1), past(30)]) else { return "-" }
+        return "beside=\(c[0]) page=\(c[1])"
+    }
+
     /// Window moved or resized while floating.
     /// The window went into full screen or came out with the sidebar staged or out. Staging set the panel's buttons,
     /// its full-screen role and its place for the window as it was then. A new window from one in full screen opens

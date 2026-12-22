@@ -9,20 +9,23 @@ extension LittleWindowController {
 
     /// The click catcher, the Peek and its buttons, in their order above the parent's other children.
     /// None with the Peek in the browser window: they are never ordered in (PeekInWindow.swift).
-    var peekWindows: [NSWindow] { isParked || PeekInWindowHost.isOn ? [] : [dim, window, controls].compactMap { $0 } }
+    var peekWindows: [NSWindow] { isParked || drawnInWindow ? [] : [dim, window, controls].compactMap { $0 } }
 
     /// Arc's Peek: the card grows out of the link clicked in `tabID`'s page (without one, from the
     /// whole area right of the sidebar) to its own frame, its buttons riding its corner, while the
-    /// page behind fades to 28 % (GitHub #204). The motion is PeekTransition's pictures on Core
-    /// Animation; the real card and buttons wait at their places, invisible, and take over when it
-    /// lands.
+    /// page behind fades to 28 % (GitHub #204). The card itself moves, its page drawing in it
+    /// (PeekCardMotion). One that can't (cardMotion) waits at its place with its buttons, invisible,
+    /// and takes over from PeekTransition's pictures when they land.
     /// `reopenedAt`: ⇧⌘T brought it back with the pointer there (screen coordinates): it grows from the pointer and
     /// closes back into it, not from a link (#944).
     func showAsPeek(fromTab tabID: UUID?, reopenedAt pointer: NSPoint? = nil) {
         guard !isParked, !closingPeek, let window, let parent = peekParent, let pw = parent.window else { return }
-        // The pointer fallback can answer synchronously, before the panels are ready.
+        drawnInWindow = PeekInWindowHost.isOn && !parent.pageLiesOverWindow
+        // Known at once (the pointer, or a link asked for as the button went down), the card moves off with this turn, once
+        // the panels are ready.
+        var known: PeekSource??, ready = false
         parent.peekSource(fromTab: tabID, reopenedAt: pointer) { [weak self] source in
-            DispatchQueue.main.async { self?.startPeek(from: source) }
+            if ready { DispatchQueue.main.async { self?.startPeek(from: source) } } else { known = .some(source) }
         }
         // The backdrop can start while Chromium finds the link and prepares its first frame.
         parent.showPeekVeil(for: peekID)
@@ -35,7 +38,7 @@ extension LittleWindowController {
         hostPeekPanel(window, in: pw)
         syncBarFocusWatch()
         attachPeekPanel(dim, to: pw)
-        if !PeekInWindowHost.isOn { dim.orderFront(nil) }
+        if !drawnInWindow { dim.orderFront(nil) }
         // Arc's Peek of an easel (Library ▸ Easels, 8 Nov 2026): no toolbar, the canvas on #0B0B0B,
         // and only ✕ and ⤢ beside it.
         let easel = browser as? EaselBrowser
@@ -65,7 +68,7 @@ extension LittleWindowController {
         attachPeekPanel(controls, to: pw)
         parent.peekWindowsAttached()
         pw.makeMain()
-        if !PeekInWindowHost.isOn { controls.orderFront(nil) }
+        if !drawnInWindow { controls.orderFront(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         openingPeek = true
@@ -74,12 +77,28 @@ extension LittleWindowController {
         // Hidden, not transparent: Chromium sets its page window's alpha back to 1 as it shows it.
         for w in pageWindows { w.contentView?.isHidden = true }
         if hasPage || isPopupHost { focusPage() } else { openCommandBar() }
+        ready = true
+        if let known { startPeek(from: known) }
+    }
+
+    /// The card's own motion out of `source`, in the browser window's coordinates (everything, for one that doesn't open). None
+    /// where the card can't move itself, as with DevTools docked in it on stock CEF: the page is in a window of its own then.
+    func cardMotion(from source: NSRect = .zero) -> PeekCardMotion? {
+        guard let card = (window as? LittleWindow)?.host,
+              PeekCardPose.movesCard(drawnInWindow: card.superview != nil, pageInCard: pageWindows.isEmpty) else { return nil }
+        return PeekCardMotion(card: card, buttons: controls?.inWindowHost, shadow: dim?.cardShadow, source: source)
     }
 
     private func startPeek(from source: PeekSource?) {
         guard let parent = peekParent, let pw = parent.window, let window, let controls, openingPeek, !isParked, !closingPeek else { return }
         peekSource = source
-        let t = PeekTransition(over: pw, card: pw.convertFromScreen(window.frame), cardImage: PeekTransition.picture(of: shell),
+        if let card = cardMotion(from: source?.rect ?? pw.convertFromScreen(parent.peekArea())) {
+            transition = card
+            if let browser, browser.hasCommittedDocument, !browser.showsPageLoading { card.pageShows() }
+            landPeek(card)
+            return
+        }
+        let t = PeekTransition(over: pw, inWindow: drawnInWindow, card: pw.convertFromScreen(window.frame), cardImage: PeekTransition.picture(of: shell),
                                column: pw.convertFromScreen(controls.frame), columnImage: controls.content.flatMap { PeekTransition.picture(of: $0) },
                                source: source?.rect ?? pw.convertFromScreen(parent.peekArea()))
         transition = t
@@ -87,38 +106,64 @@ extension LittleWindowController {
         landPeek(t)
     }
 
-    /// The card's shadow where the card is while it shows, none while it doesn't (#2005): its pictures carry their own
-    /// as it opens, closes or follows a swipe, while the card itself waits unseen.
+    /// Where the page's picture goes in the card's: over the page area, or the room docked DevTools leave the page's own window.
+    var pagePictureRect: NSRect {
+        guard let window, let w = browser?.hostWindow, pageWindows.contains(w) else { return shell.page.frame }
+        return shell.convert(window.convertFromScreen(w.frame), from: nil)
+    }
+
+    /// The card's shadow where the card is while it shows, none while it doesn't (#2005): PeekCardMotion takes it along, and
+    /// pictures of the card carry their own, while the card itself waits unseen.
     func syncPeekShadow() {
         guard let window, let dim else { return }
         dim.castShadow(of: window.alphaValue > 0 ? window.frame : nil)
     }
 
+    /// For cra://debug?peekShadow: the shadow and the card as they are drawn now, on its way too.
+    var shadowReadout: String {
+        let moving = (transition as? PeekCardMotion)?.drawnFrame
+        return dim?.shadowReadout(of: moving.flatMap { peekParent?.window?.convertToScreen($0) }) ?? "none"
+    }
+
+    /// The page has loaded while the Peek opens: it is in the moving card already, or its picture goes into the card's.
     func refreshOpeningPeek() {
         guard let browser, let transition, !closingPeek else { return }
-        browser.captureScreenshot(params: PeekLayout.screenshotParams) { [weak self, weak transition] result, _ in
+        if let card = transition as? PeekCardMotion { card.pageShows(); return }
+        guard let pictures = transition as? PeekTransition else { return }
+        browser.captureScreenshot(params: PeekLayout.screenshotParams) { [weak self, weak pictures] result, _ in
             guard let page = PeekSource.image(fromScreenshot: result) else { return }
             DispatchQueue.main.async {
-                guard let self, let transition, self.transition === transition, self.openingPeek, !self.isParked, !self.closingPeek,
-                      let image = PeekTransition.picture(of: self.shell, page: page, pageRect: self.shell.page.frame) else { return }
-                transition.updateOpeningCard(image)
+                guard let self, let pictures, self.transition === pictures, self.openingPeek, !self.isParked, !self.closingPeek,
+                      let image = PeekTransition.picture(of: self.shell, page: page, pageRect: self.pagePictureRect) else { return }
+                pictures.updateOpeningCard(image)
             }
         }
     }
 
-    func landPeek(_ t: PeekTransition) {
+    func landPeek(_ t: any PeekMotion) {
+        // Shown from the first frame on, which the motion has out of sight in the link.
+        if t is PeekCardMotion { showRealCard(true) }
         t.open { [weak self, weak t] in
-            guard let self, let window = self.window, self.transition === t, !self.isParked, !self.closingPeek else { return }
+            guard let self, let t, self.transition === t, !self.isParked, !self.closingPeek else { return }
             CraLog.note("peek lands")
             self.openingPeek = false
-            window.alphaValue = 1
             for w in self.pageWindows { w.contentView?.isHidden = false }
-            self.controls?.alphaValue = 1
-            // The real card is on screen a frame later; the picture goes after it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                t?.remove()
-                if self.transition === t { self.transition = nil }
-            }
+            self.showRealCard(true)
+            self.motionEnds(t)
+        }
+    }
+
+    /// The real card is in its place. A picture goes a moment after, once the card is on screen; a card that moved itself has
+    /// nothing in front of it.
+    private func motionEnds(_ t: any PeekMotion) {
+        guard t is PeekTransition else {
+            t.remove()
+            transition = nil
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+            t.remove()
+            if self.transition === t { self.transition = nil }
         }
     }
 
@@ -143,7 +188,7 @@ extension LittleWindowController {
         madeLinkPreview?.show("")
         for w in [dim, controls].compactMap({ $0 }) {
             detachPeekPanel(w)
-            if !PeekInWindowHost.isOn { w.orderOut(nil) }
+            if !drawnInWindow { w.orderOut(nil) }
         }
         parent.takeKeysBack(from: (window as? LittleWindow)?.host)
         // The card and its page window stay ordered in, invisible and letting clicks through to the
@@ -157,6 +202,9 @@ extension LittleWindowController {
             w.contentView?.isHidden = true
             w.ignoresMouseEvents = true
         }
+        // In the card it would go on drawing, and playing, in the see-through card. Arc's waiting page is hidden too (#242).
+        parkedPage = pageWindows.isEmpty ? browser?.pageInputView : nil
+        parkedPage?.isHidden = true
         parent.parkPeekVeil(for: peekID)
         // The keyboard goes back to the window (also in the background, where actions follow the key window).
         if let pw = parent.window { if NSApp.isActive { pw.makeKeyAndOrderFront(nil) } else { pw.makeKey() } }
@@ -167,6 +215,8 @@ extension LittleWindowController {
     func unparkPeek() {
         guard isParked, let window, let parent = peekParent, let pw = parent.window else { return }
         isParked = false
+        parkedPage?.isHidden = false
+        parkedPage = nil
         // Parked while it was still opening: it lands now, without the motion.
         window.alphaValue = 1
         window.ignoresMouseEvents = false
@@ -178,10 +228,10 @@ extension LittleWindowController {
         }
         controls?.alphaValue = 1
         // The click catcher under the card, the buttons over it, all above the window's other children.
-        if !PeekInWindowHost.isOn { window.parent?.removeChildWindow(window) }
+        if !drawnInWindow { window.parent?.removeChildWindow(window) }
         for w in [dim, window, controls].compactMap({ $0 }) {
             attachPeekPanel(w, to: pw)
-            if !PeekInWindowHost.isOn { w.orderFront(nil) }
+            if !drawnInWindow { w.orderFront(nil) }
         }
         parent.peekWindowsAttached()
         repositionPeek()
@@ -209,12 +259,14 @@ extension LittleWindowController {
         dim?.reposition(covering: parent.peekDismissArea(), of: pw)
         window.setFrame(parent.peekFrame(), display: true)
         controls?.place(parent.peekButtonFrames(), theme: parent.focusedSpace.theme)
+        (transition as? PeekCardMotion)?.placeMoved()
     }
 
     /// Arc closes a Peek the way it opened, backwards: into the link it came from, where the page
-    /// has it now (out to the whole area, fading, without one), as the page behind comes back. A
-    /// picture of the card with its page (Chromium's own screenshot, waited for at most 80 ms)
-    /// takes over from the real one. Expand and Add To Split don't animate.
+    /// has it now (out to the whole area, fading, without one), as the page behind comes back. The
+    /// card itself goes, at once (closeCard), or a picture of it with its page (Chromium's own
+    /// screenshot, waited for at most 80 ms) takes over from the real one. Expand and Add To Split
+    /// don't animate.
     func closePeekAnimated(then finish: @escaping () -> Void) {
         guard let window, let parent = peekParent, let pw = parent.window else { finish(); return }
         let neverShown = openingPeek && transition == nil
@@ -223,14 +275,22 @@ extension LittleWindowController {
         madeLinkPreview?.show("")
         commandBarGoesWithWindow()
         closeCapture()
+        let swipeAnswer = swipeCloseAnswer
+        // The card goes from where it is, also halfway open or under two fingers.
+        if !neverShown, let card = transition as? PeekCardMotion ?? cardMotion(), pageWindows.isEmpty {
+            transition = card
+            endSwipe()
+            parent.hidePeekVeil(for: peekID)
+            closeCard(card, swipeAnswer: swipeAnswer, then: finish)
+            return
+        }
         let swiped: PeekTransition?
-        if case .following(let t) = swipeLook {
-            swiped = t
+        if case .following(let t) = swipeLook, let picture = t as? PeekTransition {
+            swiped = picture
         } else {
             swiped = nil
             transition?.remove()
         }
-        let swipeAnswer = swipeCloseAnswer
         endSwipe()
         transition = swiped
         // Closed while it was still finding its link: it goes without having been seen.
@@ -246,19 +306,12 @@ extension LittleWindowController {
             started = true
             self.closingPicture = swiped?.pagePicture ?? page
             let card = pw.convertFromScreen(window.frame)
-            let pageRect = self.shell.page.frame
+            let pageRect = self.pagePictureRect
             // Into the link where the page has it now; where it was when Chromium is late or its
             // script fails; out to the whole area, fading, only when it's gone (#682).
             let area = pw.convertFromScreen(parent.peekArea())
             let back = PeekLayout.closeTarget(linkNow ?? .noAnswer, stored: self.peekSource?.rect ?? area, area: area)
-            let how: String = switch linkNow ?? .noAnswer {
-            case _ where self.peekSource == nil: "out to the area (it opened from there)"
-            case _ where self.peekSource?.fromLink == false: "back into the place it grew from"
-            case .found: "into the link where it is now"
-            case .noAnswer: "into the link where it was (no answer)"
-            case .gone: "out to the area (the link is gone)"
-            }
-            let t = swiped ?? PeekTransition(over: pw, card: card,
+            let t = swiped ?? PeekTransition(over: pw, inWindow: self.drawnInWindow, card: card,
                                             cardImage: PeekTransition.picture(of: self.shell, page: page, pageRect: pageRect),
                                             column: self.controls.map { pw.convertFromScreen($0.frame) } ?? .zero,
                                             columnImage: self.controls?.content.flatMap { PeekTransition.picture(of: $0) },
@@ -268,8 +321,7 @@ extension LittleWindowController {
                 finish()
                 t.remove()
             }
-            // How long the motion runs: Arc's 0.16 s, or eased on from where a swipe left the card (#1757).
-            CraLog.note("peek closes \(how)\(swiped == nil ? "" : " from the swipe") in \(String(format: "%.2f", runs)) s")
+            self.noteClose(linkNow ?? .noAnswer, swiped: swiped != nil, runs: runs)
             if swiped == nil {
                 DispatchQueue.main.async { self.showRealCard(false) }
             }
@@ -299,6 +351,53 @@ extension LittleWindowController {
                 ready(false)
             }
         }
+    }
+
+    /// The card itself back into its link, off at once to where the link was. The page behind says within a few ms where it is now;
+    /// a card that has to go elsewhere turns there from where it is.
+    private func closeCard(_ card: PeekCardMotion, swipeAnswer: PeekLayout.SourceAnswer?, then finish: @escaping () -> Void) {
+        guard let parent = peekParent, let pw = parent.window else { finish(); return }
+        let area = pw.convertFromScreen(parent.peekArea()), swiped = card.swipeMoment != nil
+        var target: PeekLayout.CloseTarget?, runs = 0.0
+        let go: (PeekLayout.SourceAnswer) -> Void = { [weak self] answer in
+            // Not once the Peek has gone some other way.
+            guard let self, self.transition === card else { return }
+            let to = PeekLayout.closeTarget(answer, stored: self.peekSource?.rect ?? area, area: area)
+            guard to != target else { return }
+            target = to
+            runs = card.close(to: to) { [weak self] in
+                // Out of sight for good before the layers are let go: "Leave site?" may keep the Peek (#944).
+                self?.showRealCard(false)
+                card.remove()
+                finish()
+            }
+        }
+        let known: PeekLayout.SourceAnswer? = peekSource.map { $0.fromLink ? swipeAnswer : .found($0.rect) } ?? .gone
+        go(known ?? .noAnswer)
+        if let known { noteClose(known, swiped: swiped, runs: runs); return }
+        guard let source = peekSource else { return }
+        var answered = false
+        let take: (PeekLayout.SourceAnswer) -> Void = { [weak self] answer in
+            guard !answered else { return }
+            answered = true
+            go(answer)
+            self?.noteClose(answer, swiped: swiped, runs: runs)
+        }
+        parent.peekSourceAgain(source, completion: take)
+        // Past this it is halfway home.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { take(.noAnswer) }
+    }
+
+    /// How a close went, and how long its motion runs: Arc's 0.16 s, or eased on from where a swipe left the card (#1757).
+    private func noteClose(_ link: PeekLayout.SourceAnswer, swiped: Bool, runs: Double) {
+        let how: String = switch link {
+        case _ where peekSource == nil: "out to the area (it opened from there)"
+        case _ where peekSource?.fromLink == false: "back into the place it grew from"
+        case .found: "into the link where it is now"
+        case .noAnswer: "into the link where it was (no answer)"
+        case .gone: "out to the area (the link is gone)"
+        }
+        CraLog.note("peek closes \(how)\(swiped ? " from the swipe" : "") in \(String(format: "%.2f", runs)) s")
     }
 
     // MARK: Swipe to dismiss (#944)
@@ -344,8 +443,8 @@ extension LittleWindowController {
         }
     }
 
-    /// The card's picture where the fingers have it. The first move makes the picture (the page's own
-    /// screenshot, as a close does, at most 80 ms): it takes over from the real card, which can't scale.
+    /// The card where the fingers have it, from the first move on. A card that can't move itself (cardMotion) needs its
+    /// picture first (the page's own screenshot, as a close does, at most 80 ms), which takes over from it.
     private func followSwipe() {
         switch swipeLook {
         case .following(let t):
@@ -353,7 +452,19 @@ extension LittleWindowController {
         case .picturing, .settling:
             break
         case .none:
-            makeSwipePicture()
+            guard let card = cardMotion() else { makeSwipePicture(); return }
+            // The preview's panel would stay where the card was.
+            madeLinkPreview?.show("")
+            swipeCloseAnswer = nil
+            transition = card
+            swipeLook = .following(card)
+            card.follow(swipeMoment(swipe.tug))
+            syncPermissionCard()
+            guard let source = peekSource, source.fromLink else { return }
+            peekParent?.peekSourceAgain(source) { [weak self, weak card] answer in
+                guard let self, let card, case .following(let t) = self.swipeLook, t === card else { return }
+                self.swipeCloseAnswer = answer
+            }
         }
     }
 
@@ -375,7 +486,7 @@ extension LittleWindowController {
             parent.peekSourceAgain(source) { [weak self] answer in
                 guard let self, !self.closingPeek else { return }
                 if case .picturing(let pending) = self.swipeLook, pending == request { self.swipeCloseAnswer = answer }
-                if case .following(let picture) = self.swipeLook, picture.swipeRequest == request {
+                if case .following(let t) = self.swipeLook, let picture = t as? PeekTransition, picture.swipeRequest == request {
                     self.swipeCloseAnswer = answer
                 }
             }
@@ -389,8 +500,8 @@ extension LittleWindowController {
             // Let go before the picture was ready, and not closing: nothing to show.
             guard self.swipe.state == .tracking else { self.swipeLook = .none; return }
             let card = pw.convertFromScreen(window.frame)
-            let t = PeekTransition(over: pw, card: card,
-                                   cardImage: PeekTransition.picture(of: self.shell, page: page, pageRect: self.shell.page.frame),
+            let t = PeekTransition(over: pw, inWindow: self.drawnInWindow, card: card,
+                                   cardImage: PeekTransition.picture(of: self.shell, page: page, pageRect: self.pagePictureRect),
                                    column: self.controls.map { pw.convertFromScreen($0.frame) } ?? .zero,
                                    columnImage: self.controls?.content.flatMap { PeekTransition.picture(of: $0) },
                                    source: card)
@@ -437,14 +548,10 @@ extension LittleWindowController {
         }
         swipeLook = .settling
         t.settle(from: tug) { [weak self, weak t] in
-            guard let self, case .settling = self.swipeLook else { return }
-            self.showRealCard(true)
+            guard let self, let t, case .settling = self.swipeLook else { return }
             self.swipeLook = .none
-            // The real card is on screen a frame later; the picture goes after it.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                t?.remove()
-                if self.transition === t { self.transition = nil }
-            }
+            self.showRealCard(true)
+            self.motionEnds(t)
         }
     }
 
@@ -489,8 +596,8 @@ extension LittleWindowController {
         CraLog.note("peek swipe \(label): \(swipeReadout()) pages=\(NSEvent.isSwipeTrackingFromScrollEventsEnabled ? 1 : 0)")
     }
 
-    /// The swipe as it is: whether the card follows the fingers, how far, and where the picture has the card and
-    /// its buttons against their places (scale, centre and column moves in points, y up).
+    /// The swipe as it is: whether the card follows the fingers, how far, and where they have the card and its buttons (or
+    /// the picture of them) against their places (scale, centre and column moves in points, y up).
     func swipeReadout() -> String {
         let look: String
         switch swipeLook {
@@ -511,6 +618,26 @@ extension LittleWindowController {
         return "state=\(swipe.state) travel=\(String(format: "%.0f", swipe.travelX)) tug=\(String(format: "%.1f", swipe.tug)) look=\(look) card=\(window.map { $0.alphaValue > 0 ? "shown" : "hidden" } ?? "-") open=\(closingPeek ? 0 : 1)"
     }
 
+    /// `cra://debug?peekNow=<label>`: what moves (the card itself, pictures of it, nothing); the card as it is drawn, its width
+    /// against its own at rest, its corner and how far its shadow is off it; and where its page draws.
+    func nowReadout() -> String {
+        guard let card = window as? LittleWindow, let content = card.contentView?.layer else { return "no card" }
+        let moves: String = transition == nil ? "nothing" : transition is PeekCardMotion ? "card" : "pictures"
+        let page: String = pageWindows.isEmpty ? "in-card" : "own-window"
+        let layer: CALayer? = transition?.frameLayer
+        let frame: CALayer? = layer?.presentation() ?? layer
+        let drawn: CGFloat = frame?.bounds.width ?? card.frame.width
+        let width: CGFloat = drawn / max(1, card.frame.width)
+        let corner: CGFloat = frame?.cornerRadius ?? content.cornerRadius
+        var off = "-"
+        if let motion = transition as? PeekCardMotion, let shadow = dim?.cardShadow, let area = dim?.inWindowHost?.frame {
+            let s = (shadow.presentation() ?? shadow).frame.offsetBy(dx: area.minX, dy: area.minY), c = motion.drawnFrame
+            let across: CGFloat = max(abs(s.minX - c.minX), abs(s.maxX - c.maxX)), down: CGFloat = max(abs(s.minY - c.minY), abs(s.maxY - c.maxY))
+            off = String(format: "%.1f,%.1f", across, down)
+        }
+        return String(format: "moves=%@ width=%.2f corner=%.1f shadow=%@ page=%@", moves, width, corner, off, page)
+    }
+
     func endPeek() {
         guard isPeek, let dim else { return }
         self.dim = nil
@@ -518,10 +645,10 @@ extension LittleWindowController {
         transition?.remove()
         transition = nil
         detachPeekPanel(dim)
-        if !PeekInWindowHost.isOn { dim.orderOut(nil) }
+        if !drawnInWindow { dim.orderOut(nil) }
         if let controls {
             detachPeekPanel(controls)
-            if !PeekInWindowHost.isOn { controls.orderOut(nil) }
+            if !drawnInWindow { controls.orderOut(nil) }
             self.controls = nil
         }
         if let window {

@@ -1,0 +1,20 @@
+# In a Little Window's strip a press on the address, on "Open in" or on Back stays with the button, from any point of it, and
+# the bare strip moves the window. macOS goes by the shape a window gave it at its last layout: the strip answered by where the
+# pointer was then, so on macOS 12 a click on the address with a slip moved the window (CraMonterey, LittleControlArea).
+budget rss=800 stalls50=20
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "defaultLinkDestination": {"littleWindow": {}}}
+cra://open?url=${PAGE}?n=main
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?externalURL=${PAGE}?n=one
+expect-log "GET /page.html\?n=one
+wait 3
+cra://debug?pressArea=first
+expect-log press area first: pill=whole open=whole back=- strip=moves$
+# A second page: Back shows, and the address starts after it.
+cra://debug?littleCard=go:${PAGE}?n=two
+expect-log "GET /page.html\?n=two
+wait 2
+cra://debug?pressArea=second
+expect-log press area second: pill=whole open=whole back=whole strip=moves$
+reject-log fault:

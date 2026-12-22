@@ -231,6 +231,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     }
     /// This Peek to its window's veil (MainWindowController.showPeekVeil).
     let peekID = UUID()
+    /// The Peek is drawn in the browser window (PeekInWindowHost). Not over a page that is in a window of its own there, as with
+    /// its DevTools open on stock CEF: that window would lie over the Peek, so the Peek opens in windows of its own too.
+    var drawnInWindow = false
     /// The tab the Peek came from: links that leave the Peek open as tabs placed from it, and
     /// the Peek waits on it while another tab is on screen (#242).
     let peekSourceTab: UUID?
@@ -239,6 +242,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// The page's sound as it starts or stops (the speaker's audible state holds 2 s), for Pause
     /// All Media's check that the page went quiet.
     var soundPlaying = false
+    /// The page's view in the card, hidden while the Peek waits.
+    weak var parkedPage: NSView?
     /// Another tab is on screen: the Peek is out of sight, its page alive, until its tab is back.
     var isParked = false { didSet { if isParked != oldValue { peekParent?.syncPeekAddress() } } }
     var dim: PeekDimPanel?
@@ -252,8 +257,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     var controls: PeekControlsPanel?
     /// The Peek is on its way out (closePeekAnimated), or gone (endPeek).
     var closingPeek = false { didSet { if closingPeek != oldValue { peekParent?.syncPeekAddress(); syncPermissionCard() } } }
-    /// The Peek is shrinking into place; a page window attaching now waits for the end.
-    var openingPeek = false
+    /// The Peek is opening; a page window attaching now waits for the end.
+    var openingPeek = false { didSet { dim?.peekOpens = openingPeek } }
     /// #848: the look at the page after the window comes up, and how often this showing may bring it back.
     var pageCheck: DispatchWorkItem?
     var pageTries = LittlePageHealth.Tries()
@@ -261,8 +266,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// `cra://debug?littleBreakNextShow=hide|size`: the next Little Window to come up leaves its page hidden or laid
     /// out at its grow-in's start, as a white Little Window from another app was found (#848).
     static var debugBreakNextShow: String?
-    /// The pictures moving while the Peek opens or closes.
-    var transition: PeekTransition?
+    /// What moves while the Peek opens, closes or follows a swipe: the card itself, or pictures of it.
+    var transition: (any PeekMotion)?
     /// The link the Peek grew out of, which it closes back into (nil: the whole area).
     var peekSource: PeekSource?
     /// Two fingers on the page around the card (#944).
@@ -270,9 +275,9 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     /// cra://debug?peekSwipe=: the time its made-up scroll events carry, which AppKit's own can't (#1826).
     var debugSwipeClock: TimeInterval?
     var debugSwipeLast: TimeInterval = 0
-    /// What the swipe shows: nothing yet, its picture being made, the picture following the fingers, or the
-    /// picture on its way back to the card's place.
-    enum SwipeLook { case none, picturing(UUID), following(PeekTransition), settling }
+    /// What the swipe shows: nothing yet, the card's picture being made, the card (or its picture) following the
+    /// fingers, or on its way back to its place.
+    enum SwipeLook { case none, picturing(UUID), following(any PeekMotion), settling }
     var swipeLook = SwipeLook.none
     var swipeCloseAnswer: PeekLayout.SourceAnswer?
     /// The Peek closed, and its page is asked whether it may go ("Leave site?", #944): Cancel brings it back.
@@ -281,7 +286,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
     var closedPeekBefore: (url: String, tabID: UUID?, at: Date)?
     /// The Peek closed because its link only downloaded (#1756): ⇧⌘T doesn't bring it back, which would download again.
     var closedForDownload = false
-    /// The page as the close began (Chromium's screenshot), for the card growing back after Cancel.
+    /// The page as the close began (Chromium's screenshot), for the card's picture growing back after Cancel.
     var closingPicture: CGImage?
     var commandPanel: CommandBarPanel!
     var commandHost: CommandBarView!
@@ -654,6 +659,8 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
         syncFloatingBar()
         ChromiumChildFocus.attach(w)
         layoutPageWindows()
+        // Its views may come a moment after it (embedPage): till then nothing of it shows over a card that doesn't yet.
+        if embeds, !EmbeddedPages.isHost(w), openingPeek || isParked || isCard { w.contentView?.isHidden = true }
         w.orderFront(nil)
         rejoinPage()
         // The command bar and the spaces popup stay above the page window.
@@ -771,7 +778,7 @@ final class LittleWindowController: NSWindowController, NSWindowDelegate, @preco
             } else {
                 w.makeKey()
                 // Its views come a moment later than its window; the page takes the keys again as it goes into the card.
-                wantsPageKeys = EmbeddedPages.isEnabled && !devToolsDocked
+                wantsPageKeys = EmbeddedPages.isEnabled && !(devToolsDocked && devToolsView != nil)
             }
             ChromiumPageFocus.focus(w)
         } else if b.hostWindow == nil, !(b is WebKitBrowser), let window, window.holds(b.containerView) {

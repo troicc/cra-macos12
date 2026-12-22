@@ -18,6 +18,7 @@
 # without failing on them: they were set on a Mac, and a runner VM's numbers differ. What the app
 # does (expect-log, faults, crashes, helpers, quitting) fails everywhere. CRA_SNAPSHOTS=strict fails
 # on a snapshot that differs or couldn't be compared (a 1x display) even then: the snapshots gate.
+# Without it a snapshot that differs is only noted below macOS 26, whose text and symbols the references have.
 # Logs land in build/scenarios/<name>/.
 #
 # A line starting with # is a comment, and so is the rest of a line after a space, # and a space
@@ -162,6 +163,11 @@
 #                               CRA_SCENARIO_VM=1 (the Nightly), run on a Mac
 #   requires layer-backdrop <why>  reads what only the CABackdropLayer path draws: skipped with CRA_FLAGS=backdrop=material
 #   requires macos <major> <why>  checks what only that macOS and later do: skipped on an older one (#1318)
+#   requires macos-before <major> <why>  checks what only an older macOS does: skipped on that one and later, so on
+#                               every Mac of GitHub's; it runs on a Mac with that macOS
+#   requires engine <chromium|cef> <why>  checks what only that engine does: skipped on an app built on the other.
+#                               chromium is Cra's own (engine/chromium), cef the macOS 12 build's (docs/macos12.md)
+#                               Tests/scenario-requires.tsv has these lines for upstream's scenarios
 #   requires alone <why>       runs by itself after the others in `all`, never beside them (runs_in_lane)
 #   site-icon <file>           the server's /favicon.ico is that picture of Tests/Fixtures/Pages (else it has none)
 #   port <n>                   serve ${PAGE} on a fixed port (snapshots show the address)
@@ -169,6 +175,7 @@
 # The fixture server answers an address with ?delay=<s> (or &delay=<s>) that many seconds late, and /auth with an
 # HTTP sign-in (401 Basic) until the browser sends a user name and password, and /redirect?to=<path> with a 302 there,
 # and /fresh with a page titled "fresh <n>", n the times the server has answered it, that a browser must ask about again.
+# It has no /favicon.ico, and says how often that was asked for ("favicon.ico asked for 2 times").
 # ${DATA} (the run's own data folder, fresh each run), ${FIXTURES}, ${ORIGIN} (that server's http://127.0.0.1:<port>, which also answers a POST with 204,
 # logs it to server.log and keeps its body in posts/), ${PAGE} (Tests/Fixtures/Pages/page.html from a local server, so it has a host
 # for developer mode and tab sleep), ${WEBKIT} (that server as http://localhost:<port>, a host the
@@ -301,7 +308,7 @@ if [ "${1:-}" = "web-features" ]; then
   {
     echo "web features on $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_FOR_REPORT/Contents/Info.plist" 2>/dev/null || echo '?')" \
          "($(cat "$APP_FOR_REPORT/Contents/Frameworks/Cra Framework.framework/Versions/Current/Resources/Info.plist" 2>/dev/null | plutil -extract CFBundleShortVersionString raw - 2>/dev/null || echo 'engine ?'), $(uname -m))"
-    echo "passed ${#passed[@]}, skipped ${#skipped[@]} (they take the screen), failed ${#failed[@]}"
+    echo "passed ${#passed[@]}, skipped ${#skipped[@]} (each one's .out says why), failed ${#failed[@]}"
     [ ${#failed[@]} -eq 0 ] || echo "failed: ${failed[*]}"
     [ ${#skipped[@]} -eq 0 ] || echo "skipped: ${skipped[*]}"
     [ ${#failed[@]} -eq 0 ] && echo "result: passed" || echo "result: failed"
@@ -363,8 +370,11 @@ fi
 if why=$(layer_backdrop_reason "$FILE"); then
   echo "$NAME: skipped on the material backdrop ($why)"; exit 0
 fi
-if why=$(older_macos_reason "$FILE"); then
+if why=$(older_macos_reason "$FILE") || why=$(newer_macos_reason "$FILE"); then
   echo "$NAME: skipped on macOS $(sw_vers -productVersion) ($why)"; exit 0
+fi
+if why=$(other_engine_reason "$FILE" "$APP"); then
+  echo "$NAME: skipped on this engine ($why)"; exit 0
 fi
 if grep -q '^requires screen' "$FILE" && [ "${CRA_SCENARIO_SCREEN:-}" != "1" ]; then
   echo "$NAME: skipped (takes over the screen; CRA_SCENARIO_SCREEN=1 runs it)"; exit 0
@@ -504,6 +514,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        # /favicon.ico: not there (404), and counted, so a scenario sees a browser that asks for it again and again.
+        if self.path == "/favicon.ico":
+            Handler.icons = getattr(Handler, "icons", 0) + 1
+            print(f"favicon.ico asked for {Handler.icons} time{'s' if Handler.icons > 1 else ''}", flush=True)
         if self.path == "/favicon.ico" and sys.argv[4]:
             self.path = "/" + sys.argv[4]
         # /auth: a page behind a user name and password (HTTP Basic), as a router or an intranet asks for one:
@@ -911,7 +925,9 @@ while IFS= read -r raw || [ -n "$raw" ]; do
       else
         helper compare-png compare-png.log "$ROOT/scripts/compare-png.swift" xcrun swiftc -O
         if ! verdict=$("$OUT/compare-png" "$ref" "$shot" "$OUT/snapshots/$3.diff.png" 2>&1); then
-          if [ "${CRA_SNAPSHOTS:-}" = "strict" ]; then problem "snapshot $3: $verdict"; else budget_problem "snapshot $3: $verdict"; fi
+          if [ "${CRA_SNAPSHOTS:-}" = "strict" ]; then problem "snapshot $3: $verdict"
+          elif draws_as_references; then budget_problem "snapshot $3: $verdict"
+          else NOTES+=("snapshot $3: $verdict"); echo "  ⚠ snapshot $3: $verdict (the reference is macOS 26's drawing)"; fi
         fi
       fi ;;
     cover)

@@ -470,6 +470,8 @@ extension LittleWindowController {
         controls?.ignoresMouseEvents = true
         dim?.ignoresMouseEvents = true
         if let pw = peekParent?.window, NSApp.isActive, window.isKeyWindow { pw.makeKeyAndOrderFront(nil) }
+        // A card drawn in that window had its keys as the first responder.
+        peekParent?.takeKeysBack(from: (window as? LittleWindow)?.host)
         let ask = PageCloseAsk(browser: b) { [weak self] outcome in self?.pageAnswered(outcome) }
         closeQuestion = ask
         CraLog.note("peek close: asking the page")
@@ -521,11 +523,12 @@ extension LittleWindowController {
         if hasPage || isPopupHost { focusPage() }
         let pointer = pw.convertFromScreen(NSRect(origin: NSEvent.mouseLocation, size: .zero)).origin
         let source = PeekCloseQuestion.returnSource(pointer: pointer, area: pw.convertFromScreen(parent.peekArea()))
-        let t = PeekTransition(over: pw, card: pw.convertFromScreen(window.frame),
-                               cardImage: PeekTransition.picture(of: shell, page: closingPicture, pageRect: shell.page.frame),
-                               column: controls.map { pw.convertFromScreen($0.frame) } ?? .zero,
-                               columnImage: controls?.content.flatMap { PeekTransition.picture(of: $0) },
-                               source: source)
+        let t: any PeekMotion = cardMotion(from: source)
+            ?? PeekTransition(over: pw, inWindow: drawnInWindow, card: pw.convertFromScreen(window.frame),
+                              cardImage: PeekTransition.picture(of: shell, page: closingPicture, pageRect: pagePictureRect),
+                              column: controls.map { pw.convertFromScreen($0.frame) } ?? .zero,
+                              columnImage: controls?.content.flatMap { PeekTransition.picture(of: $0) },
+                              source: source) as any PeekMotion
         closingPicture = nil
         transition = t
         let peek = peekID

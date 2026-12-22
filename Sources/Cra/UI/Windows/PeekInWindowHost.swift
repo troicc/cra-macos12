@@ -4,7 +4,8 @@ import AppKit
 /// three windows over the browser window: the click catcher (PeekDimPanel), the card (LittleWindow) and its buttons
 /// (PeekControlsPanel), and a fourth while it opens, closes or follows a swipe (PeekTransition). With the setting on, each
 /// one's content goes into a host view on the browser window's content instead, under the floating sidebar's hosts, so
-/// the hidden sidebar slides out over the Peek (#295). The window objects stay, for their frames and their callers, and are
+/// the hidden sidebar slides out over the Peek (#295), and those views move themselves (PeekCardMotion): the fourth is only
+/// for a card that can't. The window objects stay, for their frames and their callers, and are
 /// never ordered in; the card's answers for the browser window where a caller asks it about the screen, the keyboard or
 /// its child windows (LittleWindow's overrides).
 final class PeekInWindowHost: NSView {
@@ -45,12 +46,27 @@ final class PeekInWindowHost: NSView {
     /// The card takes the keys itself until its page has a view to take them.
     override var acceptsFirstResponder: Bool { level == .card }
 
+    /// The Peek's card is moving (PeekCardMotion), and a press where it will be goes nowhere: the second of a double click on
+    /// the link would land on whatever its page has there. Scrolling goes to the page all the same, a gesture whole or not at all.
+    var isOnItsWay = false
+    private weak var underPointer: NSView?
+
     /// Clicks go where they went with windows: none to a transition's pictures, none while the panel lets them through or
     /// can't be seen, and none to the clear room round the buttons.
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard level != .transition, let panel, !panel.ignoresMouseEvents, alphaValue > 0 else { return nil }
         let hit = super.hitTest(point)
-        return hit === self || (level == .controls && hit === content) ? nil : hit
+        if hit === self || (level == .controls && hit === content) { return nil }
+        guard isOnItsWay, hit != nil else { return hit }
+        underPointer = hit
+        return self
+    }
+
+    override func mouseDown(with event: NSEvent) { if !isOnItsWay { super.mouseDown(with: event) } }
+    override func rightMouseDown(with event: NSEvent) { if !isOnItsWay { super.rightMouseDown(with: event) } }
+    override func otherMouseDown(with event: NSEvent) { if !isOnItsWay { super.otherMouseDown(with: event) } }
+    override func scrollWheel(with event: NSEvent) {
+        if isOnItsWay, let underPointer { underPointer.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
     }
 
     /// Into `window`, in its place among the hosts. One that is in already stays: Chromium hides a page whose view leaves

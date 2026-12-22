@@ -26,28 +26,33 @@ expect-log peek swipe left-then-right: state=idle .* look=none card=shown open=1
 cra://debug?peekClose=after-left
 expect-log peek close after-left: open=1
 
-# To the right: the card's picture follows, shrunk and slid right, the buttons moved left; the real card waits.
+# To the right: the card itself follows from the first move on, shrunk and slid right, its page drawing in it (peekNow), the
+# buttons moved left.
 cra://debug?peekSwipe=hold&fingers=right&points=100&lift=0
-expect-log peek swipe hold: state=tracking travel=100 tug=6\.0 look=picturing
+expect-log peek swipe hold: state=tracking travel=100 tug=6\.0 look=following scale=0\.994 dx=\+6\.0 .* card=shown open=1
 wait 0.5
 cra://debug?peekSwipeLook=held
-expect-log peek swipe held: state=tracking travel=100 tug=6\.0 look=following scale=0\.994 dx=\+6\.0 dy=[-+]0\.0 column=-[0-9.]+,-[0-9.]+ card=hidden open=1
+expect-log peek swipe held: state=tracking travel=100 tug=6\.0 look=following scale=0\.994 dx=\+6\.0 dy=[-+]0\.0 column=-[0-9.]+,-[0-9.]+ card=shown open=1
+cra://debug?peekNow=held
+expect-log peek now held: moves=card width=0\.99 corner=8\.0 shadow=0\.0,0\.0 page=in-card$
 
 # On past 152 pt: the trackpad taps as it crosses, and the card keeps following, the same 0.06 pt a point.
 cra://debug?peekSwipe=further&fingers=right&points=70&begin=0&lift=0
 expect-log peek swipe haptic at 160 pt
-expect-log peek swipe further: state=tracking travel=170 tug=10\.2 look=following scale=0\.990 dx=\+10\.2 .* card=hidden open=1
+expect-log peek swipe further: state=tracking travel=170 tug=10\.2 look=following scale=0\.990 dx=\+10\.2 .* card=shown open=1
 
 # Swung back left past the start: it grows, slid left, the buttons moved right and up.
 cra://debug?peekSwipe=back&fingers=left&points=220&begin=0&lift=0
-expect-log peek swipe back: state=tracking travel=-50 tug=-3\.0 look=following scale=1\.003 dx=-3\.0 dy=[-+]0\.0 column=\+[0-9.]+,\+[0-9.]+ card=hidden open=1
+expect-log peek swipe back: state=tracking travel=-50 tug=-3\.0 look=following scale=1\.003 dx=-3\.0 dy=[-+]0\.0 column=\+[0-9.]+,\+[0-9.]+ card=shown open=1
 
-# Let go grown: it settles back, and the real card takes over.
+# Let go grown: it settles back into its place.
 cra://debug?peekSwipe=lift&points=0&begin=0
 expect-log peek swipe let go at -50 pt [-+]0 pt/s tug=-3\.0: settles back
 wait 0.6
 cra://debug?peekSwipeLook=settled
 expect-log peek swipe settled: state=idle .* look=none card=shown open=1
+cra://debug?peekNow=settled
+expect-log peek now settled: moves=nothing width=1\.00 corner=8\.0 shadow=- page=in-card$
 
 # A short flick right settles back too: under 75 pt.
 cra://debug?peekSwipe=short&fingers=right&points=40
@@ -65,8 +70,7 @@ wait 0.6
 cra://debug?peekSwipeLook=after-held-short
 expect-log peek swipe after-held-short: state=idle .* look=none card=shown open=1
 
-# Flicked right past 75 pt: the Peek closes, the page behind coming back (so quick it closes before the swipe's
-# picture is taken; held, it closes from where the swipe left it, as below).
+# Flicked right past 75 pt: the Peek closes from where the fingers left it, the page behind coming back.
 cra://debug?peekSwipe=away&fingers=right&points=90
 expect-log peek swipe let go at 90 pt \+[0-9]+ pt/s tug=5\.4: closes
 expect-log peek closes 
@@ -88,7 +92,7 @@ wait 1.5
 cra://debug?peekSwipe=link-hold&fingers=right&points=100&lift=0
 wait 0.5
 cra://debug?peekSwipe=link-further&fingers=right&points=70&begin=0&lift=0
-expect-log peek swipe link-further: state=tracking travel=170 tug=10\.2 look=following scale=0\.990 .* card=hidden open=1
+expect-log peek swipe link-further: state=tracking travel=170 tug=10\.2 look=following scale=0\.990 .* card=shown open=1
 cra://debug?peekSwipe=link-lift&points=0&begin=0
 expect-log peek swipe let go at 170 pt [-+]0 pt/s tug=10\.2: closes
 expect-log peek closes into the link where it is now from the swipe

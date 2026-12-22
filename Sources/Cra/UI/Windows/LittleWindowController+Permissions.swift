@@ -33,10 +33,11 @@ extension LittleWindowController {
         }
     }
 
-    /// Whether the page is on screen here for its card to sit on.
+    /// Whether the page is on screen here, and in its place, for its card to sit on.
     private var showsPage: Bool {
-        guard !closingPeek, !isParked, shell.page.window != nil, let window else { return false }
-        return window.alphaValue > 0 || !isPeek
+        guard !openingPeek, !closingPeek, !isParked, shell.page.window != nil, let window else { return false }
+        if case .none = swipeLook { return window.alphaValue > 0 || !isPeek }
+        return false
     }
 
     func browser(_ browser: CraBrowser, requestsPermissionForOrigin origin: String, kinds: UInt, completion: @escaping (Bool) -> Void) {

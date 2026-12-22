@@ -800,9 +800,9 @@ extension AppDelegate {
         }
         if let steps = dict["pipPinch"] { PictureInPictureChrome.shared.debugPinch(steps.split(separator: ",").compactMap { Double($0) }.map { CGFloat($0) }); return true }
         // peekBounce=<label>: the next Peek logs how far past its place its card goes as it opens, and where it rests (#2363).
-        if let label = dict["peekBounce"] { PeekTransition.bounceLabel = label }
-        // peekMotion=<label>|off: each Peek logs how it opens and closes (PeekTransition.motionLabel).
-        if let label = dict["peekMotion"] { PeekTransition.motionLabel = label == "off" ? nil : label; return true }
+        if let label = dict["peekBounce"] { PeekMotionNotes.bounceLabel = label }
+        // peekMotion=<label>|off: each Peek logs how it opens and closes (PeekMotionNotes.motionLabel).
+        if let label = dict["peekMotion"] { PeekMotionNotes.motionLabel = label == "off" ? nil : label; return true }
         // peekHover=<label>[&hold=1]: the fills under the pointer on the newest Peek's own bar (PeekBarView.debugHover).
         if let label = dict["peekHover"] {
             CraLog.note("peek hover \(label): " + (littleWindows.last?.shell.debugPeekBar?.debugHover(hold: dict["hold"] == "1") ?? "no bar"))
@@ -849,8 +849,15 @@ extension AppDelegate {
         // window server shadows the front window's Peek card, and the shadow its dim panel casts for it.
         if let label = dict["peekShadow"] {
             let peek = littleWindows.first { $0.isPeek && !$0.isParked && $0.peekParent === main }
-            let text = peek.map { p in "system=\(p.window?.hasShadow == true ? 1 : 0) drawn=\(p.dim?.shadowReadout ?? "none")" } ?? "no Peek"
+            let text = peek.map { p in "system=\(p.window?.hasShadow == true ? 1 : 0) drawn=\(p.shadowReadout)" } ?? "no Peek"
             CraLog.note("peek shadow \(label): \(text)")
+            return true
+        }
+        // peekNow=<label>: "peek now <label>: moves=card|pictures|nothing width=0.43 corner=8.0 shadow=0.0,0.0 page=in-card|own-window",
+        // the front window's Peek as it is drawn at this moment (LittleWindowController.nowReadout).
+        if let label = dict["peekNow"] {
+            let peek = littleWindows.first { $0.isPeek && !$0.isParked && $0.peekParent === main }
+            CraLog.note("peek now \(label): \(peek?.nowReadout() ?? "no Peek")")
             return true
         }
         // peekControls=<label>: "peek controls <label>: fill=… ink=…, …", the round buttons beside the Peek, top first (#1869).

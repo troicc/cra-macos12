@@ -1,0 +1,21 @@
+# The sidebar slid out over the page casts its shadow on the page beside it, all round. macOS 12 cuts off what a view draws
+# outside itself unless the view asks not to, so the shadow ended in a hard line at the sidebar's own edge, and so did those of
+# cards and panels (CraMonterey lets Cra's views draw outside themselves, as macOS 14 does). Read on a white, empty page:
+# 1 pt past the sidebar's edge it is darker, 30 pt past it white.
+budget rss=600 stalls50=15
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+cra://debug?windowSize=1280x800
+cra://open?url=${ORIGIN}/untitled.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://action/toggleSidebar
+wait 1
+cra://debug?floatingSidebarEdge=in
+expect-log floating sidebar edge in: -$
+cra://debug?floatingSidebar=hold
+wait 1
+cra://debug?floatingSidebarEdge=out
+expect-log floating sidebar edge out: beside=(E[0-9A-F]|F[0-8]){3} page=(F[C-F]){3}$
+cra://debug?floatingSidebar=0
+wait 1
+reject-log fault:

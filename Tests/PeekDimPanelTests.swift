@@ -38,6 +38,15 @@ enum PeekDimPanelTests {
             if type == .leftMouseDown { hit.mouseDown(with: event) } else { hit.rightMouseDown(with: event) }
         }
         expect(dismissed == 2, "both left and right background clicks dismiss Peek")
+        // While the Peek opens, the second press of a double click on its link lands beside the card to be: it closes nothing.
+        let second = NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 2, windowNumber: panel.windowNumber,
+                                        context: nil, eventNumber: 0, clickCount: 2, pressure: 1)!
+        panel.peekOpens = true
+        hit.mouseDown(with: second)
+        expect(dismissed == 2, "a double click on the link keeps the Peek it opens")
+        panel.peekOpens = false
+        hit.mouseDown(with: second)
+        expect(dismissed == 3, "once it is open every press beside it closes it")
         checkCardShadow(parent, panel)
         checkSidebar(parent, panel)
         checkPageFocus(parent)

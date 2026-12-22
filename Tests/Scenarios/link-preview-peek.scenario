@@ -58,8 +58,7 @@ wait 1
 cra://debug?linkPreview=peek-off&target=little
 expect-log Cra link preview peek-off: shown=no
 
-# Two fingers take the card, its picture follows them and the real card goes see-through: the preview goes too, where
-# it stayed over the card's place.
+# Two fingers take the card, which follows them: the preview goes, where it stayed over the card's place.
 cra://debug?cdp=Input.dispatchMouseEvent&target=little&params={"type":"mouseMoved","x":120,"y":70}
 wait 1
 cra://debug?linkPreview=peek-again&target=little

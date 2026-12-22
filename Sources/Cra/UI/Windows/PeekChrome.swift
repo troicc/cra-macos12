@@ -519,11 +519,48 @@ struct PeekSource {
     }
 }
 
+/// A page asked where a link in it is (PeekLayout.sourceScript): as a Peek opens, or ahead of it, as the button goes down.
+@MainActor
+final class PeekSourceQuestion {
+    let tabID: UUID
+    /// The pointer when it was asked, on screen, and when that was.
+    let pointer: NSPoint
+    let asked = ProcessInfo.processInfo.systemUptime
+    /// The link's rect in fractions of the page, nil inside when it named none; nil until it has answered.
+    private var answer: CGRect??
+    private var waiting: ((CGRect?) -> Void)?
+
+    /// `page`: where the page is on screen. `orFocused`: PeekLayout.sourceScript's.
+    init(_ browser: CraBrowser, tab: UUID, pointer: NSPoint, page: NSRect, orFocused: Bool) {
+        tabID = tab
+        self.pointer = pointer
+        let inPage = page.contains(pointer)
+            ? CGPoint(x: (pointer.x - page.minX) / page.width, y: (page.maxY - pointer.y) / page.height) : nil
+        let script = PeekLayout.sourceScript(pointer: inPage, orFocused: orFocused)
+        let params = (try? JSONSerialization.data(withJSONObject: ["expression": script, "returnByValue": true]))
+            .flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        browser.evaluate(inIsolatedWorld: PageScript.world, params: params) { result, _ in
+            let found = PeekSource.value(result).flatMap(PeekLayout.fraction(fromScript:))
+            DispatchQueue.main.async {
+                self.answer = .some(found)
+                self.waiting?(found)
+                self.waiting = nil
+            }
+        }
+    }
+
+    /// `use` gets the link's place, nil for none: at once, or when the page has answered.
+    func whenAnswered(_ use: @escaping (CGRect?) -> Void) {
+        if let answer { use(answer) } else { waiting = use }
+    }
+}
+
 /// The Peek card and its buttons animate in a panel while the live window waits at its final size.
 /// The transition uses the link's coordinates. The link itself stays on the page behind the panel.
 /// The window server draws frames from PeekLayout without resizing the live page.
+/// For a card that can't move itself: its page is in a window of its own, or the card is (PeekCardPose.movesCard).
 @MainActor
-final class PeekTransition {
+final class PeekTransition: PeekMotion {
     /// The pictures' window, or with the Peek in the browser window the view there.
     private var panel: NSPanel?
     private var host: PeekInWindowHost?
@@ -541,15 +578,15 @@ final class PeekTransition {
     static let easeOutCubic = CAMediaTimingFunction(controlPoints: 0.215, 0.61, 0.355, 1)
 
     /// `card`, `column` and `source` (the link, or the whole area) in `window`'s coordinates; the
-    /// pictures at the window's scale.
-    init(over window: NSWindow, card frame: NSRect, cardImage: CGImage?, column: NSRect, columnImage: CGImage?,
+    /// pictures at the window's scale, drawn in it for a Peek that is (`inWindow`).
+    init(over window: NSWindow, inWindow: Bool, card frame: NSRect, cardImage: CGImage?, column: NSRect, columnImage: CGImage?,
          source: NSRect) {
         cardFrame = frame
         columnFrame = column
         self.source = source
         let view = NSView(frame: NSRect(origin: .zero, size: window.frame.size))
         view.wantsLayer = true
-        if PeekInWindowHost.isOn {
+        if inWindow {
             host = PeekInWindowHost(view, level: .transition, panel: nil)
         } else {
             panel = Self.makePanel(over: window, showing: view)
@@ -633,7 +670,7 @@ final class PeekTransition {
                       shadowPath: CGPath(roundedRect: CGRect(origin: .zero, size: f.size), cornerWidth: r, cornerHeight: r, transform: nil))
     }
 
-    /// Runs `moments` (sampled every 1/120 s over `duration`) on every layer, starting `lead` ahead.
+    /// Runs `moments` (PeekLayout.samples, evenly spaced over `duration`) on every layer, starting `lead` ahead.
     private func run(_ moments: [PeekLayout.Moment], duration: Double, keepEnd: Bool, lead: CFTimeInterval = PeekTransition.lead,
                      done: @escaping () -> Void) {
         let begin = CACurrentMediaTime() + lead
@@ -669,11 +706,6 @@ final class PeekTransition {
         group.opacity = Float(end.cardOpacity)
         buttons.opacity = Float(end.buttonsOpacity)
         CATransaction.commit()
-    }
-
-    private static func samples(_ duration: Double, _ moment: (Double) -> PeekLayout.Moment) -> [PeekLayout.Moment] {
-        let n = max(2, Int((duration * 120).rounded(.up)) + 1)
-        return (0..<n).map { moment(duration * Double($0) / Double(n - 1)) }
     }
 
     /// A new panel reaches the screen a frame or two after it is ordered in, and the main thread
@@ -717,7 +749,7 @@ final class PeekTransition {
                              y: layer.bounds.minY + layer.bounds.height * layer.anchorPoint.y)
         let transform = CATransform3DMakeAffineTransform(PeekLayout.backdropTransform(scale: scale, around: center, anchor: anchor))
         let from = layer.presentation()?.sublayerTransform ?? layer.sublayerTransform
-        backdropTravels = spring != nil
+        PeekMotionNotes.backdropTravels = spring != nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.sublayerTransform = transform
@@ -779,49 +811,13 @@ final class PeekTransition {
         let still = ReduceMotion.isOn
         let d = PeekLayout.openDuration(reduceMotion: still)
         let runs = PeekSource.forcedOpening ?? d
-        run(Self.samples(d) { PeekLayout.opening(from: self.source, to: self.cardFrame, at: $0, reduceMotion: still) },
+        run(PeekLayout.samples(over: d) { PeekLayout.opening(from: self.source, to: self.cardFrame, at: $0, reduceMotion: still) },
             duration: runs, keepEnd: false, done: done)
-        if let label = Self.bounceLabel { noteBounce(label, over: runs) }
-        noteMotion("opens", over: runs)
+        noteOpening(over: runs)
     }
 
-    /// `cra://debug?peekBounce=<label>`: the next Peek logs how far past its place the card goes as it opens (#2363).
-    static var bounceLabel: String?
-
-    private func noteBounce(_ label: String, over duration: Double) {
-        Self.bounceLabel = nil
-        var widest: CGFloat = 0
-        for ms in stride(from: 200, through: Int(duration * 1000), by: 10) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.lead + Double(ms) / 1000) { [clip] in
-                widest = max(widest, clip.presentation()?.bounds.width ?? 0)
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lead + duration + 0.1) { [clip, cardFrame, source] in
-            let way = max(1, cardFrame.width - source.width)
-            CraLog.note(String(format: "Cra peek bounce %@: past=%.2f%% rests=%.2f", label, 100 * (widest - cardFrame.width) / way,
-                               clip.bounds.width - cardFrame.width))
-        }
-    }
-
-    /// `cra://debug?peekMotion=<label>` (off: none): each Peek logs, as it opens and closes, how narrow its card got on the
-    /// way against its own width, and whether the page behind moved: "Cra peek motion <label>: opens narrowest=0.21
-    /// behind=moves". With Reduce Motion on the card stays at its place (1.00) and the page behind doesn't travel (still).
-    static var motionLabel: String?
-    private static var backdropTravels = false
-
-    private func noteMotion(_ way: String, over duration: Double) {
-        guard let label = Self.motionLabel else { return }
-        let behind = Self.backdropTravels ? "moves" : "still"
-        var narrowest = CGFloat.greatestFiniteMagnitude
-        for ms in stride(from: 0, through: Int(duration * 1000), by: 10) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.lead + Double(ms) / 1000) { [clip] in
-                narrowest = min(narrowest, clip.presentation()?.bounds.width ?? narrowest)
-            }
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lead + duration + 0.05) { [cardFrame] in
-            CraLog.note(String(format: "Cra peek motion %@: %@ narrowest=%.2f behind=%@", label, way, narrowest / max(1, cardFrame.width), behind))
-        }
-    }
+    var frameLayer: CALayer? { clip }
+    var way: (from: CGRect, to: CGRect) { (source, cardFrame) }
 
     /// The card back into its link (or out to the area), from where it is or where a swipe left it; returns how long
     /// the motion runs.
@@ -833,7 +829,7 @@ final class PeekTransition {
         let swiped = swipeMoment != nil
         let still = ReduceMotion.isOn
         let duration = PeekLayout.closeDuration(to: target, swiped: swiped, reduceMotion: still)
-        run(Self.samples(duration) { PeekLayout.closing(from: start, to: target, swiped: swiped, at: $0, reduceMotion: still) },
+        run(PeekLayout.samples(over: duration) { PeekLayout.closing(from: start, to: target, swiped: swiped, at: $0, reduceMotion: still) },
             duration: duration, keepEnd: true, lead: lead, done: done)
         noteMotion("closes", over: duration)
         return duration
@@ -869,7 +865,7 @@ final class PeekTransition {
     func settle(from tug: CGFloat, done: @escaping () -> Void) {
         let d = PeekSwipe.settleDuration
         let rest = columnFrame
-        run(Self.samples(d) { PeekSwipe.moment(card: self.cardFrame, column: rest, tug: PeekSwipe.settling(from: tug, at: $0)) },
+        run(PeekLayout.samples(over: d) { PeekSwipe.moment(card: self.cardFrame, column: rest, tug: PeekSwipe.settling(from: tug, at: $0)) },
             duration: d, keepEnd: true, lead: 0, done: done)
         swipeMoment = nil
     }

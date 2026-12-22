@@ -1,0 +1,32 @@
+# The page of a Little Window and of a Peek is in its window's card, as a tab's is, and drawn where its clicks land. On stock
+# CEF it stayed in Chrome's own window laid over the card: macOS 12 drew it 18 pt above the place that took its clicks, and it
+# came after the card as the window grew or moved. The page follows the window's size, and a Peek expanded into a tab still draws.
+budget rss=1000 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "peekInEveryTab": true, "defaultLinkDestination": {"littleWindow": {}}}
+cra://open?url=${PAGE}?n=main
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?externalURL=${PAGE}?n=little
+expect-log "GET /page.html\?n=little
+wait 3
+cra://debug?littlePage=little
+expect-log little page little: embedded=1 off=0 page=[1-9][0-9]{2,}x[1-9][0-9]{2,}$
+# 900 x 600 with a strip of 46 pt and a rim of a point or two.
+cra://debug?littleFrame=60,60,900,600
+wait 1
+cra://debug?littlePage=resized
+expect-log little page resized: embedded=1 off=0 page=(89[0-9]|900)x5[45][0-9]$
+cra://action/closeLittleWindows
+wait 1
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=peek'))","userGesture":true}
+expect-log peek: from
+wait 2
+cra://debug?littlePage=peek
+expect-log little page peek: embedded=1 off=0 page=[1-9][0-9]{2,}x[1-9][0-9]{2,}$
+cra://debug?peekExpand=plain
+expect-log peek expand plain: selected=\S+n=peek
+wait 1.5
+cra://debug?pageDrawn=expanded
+expect-log page drawn expanded: inCard=1 drawn=1
+reject-log fault:

@@ -1,0 +1,32 @@
+# A right-click on a page shows Chrome's own menu wherever the page is: in a tab, in a Little Window and in a Peek. Chrome
+# opens it only over a window of its own, and Cra's pages sit in the cards of Cra's windows. Upstream changed its engine for
+# that (#466, page-menu-shows); on a stock CEF the menu was built and never came up in any of the three, until the page's view
+# answers Chrome with the page's own window (CraLendHostWindow in CraCEF.mm). Each menu's rows are read as it opens, then it
+# closes; until-log, so that the tab's menu doesn't answer for the next one's.
+budget rss=1000 stalls50=40
+pace 0.3
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "peekInEveryTab": true, "defaultLinkDestination": {"littleWindow": {}}}
+cra://open?url=${PAGE}?n=tab
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?menuShown=next
+expect-log Cra menu shown: waiting
+cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mousePressed","x":300,"y":300,"button":"right","buttons":2,"clickCount":1}
+cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mouseReleased","x":300,"y":300,"button":"right","buttons":0,"clickCount":1}
+expect-log Cra menu shown: Back\|.*Reload\|.*View Page Source\|Inspect$
+wait 1
+
+cra://debug?externalURL=${PAGE}?n=little
+expect-log "GET /page.html\?n=little
+wait 3
+until-log cra://debug?menuShown=next cra://debug?target=little&cdp=Input.dispatchMouseEvent&params={"type":"mousePressed","x":300,"y":300,"button":"right","buttons":2,"clickCount":1} cra://debug?target=little&cdp=Input.dispatchMouseEvent&params={"type":"mouseReleased","x":300,"y":300,"button":"right","buttons":0,"clickCount":1} Cra menu shown: Back\|.*Reload\|.*Inspect$
+wait 1
+cra://action/closeLittleWindows
+wait 1
+
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=peek'))","userGesture":true}
+expect-log peek: from
+wait 2
+until-log cra://debug?menuShown=next cra://debug?target=little&cdp=Input.dispatchMouseEvent&params={"type":"mousePressed","x":300,"y":300,"button":"right","buttons":2,"clickCount":1} cra://debug?target=little&cdp=Input.dispatchMouseEvent&params={"type":"mouseReleased","x":300,"y":300,"button":"right","buttons":0,"clickCount":1} Cra menu shown: Back\|.*Reload\|.*Inspect$
+reject-log Chromium's page menu can't show
+reject-log fault:

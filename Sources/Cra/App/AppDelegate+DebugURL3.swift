@@ -582,7 +582,7 @@ extension AppDelegate {
             guard let little = debugLittle(dict["window"]), let w = little.window else {
                 CraLog.note("little keys \(label): no little window"); return true
             }
-            let render = little.browser.flatMap { EmbeddedPages.renderView(in: $0.containerView) }
+            let render = little.browser.flatMap { EmbeddedPages.renderView(in: $0.pageInputView) }
             let to = w.firstResponder.map { $0 === render ? "page" : NSStringFromClass(type(of: $0)) } ?? "nothing"
             CraLog.note("little keys \(label): to \(to) key=\(w.isKeyWindow ? 1 : 0) width=\(Int(w.frame.width))")
             return true
@@ -829,6 +829,8 @@ extension AppDelegate {
                 let focus = responder.map { $0.isDescendant(of: holder) } == true ? "devtools"
                     : responder.map { $0.isDescendant(of: page) } == true ? "page" : "other"
                 docked += " focus=\(focus) key=\(key == nil ? "none" : key === main.window ? "main" : "other")"
+            } else if let hung = HungDevTools(main.currentBrowser, in: main.window) {
+                docked = hung.readout   // stock CEF's, in a window hung on this one
             } else if window != nil {
                 docked = " docked=0 undocked=\(window?.isVisible == true && window?.styleMask.contains(.titled) == true ? 1 : 0)"
             }
@@ -1199,7 +1201,7 @@ extension AppDelegate {
         guard let rt = main.browsers.visibleRuntime, let view = rt.pageViews.last.flatMap(EmbeddedPages.renderView(in:)) else {
             CraLog.note("mcp screenshot \(label): no page view"); return
         }
-        let container = rt.browser.containerView
+        let container = rt.browser.pageInputView
         let full = view.frame.size
         let thumbnailsDuring = dict["thumbnails"] == "1"
         let expectedHex = dict["probe"]
