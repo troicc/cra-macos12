@@ -817,7 +817,7 @@ final class SuggestionEngine {
         let query = rawQuery.trimmingCharacters(in: .whitespaces)
         guard store.settings.searchSuggestions, !query.isEmpty, !query.contains("://"), store.quickActions.url(for: rawQuery) == nil,
               store.quickActions.invocation(for: rawQuery, currentURL: nil) == nil else { return }
-        remote.fetch(query, engine: searchEngine, done: done)
+        remote.fetch(query, engine: searchEngine, profilePath: store.profilePath(space: store.focusedSpaceID), done: done)
     }
 
     /// cra://debug?commandBarAnswer: the search engine's answer for `rawQuery` arrives now, to the request held for it.

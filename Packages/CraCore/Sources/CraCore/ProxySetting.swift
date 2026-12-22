@@ -100,6 +100,41 @@ public enum ProxySetting: Equatable, Sendable {
         }
     }
 
+    /// The setting in a profile's saved Preferences file, for a profile Chromium hasn't loaded in this session. An extension
+    /// keeps the proxy it sets among its own settings: whether it is on now isn't read, so it counts.
+    public init(preferencesFile data: Data) {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { self = .system; return }
+        if let proxy = root["proxy"] as? [String: Any], let json = try? JSONSerialization.data(withJSONObject: proxy) {
+            self.init(prefJSON: String(data: json, encoding: .utf8))
+            return
+        }
+        let extensions = ((root["extensions"] as? [String: Any])?["settings"] as? [String: Any])?.values.compactMap { $0 as? [String: Any] } ?? []
+        let set = extensions.contains { e in
+            ["preferences", "regular_only_preferences"].contains { (e[$0] as? [String: Any])?["proxy"] != nil }
+        }
+        self = set ? .other("Extension") : .system
+    }
+
+    /// The sites the pref's `bypass_list` sends around its server. An extension or Chromium's own settings write one, Cra never
+    /// does; names on this Mac or its network (Chromium keeps this Mac's away from every proxy) aren't sites.
+    public static func bypassed(prefJSON: String?) -> [String] {
+        guard let data = prefJSON?.data(using: .utf8),
+              let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              dict["mode"] as? String == "fixed_servers", let list = dict["bypass_list"] as? String else { return [] }
+        return list.split(whereSeparator: { ",; \t\n".contains($0) }).map(String.init).filter { rule in
+            guard !rule.hasPrefix("<") else { return false }  // <local>, <-loopback>
+            var host = rule.components(separatedBy: "://").last ?? rule
+            if let slash = host.firstIndex(of: "/") { host = String(host[..<slash]) }  // 10.0.0.0/8
+            if !host.hasPrefix("["), let colon = host.lastIndex(of: ":") { host = String(host[..<colon]) }
+            let wildcard = host.hasPrefix("*") || host.hasPrefix(".")
+            while host.hasPrefix("*") || host.hasPrefix(".") { host.removeFirst() }
+            guard !host.isEmpty else { return true }  // "*", every site
+            // ".cn" is a whole country's sites; "intranet" is a name on the network, and so is "192.168.*".
+            if wildcard, !host.contains(".") { return !["local", "localhost"].contains(host.lowercased()) }
+            return !SiteIcon.isLocal(host: host.replacingOccurrences(of: "*", with: "0"))
+        }
+    }
+
     /// What CraCEFRuntime.setPreference takes. Nil for .system: the pref is reset, so the profile
     /// follows Chromium's default again. Nil for .other, which Cra doesn't write.
     public var prefJSON: String? {

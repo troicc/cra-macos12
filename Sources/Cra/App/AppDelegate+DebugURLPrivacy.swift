@@ -45,6 +45,18 @@ extension AppDelegate {
         if let v = dict["exitIPURL"] { store.settings.exitIPLookupURL = v; return true }
         if let v = dict["matchTimeZone"] { store.settings.matchTimeZoneToExitIP = v == "on"; return true }
         if let v = dict["webRTCProxied"] { store.settings.webRTCAlwaysProxied = v == "on"; return true }
+        // Settings ▸ Privacy ▸ Privacy check: identity=check presses its button, identity=<label> logs each row's verdict and
+        // button, identityFix=<row> presses that row's.
+        if let v = dict["identity"] {
+            if v == "check" { NetworkPrivacy.shared.checkIdentity(); return true }
+            let rows = NetworkPrivacy.shared.identityRows.map { "\($0.kind.rawValue)=\($0.verdict.rawValue)\($0.fix.map { "(\($0.rawValue))" } ?? "")" }
+            CraLog.note("privacy check \(v): \(rows.isEmpty ? "no rows" : rows.joined(separator: " "))")
+            return true
+        }
+        if let v = dict["identityFix"] {
+            if let fix = NetworkPrivacy.shared.identityRows.first(where: { $0.kind.rawValue == v })?.fix { PrivacyCheckRows.turnOn(fix, store: store) }
+            return true
+        }
         // titleBand=<label>: every button in the top 28 pt of the front window, and whether a press anywhere on that part of
         // it moves the window instead (by the shape macOS was given). On macOS 12 it did (CraMonterey).
         if let label = dict["titleBand"] {

@@ -28,6 +28,9 @@ enum PageEngines {
     static var nativePage: ((_ frame: NSRect, _ url: String, _ delegate: CraBrowserDelegate?, _ incognito: Bool, _ profilePath: String?) -> CraBrowser?)?
     /// Whether `nativePage` would make the page for this address (an easel's), without making it.
     static var isNativePage: ((_ url: String) -> Bool)?
+    /// Whether WebKit can go the way the profile's pages go (NetworkPrivacy.install). A profile whose proxy it can't be given
+    /// (WebKitRoute.chromiumOnly) has all its pages in Chromium, whatever the rules say.
+    static var webKitGoes: (_ profilePath: String?, _ incognito: Bool) -> Bool = { _, _ in true }
 
     /// The list, with the user's own choices (protected-media.json) on it. `defaults write
     /// dk.kildahl.cra webKitProtectedMedia -bool NO` turns it all off (every page Chromium's again).
@@ -131,7 +134,8 @@ enum PageEngines {
                             duplicating source: CraBrowser? = nil) -> CraBrowser {
         // An easel's address (Arc's Easels): its canvas, not a page.
         if let url, let page = nativePage?(frame, url, delegate, incognito, profilePath) { return page }
-        let engine = url.map { self.engine(for: $0, tab: tab) } ?? opener.map(engine(of:)) ?? .chromium
+        var engine = url.map { self.engine(for: $0, tab: tab) } ?? opener.map(engine(of:)) ?? .chromium
+        if engine == .webKit, url != nil, !webKitGoes(profilePath, incognito) { engine = .chromium }
         let restored = url.flatMap { u in history.flatMap { !incognito && $0.restores(into: engine, at: u) ? $0 : nil } }
         switch engine {
         case .webKit:
@@ -143,6 +147,14 @@ enum PageEngines {
             // A page switched for one video is that video's, not its site's: "This video plays with Safari's engine".
             page.serviceName = url.flatMap { sites.serviceName(for: $0) } ?? (switched != nil ? switchedVideoName : nil)
                 ?? (opener as? WebKitBrowser)?.serviceName ?? ""
+            return page
+        case .chromium where !EngineFramework.isChromiumEngine:
+            // Stock CEF (macOS 12): what Cra's engine answers in its own code, this class does.
+            let page = StockPage(frame: frame, url: url, delegate: delegate, incognito: incognito, profilePath: profilePath)
+            // At another address than `source`'s it is a new page, whose list starts with it.
+            if let source { if source.currentURL == url { page.keepHistory(of: source) } } else if let restored {
+                page.keep(["history": restored.state.base64EncodedString(), "index": restored.index])
+            }
             return page
         case .chromium:
             if let url, let source {
@@ -181,9 +193,13 @@ enum PageEngines {
         case .chromium:
             // A forced Chromium page must not bounce straight back to WebKit on its initial GET.
             if let tab, overrides.engine(tab: tab, url: url) == .chromium { return nil }
-            return sites.handoff(from: current, to: url, method: method)
+            guard let target = sites.handoff(from: current, to: url, method: method) else { return nil }
+            return target == .webKit && !webKitGoes(browser.profilePath, browser.isIncognito) ? nil : target
         case .webKit:
+            guard webKitGoes(browser.profilePath, browser.isIncognito) else { return .chromium }
             let wanted = engine(for: url, tab: tab)
+            // The profile's proxy changed: the page opens again in the same engine, going the new way.
+            if (browser as? WebKitBrowser)?.isOffRoute == true { return wanted }
             return wanted == current ? nil : wanted
         }
     }

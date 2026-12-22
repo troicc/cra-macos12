@@ -34,7 +34,8 @@ final class SparePages {
             guard let self else { return }
             self.pending[key] = nil
             if let old = self.spares[key], !old.isClosed { return }
-            self.spares[key] = CraBrowser(spareWithFrame: frame, profilePath: profilePath)
+            self.spares[key] = EngineFramework.isChromiumEngine ? CraBrowser(spareWithFrame: frame, profilePath: profilePath)
+                : StockPage(spareWithFrame: frame, profilePath: profilePath)
         }
     }
 

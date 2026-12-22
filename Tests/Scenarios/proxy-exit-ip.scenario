@@ -40,6 +40,10 @@ cra://debug?exitIP=show
 expect-log exit ip Default: known 203\.0\.113\.7 JP Asia/Tokyo tz=Asia/Tokyo
 cra://debug?cdp=Runtime.evaluate&params={"expression":"'tz:'.concat(Intl.DateTimeFormat().resolvedOptions().timeZone)"}
 expect-log Cra cdp Runtime.evaluate .*"value":"tz:Asia/Tokyo"
+# A frame from another site has a process of its own, which the page's override doesn't reach: Chromium takes the exit's
+# zone for the Mac's in every process.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{onmessage=e=>r(e.data);const f=document.createElement('iframe');f.src='http://frame.test/';document.body.append(f)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"frame:Asia/Tokyo"
 # A page opened now gets it before its scripts run.
 cra://open?url=http://cra-proxy.test/new
 expect-log "GET http://cra-proxy\.test/new HTTP/1\.1" 200
@@ -52,27 +56,16 @@ cra://debug?exitIP=show
 expect-log exit ip Default: known 203\.0\.113\.7
 
 # A proxy that asks for a password. Pages' challenges go to Chrome's own sign-in prompt in Chrome-style
-# CEF, but Cra's own request through the profile (the exit IP lookup) signs in with the saved password,
-# and Chromium's proxy sign-in cache is the profile's: the page goes straight through, no prompt.
+# CEF, so Cra signs the profile in first, by a request to a name that never exists: only the proxy hears of
+# it. Chromium keeps the sign-in for the whole profile: the page goes straight through, no prompt.
 cra://debug?proxy=${ORIGIN}&proxyUser=cra:fixture
 expect-log proxy now: http://127\.0\.0\.1:[0-9]+
+expect-log "CONNECT sign-in\.invalid:443 HTTP/1\.1" 407
 cra://debug?exitIPURL=http://exit-ip.auth.test/json
-expect-log "GET http://exit-ip\.auth\.test/json HTTP/1\.1" 407
 expect-log "GET http://exit-ip\.auth\.test/json HTTP/1\.1" 200
 cra://open?url=http://cra.auth.test/
 expect-log "GET http://cra\.auth\.test/ HTTP/1\.1" 200
 reject-log "GET http://cra\.auth\.test/ HTTP/1\.1" 407
-# Without the exit IP shown or the time zone matched, a password still signs pages in. The same server
-# as localhost is another proxy to Chromium, with nothing in its sign-in cache yet.
-cra://debug?matchTimeZone=off
-cra://debug?exitIPMenu=off
-cra://debug?proxy=${WEBKIT}&proxyUser=cra:fixture
-expect-log proxy now: http://localhost:[0-9]+
-expect-log proxy: signed in for Default \(HTTP 200\)
-cra://open?url=http://cra2.auth.test/
-expect-log "GET http://cra2\.auth\.test/ HTTP/1\.1" 200
-reject-log "GET http://cra2\.auth\.test/ HTTP/1\.1" 407
-cra://debug?matchTimeZone=on
 
 # A proxy that is down fails the page: nothing goes around it.
 cra://debug?proxy=http://127.0.0.1:9

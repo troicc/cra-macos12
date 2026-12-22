@@ -39,6 +39,7 @@ struct PreviewsPage: View {
 /// Tabs & Links ▸ Behavior: what tabs do, where links from other apps go, and videos.
 struct BehaviorPage: View {
     @Environment(SidebarStore.self) private var store
+    let actions: SettingsActions
     @State private var showsAirTrafficControl = false
     @State private var showsLinkHandlers = false
     @State private var showsApps = false
@@ -147,8 +148,11 @@ struct BehaviorPage: View {
                 // Not in Arc (GitHub #1103): the sites a profile let open email and other links.
                 SettingsPlainRow("Websites that open links",
                                  detail: "Sites like Gmail that open email links instead of an app.") {
-                    Button(L10n.tr("Websites…")) { showsLinkHandlers = true }
+                    Button(L10n.tr("Websites…")) {
+                        if EngineFramework.offers.linkHandlerList { showsLinkHandlers = true } else { actions.openURL("chrome://settings/handlers") }
+                    }
                 }
+                if EngineFramework.offers.installedApps {
                 SettingsCardDivider()
                 // Not in Arc (Discussion #470): sites installed with File ▸ Install Page as App….
                 SettingsPlainRow("Sites installed as apps",
@@ -164,6 +168,7 @@ struct BehaviorPage: View {
                         ForEach(WebAppLinkPolicy.allCases) { Text($0.label).tag($0) }
                     }
                     .labelsHidden().fixedSize()
+                }
                 }
             }
 

@@ -260,7 +260,8 @@ final class HomeSuggestionList: NSView {
             let icon = s.faviconKey.flatMap { favicons.image(forKey: $0) }
             if !favicons.hasOwnImage(forKey: s.faviconKey), let url = s.url {
                 let incognito = c.store.window().isIncognito || s.tabID.map(c.store.isIncognito(item:)) == true
-                SiteIconLoader.shared.want(.init(url: url, iconKey: s.faviconKey, preset: s.isPresetSite, incognito: incognito), into: favicons)
+                SiteIconLoader.shared.want(.init(url: url, iconKey: s.faviconKey, preset: s.isPresetSite, incognito: incognito,
+                                                 profilePath: c.profilePath(ofRow: s)), into: favicons)
             }
             // The space a row names, as the bar's own rows do (CommandBarView).
             let space: Space?

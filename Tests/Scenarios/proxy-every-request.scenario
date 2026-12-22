@@ -1,0 +1,39 @@
+# Whatever Cra asks a site for goes the way the profile's pages go. Beside a profile's proxy these went straight out, or by
+# macOS's proxy, and showed the site or this network where the Mac is:
+#   - pages in Safari's engine (WebKit reads macOS's settings only), and their icons;
+#   - the icons Cra fetches for rows of tabs that never loaded, with a DNS lookup of each name on this network;
+#   - the search engine's suggestions for what is typed;
+#   - tabs in a container, which is a Chromium profile of its own with no proxy set.
+# The fixture server is the proxy: an address in full, or a CONNECT, in its log is a request that went through it.
+budget rss=1200 stalls50=30
+env CRA_WEBKIT_HOSTS=webkit.test
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "searchSuggestions": true}
+seed sidebar.json {"version": 1, "profiles": [], "spaceOrder": ["A0000000-0000-0000-0000-000000000001"], "spaces": [{"id": "A0000000-0000-0000-0000-000000000001", "title": "Home", "emoji": "x", "theme": {"colors": ["#8389FF", "#8389FF"], "intensity": 0.5, "noise": 0}, "favoritesContainerID": "C0000000-0000-0000-0000-000000000011", "pinnedContainerID": "C0000000-0000-0000-0000-000000000012", "todayContainerID": "C0000000-0000-0000-0000-000000000013", "createdAt": "2026-12-20T08:00:00Z"}], "items": [{"id": "C0000000-0000-0000-0000-000000000011", "children": [], "isUnread": false, "createdAt": "2026-12-20T08:00:00Z", "data": {"container": {"_0": {"favorites": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000012", "children": ["F0000000-0000-0000-0000-000000000101"], "isUnread": false, "createdAt": "2026-12-20T08:00:00Z", "data": {"container": {"_0": {"pinned": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "C0000000-0000-0000-0000-000000000013", "children": [], "isUnread": false, "createdAt": "2026-12-20T08:00:00Z", "data": {"container": {"_0": {"today": {"spaceID": "A0000000-0000-0000-0000-000000000001"}}}}}, {"id": "F0000000-0000-0000-0000-000000000101", "parentID": "C0000000-0000-0000-0000-000000000012", "children": [], "isUnread": false, "createdAt": "2026-12-20T08:00:00Z", "data": {"tab": {"_0": {"url": "http://never-opened.test/", "savedTitle": "Never opened", "savedURL": "http://never-opened.test/"}}}}]}
+cra://debug?proxy=${ORIGIN}
+expect-log proxy now: http://127\.0\.0\.1:[0-9]+
+cra://open?url=http://plain.test/
+expect-log "GET http://plain\.test/ HTTP/1\.1" 200
+wait 1
+
+# A page in Safari's engine. From macOS 14 WebKit tunnels plain http too.
+cra://open?url=http://webkit.test/
+expect-log "(GET http://webkit\.test/|CONNECT webkit\.test:80) HTTP/1\.1"
+
+# What is typed goes to the search engine by the proxy.
+cra://commandbar?query=herbata
+expect-log "CONNECT www\.google\.com:443 HTTP/1\.1"
+cra://dismiss
+
+# A tab moved to a container loads again in the container's folder, with its profile's proxy.
+cra://open?url=http://boxed.test/
+expect-log "GET http://boxed\.test/ HTTP/1\.1" 200
+cra://debug?rowContainer=moved&row=boxed.test&move=Work
+wait 3
+cra://debug?rowContainer=boxed&row=boxed.test
+expect-log row container boxed: Work bar=#FF9F00 folder=container Work$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'boxed:'.concat(document.title)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"boxed:via proxy boxed\.test"
+
+# The pinned tab was never opened: its site is asked for an icon as its row shows, at the next launch by the proxy.
+relaunch
+expect-log "GET http://never-opened\.test/ HTTP/1\.1" 200

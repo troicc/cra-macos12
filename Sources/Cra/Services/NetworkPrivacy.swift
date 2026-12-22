@@ -1,8 +1,10 @@
 import AppKit
 import CFNetwork
 import CraEngine
+import Network
 import Perception
 import Security
+import WebKit
 
 /// Settings ▸ Profiles ▸ Proxy's user names and passwords, in the login Keychain (service
 /// "Cra Proxy", account "<profile folder> <host>:<port>"), never in a pref or settings.json.
@@ -15,10 +17,20 @@ final class ProxyCredentialStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var cache: [String: ProxyCredentials] = [:]
+    /// The folders that go through another profile's proxy (ProxyOwner), each with that profile's.
+    private var owners: [String: String] = [:]
 
-    static func account(profilePath: String?, server: String) -> String {
-        (profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default") + " " + server
+    func setOwner(_ owner: String, ofFolder folder: String) {
+        lock.lock()
+        owners[folder] = owner
+        lock.unlock()
     }
+
+    private static func folder(_ profilePath: String?) -> String {
+        profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ProxyOwner.defaultFolder
+    }
+
+    private static func account(folder: String, server: String) -> String { folder + " " + server }
 
     /// What CraEngineRuntime.setProxyCredentialsHandler takes: made here, outside the main actor,
     /// because Chromium calls it from its IO thread.
@@ -29,10 +41,10 @@ final class ProxyCredentialStore: @unchecked Sendable {
     }
 
     func credentials(profilePath: String?, host: String, port: Int) -> ProxyCredentials? {
-        let key = Self.account(profilePath: profilePath, server: "\(host.lowercased()):\(port)")
+        let folder = Self.folder(profilePath)
         lock.lock()
         defer { lock.unlock() }
-        return cache[key]
+        return cache[Self.account(folder: owners[folder] ?? folder, server: "\(host.lowercased()):\(port)")]
     }
 
     func hasCredentials(profilePath: String?, server: ProxyServer) -> Bool {
@@ -41,11 +53,11 @@ final class ProxyCredentialStore: @unchecked Sendable {
 
     /// Nil removes them. `persist: false` keeps them in memory only (cra://debug in a test copy).
     func save(_ credentials: ProxyCredentials?, profilePath: String?, server: ProxyServer, persist: Bool = true) {
-        let account = Self.account(profilePath: profilePath, server: server.credentialKey)
+        let account = Self.account(folder: Self.folder(profilePath), server: server.credentialKey)
         lock.lock()
         cache[account] = credentials
         lock.unlock()
-        guard persist else { return }
+        guard persist, !Self.isScripted else { return }
         let match: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
                                     kSecAttrAccount as String: account]
         SecItemDelete(match as CFDictionary)
@@ -57,8 +69,21 @@ final class ProxyCredentialStore: @unchecked Sendable {
         if status != errSecSuccess { CraLog.note("proxy: Keychain refused the password (\(status))") }
     }
 
-    /// Every saved item, read into memory. Called once from main.swift before Chromium starts.
+    /// A scripted copy of Cra (scenarios) keeps out of the Keychain, where the passwords are the person's own.
+    private static let isScripted = ProcessInfo.processInfo.environment["CRA_COMMAND_FILE"] != nil
+
+    /// Every saved item, read into memory. Called once from main.swift before Chromium starts. A scripted copy has the one
+    /// its CRA_TEST_PROXY_SIGN_IN names: "<profile folder> http://<host>:<port> <user>:<password>".
     func loadAll() {
+        if Self.isScripted {
+            let parts = (ProcessInfo.processInfo.environment["CRA_TEST_PROXY_SIGN_IN"] ?? "").split(separator: " ").map(String.init)
+            guard parts.count == 3, case .server(let server, _) = ProxySetting.parse(parts[1]), let colon = parts[2].firstIndex(of: ":") else { return }
+            lock.lock()
+            cache[Self.account(folder: parts[0], server: server.credentialKey)] = ProxyCredentials(
+                user: String(parts[2][..<colon]), password: String(parts[2][parts[2].index(after: colon)...]))
+            lock.unlock()
+            return
+        }
         let list: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
                                    kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
         var result: CFTypeRef?
@@ -95,7 +120,7 @@ final class NetworkPrivacy {
     private(set) var states: [String: ExitIPState] = [:]
     /// The last "Exit IP changed from … to …" per profile, with when.
     private(set) var lastChange: [String: (text: String, at: Date)] = [:]
-    /// Bumped when a profile's proxy changes, so Settings reads it again.
+    /// Bumped when a profile's proxy, WebRTC policy or time zone changes, so Settings reads them again.
     private(set) var proxyGeneration = 0
 
     @PerceptionIgnored private weak var store: SidebarStore?
@@ -105,8 +130,14 @@ final class NetworkPrivacy {
     @PerceptionIgnored private var systemProxyTimer: ScheduledWork?
     @PerceptionIgnored private var failures: [String: Int] = [:]
     @PerceptionIgnored private var inFlight: Set<String> = []
-    /// Profiles whose proxy password Chromium has been given since their proxy last changed.
-    @PerceptionIgnored private var signedIn: Set<String> = []
+    /// Who else waits for a lookup under way (the privacy check).
+    @PerceptionIgnored private var waiting: [String: [(ExitIPInfo?) -> Void]] = [:]
+    /// The proxies of profiles Chromium hasn't loaded, from their files.
+    @PerceptionIgnored private var saved: [String: ProxySetting] = [:]
+    /// The paths of the folders that go with a profile (ProxyOwner), as Chromium came to load them.
+    @PerceptionIgnored private var followers: Set<String> = []
+    @PerceptionIgnored private let network = NWPathMonitor()
+    @PerceptionIgnored private var isOnline = true
     @PerceptionIgnored private var menuItem: ExitIPMenuItem?
     /// The profile of the space in front (nil is Default); set by AppDelegate.
     @PerceptionIgnored var frontProfile: () -> String? = { nil }
@@ -126,7 +157,37 @@ final class NetworkPrivacy {
             MainActor.assumeIsolated { NetworkPrivacy.shared.webRTCPolicy(proxyJSON: json) }
         }
         CraEngineRuntime.setProxyCredentialsHandler(ProxyCredentialStore.chromiumHandler())
+        CraEngineRuntime.setFollowedProxyResolver { path in
+            MainActor.assumeIsolated { NetworkPrivacy.shared.followedProxy(path: path) }
+        }
+        CraEngineRuntime.setProxySignInResolver { json, path in
+            MainActor.assumeIsolated {
+                guard case .server(let server) = ProxySetting(prefJSON: json) else { return false }
+                return ProxyCredentialStore.shared.hasCredentials(profilePath: path, server: server)
+            }
+        }
+        CraEngineRuntime.setProcessTimeZoneResolver {
+            MainActor.assumeIsolated { NetworkPrivacy.shared.processTimeZone() }
+        }
         for (key, info) in Self.cachedInfos() { states[key] = .known(info) }
+        // The first page loads before start(clock:).
+        applyTimeZones()
+        wireRoutes()
+    }
+
+    /// Whatever else draws a site's pages or asks a site for something goes the way the profile's Chromium pages go. Each has
+    /// a seam for it, and without a proxy of the profile's own goes as it always did.
+    private func wireRoutes() {
+        WebKitStores.proxyInUse = { NetworkPrivacy.shared.proxyInUse(profilePath: $0) }
+        WebKitStores.proxySignIn = { ProxyCredentialStore.shared.credentials(profilePath: $0, host: $1.host, port: $1.port) }
+        if CraMonterey.websiteDataStoresTakeProxies {
+            WebKitStores.makeProxied = { CraMonterey.websiteDataStore(withProxy: $0, cookieFile: $1) as! WKWebsiteDataStore }
+        }
+        PageEngines.webKitGoes = { WebKitStores.route(profilePath: $0, incognito: $1) != .chromiumOnly }
+        SiteIconLoader.route = { ProfileRoute.session($0, profilePath: $1) }
+        SearchSuggestions.route = { ProfileRoute.session($0, profilePath: $1) }
+        LinkSummaryImageFetch.route = { ProfileRoute.configuration($0, profilePath: $1) }
+        BrowserManager.browsingDataCleared = { NetworkPrivacy.shared.signInAgainAfterClearing() }
     }
 
     /// From AppDelegate's bootstrap: settings, macOS's proxy and the exit address, live.
@@ -134,7 +195,10 @@ final class NetworkPrivacy {
         guard !started, let store else { return }
         started = true
         self.clock = clock
-        observeChanges(of: { [store] in store.settings.webRTCAlwaysProxied }) { _ in CraEngineRuntime.refreshWebRTCPolicy() }
+        observeChanges(of: { [store] in store.settings.webRTCAlwaysProxied }) { [weak self] _ in
+            CraEngineRuntime.refreshWebRTCPolicy()
+            self?.proxyGeneration += 1
+        }
         observeChanges(of: { [store] in store.settings.exitIPInMenuBar }) { [weak self] on in self?.showMenuItem(on) }
         observeChanges(of: { [store] in [store.settings.exitIPInMenuBar, store.settings.matchTimeZoneToExitIP] }) { [weak self] _ in
             self?.restartChecks()
@@ -143,14 +207,19 @@ final class NetworkPrivacy {
         CraEngineRuntime.setProxyChangeHandler {
             MainActor.assumeIsolated {
                 NetworkPrivacy.shared.proxyGeneration += 1
-                NetworkPrivacy.shared.signedIn.removeAll()
-                NetworkPrivacy.shared.signInLoadedProfiles()
+                NetworkPrivacy.shared.identity = nil
+                WebKitBrowser.leaveOldRoutes()
                 NetworkPrivacy.shared.checkAll()
             }
         }
         // CFNetwork has no change notification: macOS's proxy is read every few seconds, which costs
         // a dictionary copy.
         systemProxyTimer = clock.every(3) { NetworkPrivacy.shared.pollSystemProxy() }
+        network.pathUpdateHandler = { path in
+            let online = path.status == .satisfied
+            MainActor.assumeIsolated { NetworkPrivacy.shared.networkChanged(online: online) }
+        }
+        network.start(queue: .main)
     }
 
     // MARK: WebRTC
@@ -160,13 +229,19 @@ final class NetworkPrivacy {
                                 alwaysProxied: store?.settings.webRTCAlwaysProxied ?? false)
     }
 
+    /// Whether pages in Safari's engine may make peer connections. WebKit's go around any proxy (WebKitBrowser), so not for a
+    /// profile with one of its own, nor with "Keep WebRTC behind the proxy" on. macOS's proxy alone leaves them as they were.
+    func allowsPeerConnectionsInWebKit(profilePath: String?) -> Bool {
+        WebRTCIPHandling.policy(proxy: proxyInUse(profilePath: profilePath), systemProxyOn: false,
+                                alwaysProxied: store?.settings.webRTCAlwaysProxied ?? false) != WebRTCIPHandling.proxiedOnly
+    }
+
     static func readSystemProxy() -> Bool {
         guard let settings = CFNetworkCopySystemProxySettings()?.takeRetainedValue() as? [String: Any] else { return false }
         return SystemProxy.isOn(settings)
     }
 
     private func pollSystemProxy() {
-        signInLoadedProfiles()
         let on = Self.readSystemProxy()
         guard on != systemProxyOn else { return }
         systemProxyOn = on
@@ -181,6 +256,42 @@ final class NetworkPrivacy {
     func proxy(profilePath: String?) -> ProxySetting {
         _ = proxyGeneration
         return ProxySetting(prefJSON: CraEngineRuntime.preference(ProxySetting.pref, forProfile: profilePath))
+    }
+
+    /// The folder of the profile whose proxy `profilePath`'s pages go through, nil when that is its own.
+    private func owner(of profilePath: String?) -> String? {
+        guard let profilePath, let store else { return nil }
+        return ProxyOwner.owner(ofFolder: URL(fileURLWithPath: profilePath).lastPathComponent, containers: store.tabContainers, profiles: store.profiles)
+    }
+
+    private static func path(ofFolder folder: String) -> String? {
+        folder == ProxyOwner.defaultFolder ? nil : AppPaths.chromiumCache.appendingPathComponent(folder, isDirectory: true).path
+    }
+
+    /// The proxy the profile's pages go through, also before Chromium has loaded it, when its Preferences file says.
+    func proxyInUse(profilePath: String?) -> ProxySetting {
+        let path: String? = owner(of: profilePath).map { Self.path(ofFolder: $0) } ?? profilePath
+        if CraEngineRuntime.loadState(ofProfile: path) == 2 { return proxy(profilePath: path) }
+        let key = Self.key(path)
+        if let known = saved[key] { return known }
+        let folder = path.map { URL(fileURLWithPath: $0) } ?? AppPaths.chromiumCache.appendingPathComponent(ProxyOwner.defaultFolder)
+        let setting = (try? Data(contentsOf: folder.appendingPathComponent("Preferences"))).map(ProxySetting.init(preferencesFile:)) ?? .system
+        saved[key] = setting
+        return setting
+    }
+
+    /// Whether the profile has a proxy of its own: then nothing asked for its pages may go by this Mac's own route.
+    func hasOwnProxy(profilePath: String?) -> Bool { proxyInUse(profilePath: profilePath).isProxied == true }
+
+    /// CraEngineRuntime.setFollowedProxyResolver: the owner's `proxy`, for a folder that goes with a profile. Its password and
+    /// time zone come along, in time for the folder's first page.
+    private func followedProxy(path: String) -> String? {
+        guard let owner = owner(of: path) else { return nil }
+        followers.insert(path)
+        ProxyCredentialStore.shared.setOwner(owner, ofFolder: URL(fileURLWithPath: path).lastPathComponent)
+        applyTimeZone(path: path)
+        let ownerPath = Self.path(ofFolder: owner)
+        return CraEngineRuntime.preference(ProxySetting.pref, forProfile: ownerPath) ?? proxyInUse(profilePath: ownerPath).prefJSON ?? #"{"mode":"system"}"#
     }
 
     /// Writes the profile's `proxy` pref, and the password for a server (nil credentials remove any).
@@ -211,29 +322,15 @@ final class NetworkPrivacy {
         }
     }
 
-    // MARK: Proxy sign-in
-
-    /// Chrome-style CEF gives a page's proxy challenge to Chrome's own sign-in prompt, not to Cra
-    /// (ChromeContentBrowserClientCef::CreateLoginDelegate). Chromium's proxy sign-in cache is the
-    /// profile's, though, so one request of Cra's own through the profile (the exit IP lookup, which
-    /// reaches GetAuthCredentials) signs every page in, and they never see the prompt. Done for each
-    /// loaded profile with a saved password, once per proxy change; pages restored at launch before
-    /// it answers may still ask.
-    func signInLoadedProfiles() {
-        for path in loadedProfiles where !signedIn.contains(Self.key(path)) { signIn(path) }
+    /// Cra started before the network was up (a login item): the profiles' sign-in had no proxy to go to.
+    private func networkChanged(online: Bool) {
+        if online, !isOnline { CraEngineRuntime.signInToProxies() }
+        isOnline = online
     }
 
-    private func signIn(_ path: String?) {
-        guard case .server(let server) = proxy(profilePath: path),
-              ProxyCredentialStore.shared.hasCredentials(profilePath: path, server: server),
-              let store, let url = ExitIPLookup.url(store.settings.exitIPLookupURL) else { return }
-        signedIn.insert(Self.key(path))
-        if checking { check(path); return }
-        CraEngineRuntime.fetchURL(url.absoluteString, headers: ["Accept": "application/json"], profilePath: path) { status, _, _, _ in
-            MainActor.assumeIsolated {
-                CraLog.note("proxy: signed in for \(path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default") (HTTP \(status))")
-            }
-        }
+    /// Chrome's Delete browsing data was pressed: it says neither what it does to the proxy's sign-in nor when it is done.
+    func signInAgainAfterClearing() {
+        for delay in [1.0, 5, 20] { clock.after(delay) { CraEngineRuntime.signInToProxies() } }
     }
 
     // MARK: Exit IP
@@ -252,6 +349,9 @@ final class NetworkPrivacy {
         checkAll()
     }
 
+    /// The tab containers and agents' clean profiles Chromium has loaded.
+    private var loadedFollowers: [String] { followers.filter { CraEngineRuntime.loadState(ofProfile: $0) == 2 } }
+
     /// Default and every profile Chromium has loaded.
     private var loadedProfiles: [String?] {
         guard let store else { return [nil] }
@@ -265,8 +365,14 @@ final class NetworkPrivacy {
     }
 
     func check(_ path: String?) {
+        if checking { lookUp(path) }
+    }
+
+    private func lookUp(_ path: String?, then: ((ExitIPInfo?) -> Void)? = nil) {
         let key = Self.key(path)
-        guard checking, !inFlight.contains(key), let store, let url = ExitIPLookup.url(store.settings.exitIPLookupURL) else { return }
+        guard let store, let url = ExitIPLookup.url(store.settings.exitIPLookupURL) else { then?(nil); return }
+        if let then { waiting[key, default: []].append(then) }
+        guard !inFlight.contains(key) else { return }
         inFlight.insert(key)
         if states[key] == nil { states[key] = .checking }
         menuItem?.update()
@@ -292,8 +398,9 @@ final class NetworkPrivacy {
         } else if case .failed = next {
             CraLog.note("exit ip \(name): failed (HTTP \(status))")
         }
-        applyTimeZone(path: path)
+        applyTimeZones()
         menuItem?.update()
+        waiting.removeValue(forKey: key)?.forEach { $0(info) }
     }
 
     func knownInfo(_ key: String) -> ExitIPInfo? {
@@ -304,6 +411,40 @@ final class NetworkPrivacy {
         }
     }
 
+    // MARK: Privacy check
+
+    /// Settings ▸ Privacy ▸ "Privacy check": whose pages were looked at, and what the lookup answered, nil when nothing did.
+    struct Identity: Equatable {
+        var profilePath: String?
+        var isRunning: Bool
+        var exit: ExitIPInfo?
+    }
+
+    private(set) var identity: Identity?
+
+    /// Its button: the front space's profile looks its address up once, whether or not Cra keeps an eye on it by itself.
+    func checkIdentity() {
+        guard identity?.isRunning != true else { return }
+        let path = frontProfile()
+        identity = Identity(profilePath: path, isRunning: true, exit: nil)
+        lookUp(path) { [weak self] info in self?.identity = Identity(profilePath: path, isRunning: false, exit: info) }
+    }
+
+    /// The last check's rows, the rest read as it is now, so what a row's button did shows at once.
+    var identityRows: [IdentityCheck.Row] {
+        guard let identity, !identity.isRunning else { return [] }
+        let path = identity.profilePath
+        let proxyJSON = CraEngineRuntime.preference(ProxySetting.pref, forProfile: path)
+        let policy = CraEngineRuntime.preference(WebRTCIPHandling.pref, forProfile: path)
+        let languages = CraEngineRuntime.preference(BrowserLanguages.pref, forProfile: path)
+        return IdentityCheck.rows(IdentityCheck.Facts(
+            exit: identity.exit, proxy: proxy(profilePath: path), systemProxyOn: systemProxyOn, bypassed: ProxySetting.bypassed(prefJSON: proxyJSON),
+            pageTimeZone: CraEngineRuntime.timeZoneOverride(forProfile: path) ?? TimeZone.current.identifier,
+            frameTimeZone: processTimeZone() ?? TimeZone.current.identifier,
+            languages: languages.map { BrowserLanguages.codes($0) } ?? [],
+            webRTCPolicy: policy?.trimmingCharacters(in: CharacterSet(charactersIn: "\"")), secureDNS: SecureDNSSetting.shared.inEffect))
+    }
+
     /// The front space's profile, for the menu bar.
     var frontState: ExitIPState { states[Self.key(frontProfile())] ?? .unknown }
 
@@ -312,33 +453,46 @@ final class NetworkPrivacy {
     private func applyTimeZones() {
         var paths = Set(loadedProfiles.map(Self.key))
         paths.formUnion(states.keys)
+        paths.formUnion(loadedFollowers)
         for key in paths { applyTimeZone(path: key.isEmpty ? nil : key) }
     }
 
+    /// The zone every one of Chromium's processes takes for the Mac's (ExitTimeZone.forEveryProcess).
+    private func processTimeZone() -> String? {
+        let paths: [String?] = loadedProfiles + loadedFollowers.map { $0 }
+        return ExitTimeZone.forEveryProcess(paths.map { CraEngineRuntime.timeZoneOverride(forProfile: $0) })
+    }
+
     private func applyTimeZone(path: String?) {
-        let zone = ExitTimeZone.override(enabled: store?.settings.matchTimeZoneToExitIP ?? false, info: knownInfo(Self.key(path)))
+        // A container's address is its profile's: they share the proxy.
+        let from: String? = owner(of: path).map { Self.path(ofFolder: $0) } ?? path
+        let zone = ExitTimeZone.override(enabled: store?.settings.matchTimeZoneToExitIP ?? false, info: knownInfo(Self.key(from)))
         if CraEngineRuntime.timeZoneOverride(forProfile: path) != zone {
             CraEngineRuntime.setTimeZoneOverride(zone, forProfile: path)
+            proxyGeneration += 1
             CraLog.note("time zone \(path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default"): \(zone ?? "the Mac's")")
         }
     }
 
     // MARK: Last known addresses
 
-    /// The last address of each profile, so the time zone is right for the pages restored at
-    /// launch, before the first check answers.
-    private static let cacheKey = "exitIPLastKnown"
+    /// The last address of each profile, so the time zone is right for the pages restored at launch, before the first check
+    /// answers. In the data folder, whose profiles they are: in the app's defaults, where builds up to 21 Nov 2026 had them,
+    /// a copy with a folder of its own overwrote the daily Cra's.
+    private static let lastKnown = JSONStore<[String: ExitIPInfo]>("exit-ip.json")
 
     private static func cachedInfos() -> [String: ExitIPInfo] {
-        guard let data = UserDefaults.standard.data(forKey: cacheKey) else { return [:] }
-        return (try? JSONDecoder().decode([String: ExitIPInfo].self, from: data)) ?? [:]
+        lastKnown.load {
+            guard AppPaths.supportDir == AppPaths.defaultSupportDir, let data = UserDefaults.standard.data(forKey: "exitIPLastKnown") else { return [:] }
+            return (try? JSONDecoder().decode([String: ExitIPInfo].self, from: data)) ?? [:]
+        }
     }
 
     private static func cache(_ info: ExitIPInfo, key: String) {
         var all = cachedInfos()
         guard all[key] != info else { return }
         all[key] = info
-        if let data = try? JSONEncoder().encode(all) { UserDefaults.standard.set(data, forKey: cacheKey) }
+        lastKnown.saveNow(all)
     }
 
     // MARK: Menu bar

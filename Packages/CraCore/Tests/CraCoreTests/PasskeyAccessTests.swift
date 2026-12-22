@@ -29,6 +29,13 @@ import Testing
         #expect(Access(hasEntitlement: true, deviceConfigured: true, authorization: .denied) == .denied)
     }
 
+    /// macOS 12 (docs/macos12.md): Settings sent people to another copy of Cra, which can't either there.
+    @Test func aSystemThatSharesNoneSaysSo() {
+        let access = Access(systemShares: false, hasEntitlement: false, deviceConfigured: nil, authorization: .notDetermined)
+        #expect(access == .needsNewerMacOS && access.action == nil && !access.isReady)
+        #expect(access.explanation.contains("13.5"))
+    }
+
     /// Before macOS 26.2 macOS can't say whether a passkey app is set up; the answer alone decides.
     @Test func olderMacOSGoesByTheAnswer() {
         #expect(Access(hasEntitlement: true, deviceConfigured: nil, authorization: .notDetermined) == .notAsked)
@@ -47,7 +54,7 @@ import Testing
     /// The row's description is one short line in every state (Victor, 18 Dec 2026: "make them all very short and
     /// precise"); the longest had run to three lines.
     @Test func everyExplanationIsOneShortLine() {
-        for access in [Access.needsEntitlement, .notSetUp, .notAsked, .allowed, .denied] {
+        for access in [Access.needsNewerMacOS, .needsEntitlement, .notSetUp, .notAsked, .allowed, .denied] {
             #expect(access.explanation.count <= 75, "\(access): \(access.explanation)")
             #expect(!access.explanation.isEmpty)
         }

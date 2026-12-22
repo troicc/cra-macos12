@@ -1,0 +1,10 @@
+# Web push on a stock CEF (docs/macos12.md): CEF leaves Google's push service out, and PushManager.subscribe() never answered,
+# so a site's "turn on notifications" hung (upstream: scripts/cef-patches/gcm-enabled.patch). Sites are told there is none;
+# notifications while the page is open are still there.
+requires engine cef the engine has web push
+budget rss=600
+cra://open?url=${PAGE}
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'push '+('PushManager' in window)+', notifications '+('Notification' in window)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"push false, notifications true"

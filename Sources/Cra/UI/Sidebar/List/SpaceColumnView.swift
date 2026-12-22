@@ -1295,7 +1295,7 @@ final class FavoritesGridView: NSView {
                         // when this space is paged out of view.
                         SiteIconLoader.shared.want(.init(
                             url: tab.url, iconKey: key, visible: store.showsSpace(spaceID, in: self, window: ui.windowID),
-                            incognito: store.isIncognito(space: spaceID)), into: favicons)
+                            incognito: store.isIncognito(space: spaceID), profilePath: store.profilePath(item: p.id)), into: favicons)
                     }
                     return FavoriteTileModel.Cell(id: p.id, title: p.displayTitle, icon: icon,
                                                   glyphDark: icon == nil ? nil : favicons.glyphIsDark(forKey: key),

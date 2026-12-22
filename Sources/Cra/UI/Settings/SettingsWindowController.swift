@@ -9,6 +9,8 @@ struct SettingsActions {
     var openURL: (String) -> Void = { _ in }
     /// A page in a space on that profile (nil is Default), e.g. its chrome://settings/languages.
     var openProfilePage: (String, UUID?) -> Void = { _, _ in }
+    /// Another page of Settings itself.
+    var openSettings: (SettingsPlace) -> Void = { _ in }
     /// Extensions ▸ Install from .crx File…: the package to Chrome's installer through chrome://extensions; a message
     /// back for a file that isn't a current package (#1065).
     var installCrx: (URL) -> String? = { _ in nil }
@@ -177,7 +179,8 @@ final class SettingsWindowController: NSWindowController {
                                     styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
         nav.gateState = { [weak store] in
-            SettingsGate.State(settings: store?.settings ?? AppSettings(), localAgents: MCPServer.shared.enabled)
+            SettingsGate.State(settings: store?.settings ?? AppSettings(), localAgents: MCPServer.shared.enabled,
+                               ownEngine: EngineFramework.isChromiumEngine)
         }
         window.title = SettingsTab.first.title(fullName: store.memberFullName)
         window.titleVisibility = .hidden
@@ -312,7 +315,7 @@ struct SettingsRoot: View {
         case .appIcon: IconPane()
         case .commandBar: DesignCommandBarPage()
         case .previews: PreviewsPage()
-        case .behavior: BehaviorPage()
+        case .behavior: BehaviorPage(actions: actions)
         case .newTabs: NewTabsPage()
         case .views: LinksPane()
         case .containers: ContainersPage(actions: actions)
@@ -501,7 +504,8 @@ private struct SettingsSearchField: View {
 }
 
 extension SettingsNavigation {
-    private static let entriesWithoutMonochromeTint = SettingsIndex.entries.filter {
+    private static let entries = SettingsIndex.entries.filter(EngineFramework.offers.shows)
+    private static let entriesWithoutMonochromeTint = entries.filter {
         $0.page != .sidebar || $0.title != "Monochrome tint on glass"
     }
     /// Clear glass has no opacity, active-only or monochrome tweaks of its own: they are Tinted's.
@@ -512,7 +516,7 @@ extension SettingsNavigation {
         let glassEnabled = store.settings.liquidGlassSidebarControls && SidebarControlGlass.isSupported
         guard glassEnabled else { return SettingsSearch.results(for: query, in: Self.entriesWithoutTintedTweaks) }
         if store.settings.glassStyle == .clear { return SettingsSearch.results(for: query, in: Self.entriesWithoutTintedTweaks) }
-        return SettingsSearch.results(for: query, in: store.settings.sidebarGlassActiveOnly ? SettingsIndex.entries : Self.entriesWithoutMonochromeTint)
+        return SettingsSearch.results(for: query, in: store.settings.sidebarGlassActiveOnly ? Self.entries : Self.entriesWithoutMonochromeTint)
     }
     var selectedResult: SettingsEntry? {
         let r = results

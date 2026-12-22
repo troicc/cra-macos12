@@ -102,7 +102,11 @@ final class ExtensionsMenu: NSObject, NSMenuDelegate, NSMenuItemValidation {
                 menu.addItem(Self.siteAccessItem(access, extension: id, page: page, open: open))
                 menu.addItem(.separator())
             case .remove:
-                menu.addItem(BlockMenuItem(title: row.title) { Self.confirmRemove(e, profile: profile) })
+                // On stock CEF only Chrome's own page for it takes out one from the store, as Settings' Remove… does.
+                let onItsPage = e.managedByChrome && !EngineFramework.offers.extensionRemoval
+                menu.addItem(BlockMenuItem(title: row.title) {
+                    if onItsPage { open(ExtensionActionMenu.managePage(id: id)) } else { Self.confirmRemove(e, profile: profile) }
+                })
             case .options:
                 if let path = e.optionsPath { menu.addItem(BlockMenuItem(title: row.title) { open(ExtensionActionMenu.optionsPage(id: id, path: path)) }) }
             case .unpin:

@@ -591,7 +591,7 @@ extension MainWindowController {
                                                           pages: pages),
               !(window.isKeyWindow && tabID == browsers.visibleTabID),
               let rt = browsers.runtime(for: tabID),
-              rt.browser.isMember(of: CraBrowser.self), rt.browser.pageInputView.window === window else { return }
+              rt.browser.isChromiumPage, rt.browser.pageInputView.window === window else { return }
         window.makeKey()
         if let render = EmbeddedPages.renderView(in: rt.browser.pageInputView) { window.makeFirstResponder(render) }
         if let host = rt.hostWindow { ChromiumPageFocus.focus(host) } else { rt.browser.setFocused(true) }

@@ -68,3 +68,46 @@ The macOS 12 build's own `cra://debug?` readouts are in `AppDelegate+DebugURLMon
 ## What this engine lacks
 
 None of upstream's engine patches are in a stock CEF. What Cra does about each is in the table below.
+
+The app's side is `Sources/Cra/Services/CEF`: `StockPage`, the page class that answers upstream's `Cra.*` calls where a page can be
+asked from outside, and `StockFeatures`. `EngineOffers` (CraCore) says which commands and Settings rows only the other engine can
+serve: they aren't shown.
+
+| Upstream's engine | Without it | Here |
+|---|---|---|
+| **Tabs and pages** | | |
+| History kept over a relaunch (`freezing-vote`) | CEF takes no saved Back and Forward list, so a tab came back with its page alone. | The page opens as before and the rest of its list waits beside it (`KeptHistory`): Back, Forward, the swipe and the history menu go on into it, and the page is scrolled to where it was. `history.length` starts at 1 again, a page's own `history.back()` ends at the page it opened with, and text in forms is gone. |
+| Sleeping in place (`freezing-vote`) | Chromium can't put a tab to sleep and keep it. | The tab closes its page and loads it again when shown, with its list and scroll position. Sites that may notify and calls keep their tab awake. |
+| Cra's freezing vote, open connections (`freezing-vote`, `page-live-connections`) | Chromium freezes hidden pages by itself after the five used last, also one with an open WebSocket. | Nothing: such a page runs for five seconds a minute until it is shown. |
+| Which tab makes sound (`audible-state`) | No speaker, no sidebar player, no video following you out of its tab, and a playing tab could be put to sleep. | Cra listens to each page's players through DevTools (`PageSound`). Web Audio without a player and players embedded from another site aren't heard. The sidebar player has no Next and Previous. |
+| Camera and microphone in use, Meet's own call window (`auto-pip-tab-hidden`) | Never said. | Nothing. Leaving a call's tab moves its video, if it plays with sound, into Picture in Picture. |
+| Pop-ups held back (`blocked-popups`) | Chrome's blocker listed them where nobody sees it. | The bridge holds them back by Chrome's rule and hands Cra the list. |
+| A page or an extension bringing its tab forward (`page-activate`, `extension-tab-activate`) | A notification's click brought up an empty window and left the tab behind. | The tab comes forward. An extension that only marks a tab as active (`chrome.tabs.update`) still moves nothing. |
+| The page's menu (`context-menu-embedded-view`) | It didn't open. | `CraLendHostWindow`. |
+| Whole pages translated (`translate-ui`) | No translation, and none of macOS 12's own for an app to use. | The button and its settings aren't shown. Selected text has macOS's Translate in the page's menu. |
+| Web push (`gcm-enabled`) | Turning notifications on hung: CEF leaves Google's push service out, and the call never came back. | Sites are told there is no push. They notify while their page is open. |
+| The window a page sees (upstream's later `cra-page-window-bounds`) | `outerWidth - innerWidth` was the sidebar's width, which Discord and others take for open DevTools: every other tab signed out. | A page is told of its own column (`CraColumnWindow`). |
+| "Sign in with" by FedCM (`cra-fedcm-dialog`) | Its dialog hangs on a window an embedded page doesn't have: a crash. | FedCM is off; sites open their sign-in window. |
+| Speech recognition (`speech-on-device`) | Ends with a network error. | Nothing. |
+| Spare pages (`spare-pages`) | An extension that lists tabs sees one empty tab too many for each profile. | Nothing. |
+| **Extensions** | | |
+| The popup's page (`extension-popup-browser-info`, `extension-popup-no-popout-wait`) | It opened 2.3 s after the click: its page waits two seconds for an answer CEF has for its own pages only. | The wait is 200 ms: two instructions of the pinned framework, changed as the app is put together (`scripts/macos12/cef-popup-wait.py`, which stops the build on a framework it doesn't know). |
+| Side panels (`extension-side-panels`) | The button did nothing: Chrome's panel opened in a window nobody sees. | The button opens Cra's panel. To its extension the panel is a tab, so one that asks for the page beside it gets itself; and a panel the extension opens by itself doesn't show. |
+| A button of an extension that is off (`extension-trigger-action-null-checks`) | Chromium crashed, and Cra with it. | Cra looks at Chromium's own settings right before every click. |
+| Manifest V2 (`extensions-manifest-v2`) | Chromium 150 refuses it. | uBlock Origin and the extensions in Cra's own folder are on Chromium's list of exceptions (`ManifestV2Exceptions`). Another old package doesn't install. |
+| After an install (`extension-install-ui-null-tab`) | Cra crashed: Chrome comes back to the window it opens to say "added", which the bridge had closed. And CEF took the store's package for one of the user's downloads. | The window stays, unseen, until Chrome is done with it. The package is left to Chrome's installer. |
+| Turning one on and off | Only on chrome://extensions. | Cra asks that page, out of sight. Remove in the button's menu opens it. |
+| One extension for several profiles, copies for some profiles (`extension-profiles`) | Needs Chrome's policy. | Sharing isn't offered, and a copy imported from Arc or Dia runs in every profile. |
+| A tab an extension opens (`extension-tabs-create`) | Chrome opened a window for it. | Cra opens the page as a tab and closes that window: the extension's own handle on the tab is dead. |
+| Windows (`extensions-normal-windows`) | To an extension each tab is a pop-up window of its own: no tab groups, no `chrome.action.openPopup`. | Nothing. |
+| Icons and badges that change (`extensions-action-updates`), rows of their own in the button's menu | Never said. | The button keeps the icon and name of its manifest. |
+| Downloads an extension starts (`downloads-without-cef-browser`) | CEF cancels them. | Nothing. |
+| Requests that say who asks (`cors-origin-header`) | An extension's own request can arrive without the extension's name, and a server that checks it says no. | Nothing. |
+| A copy that reloads itself (`extension-reload-location`) | It came back turned off. | Developer mode is on in chrome://extensions while Cra loads extensions of its own; then it stays on. |
+| **Safety and Chrome's own** | | |
+| Passkeys (`webauthn-keychain-access-group`) | Touch ID passkeys need a signature this build doesn't have, and macOS 12 gives browsers none of its own. | Settings says so. |
+| Safe Browsing (`safe-browsing-update-interval`) | The lists need a key from Google. | Nothing: there is no warning before a dangerous site. |
+| The Keychain item (`keychain-service-name`) | Cookies and passwords are locked with "Chromium Safe Storage", which other browsers made from Chromium share. | Nothing: they are encrypted all the same. |
+| Fingerprinting protection (`fingerprinting-protection`) | The switch has no engine behind it. | It isn't shown: sites read this Mac as it is. |
+| Sites installed as apps, sites that open links | Chrome's own, out of CEF's reach. | Install Page as App… and its settings aren't shown. Websites… opens Chrome's list. |
+| chrome://settings ▸ On startup (`settings-no-on-startup`) | The page is there and does nothing. | Nothing: Cra restores its own tabs. |

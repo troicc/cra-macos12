@@ -133,6 +133,8 @@ MainActor.assumeIsolated {
         } catch { CraLog.note("network filter setup failed: " + error.localizedDescription) }
     }
     CraEngineRuntime.setExtensionPaths(paths, profiles: scopes)
+    // Stock CEF starts Chromium below, in initialize: the features set after it are the other engine's.
+    if !EngineFramework.isChromiumEngine { CraEngineRuntime.setEnabledFeatures(StockFeatures.atStart(extensions: paths)) }
     if let p = extensions.profiles { CraLog.note("extension profiles: \(p)") }
 
     // Chromium's language follows macOS as in Chrome and Arc: it picks the voice for speech

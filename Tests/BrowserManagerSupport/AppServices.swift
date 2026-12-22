@@ -395,6 +395,8 @@ final class DocumentPictureInPictureSpring {
 /// is what PageEngines and BrowserManager decide on.
 final class WebKitBrowser: CraBrowser {
     var isContentFullscreen = false
+    /// Its profile's proxy changed since it opened.
+    var isOffRoute = false
     var serviceName = ""
     var savedInteractionState: Data?
     /// Where a page that moved here for a protected video seeks to (the real page's user script).
@@ -410,6 +412,11 @@ final class WebKitBrowser: CraBrowser {
     func leavePictureInPicture() { leftPictureInPicture += 1 }
     /// The island player's artwork (#2045): the real page fetches it without cookies; here there is nothing to fetch.
     func fetchArtwork(_ url: URL) async -> Data? { nil }
+}
+/// The page on stock CEF (Sources/Cra/Services/CEF/StockPage.swift), which PageEngines and SparePages make on macOS 12.
+final class StockPage: CraBrowser {
+    func keep(_ history: [String: Any]?) {}
+    func keepHistory(of source: CraBrowser) {}
 }
 /// WebKit's stores (Sources/Cra/Services/WebKit/WebKitStores.swift): here only what was copied in.
 @MainActor

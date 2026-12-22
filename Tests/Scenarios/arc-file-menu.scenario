@@ -9,7 +9,7 @@ cra://open?url=${PAGE}
 expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
 wait 1
 cra://debug?menuRows=File
-expect-log menu rows File: New Tab…\|New Window\|Blank Window\|New Incognito Window\|New Little Window\|Restore Last Closed Tab\|──\|Open Command Bar\|──\|New Profile\|New Easel\|──\|Close Window\|Close Tab\|──\|Share…\|Capture…\|Capture Full Page\|Capture in Portrait Mode\|Save Page As\|Install Page as App…\|Print$
+expect-log menu rows File: New Tab…\|New Window\|Blank Window\|New Incognito Window\|New Little Window\|Restore Last Closed Tab\|──\|Open Command Bar\|──\|New Profile\|New Easel\|──\|Close Window\|Close Tab\|──\|Share…\|Capture…\|Capture Full Page\|Capture in Portrait Mode\|Save Page As\|(Install Page as App…\|)?Print$
 cra://action/closeTab
 wait 1
 cra://debug?menuRows=File&label=no-tab

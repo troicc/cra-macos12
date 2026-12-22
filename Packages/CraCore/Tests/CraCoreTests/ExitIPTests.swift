@@ -81,6 +81,18 @@ struct ExitIPTests {
         #expect(ExitTimeZone.override(enabled: true, info: nil) == nil)
     }
 
+    /// Frames from other sites and service workers run in processes a page's override doesn't reach: Chromium takes the exit's
+    /// zone for the Mac's in all of them, when every loaded profile wants the same one.
+    @Test func givesEveryProcessTheExitTimeZone() {
+        #expect(ExitTimeZone.forEveryProcess(["Asia/Tokyo"]) == "Asia/Tokyo")
+        #expect(ExitTimeZone.forEveryProcess(["Asia/Tokyo", "Asia/Tokyo"]) == "Asia/Tokyo")
+        #expect(ExitTimeZone.forEveryProcess(["Asia/Tokyo", nil]) == nil)
+        #expect(ExitTimeZone.forEveryProcess([nil, "Asia/Tokyo"]) == nil)
+        #expect(ExitTimeZone.forEveryProcess(["Asia/Tokyo", "Europe/Berlin"]) == nil)
+        #expect(ExitTimeZone.forEveryProcess([nil]) == nil)
+        #expect(ExitTimeZone.forEveryProcess([]) == nil)
+    }
+
     @Test func newSettingsAreNamedInUsageStatsLists() {
         for key in ["webRTCAlwaysProxied", "exitIPInMenuBar", "matchTimeZoneToExitIP"] { #expect(UsageStats.reportedSettings.contains(key)) }
         #expect(UsageStats.unreportedSettings.contains("exitIPLookupURL"))

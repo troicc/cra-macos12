@@ -67,6 +67,7 @@ static bool g_useMockKeychain = false;
 /// Resolved by Swift from the chosen profile, including environment-free dev launches.
 // Extensions/ folders for --load-extension and the profiles each loads in (+setExtensionPaths:profiles:).
 static NSArray<NSString*>* g_extensionPaths = nil;
+static NSArray<NSString*>* g_enabledFeatures = nil;
 static NSString* g_extensionProfiles = nil;
 static BOOL g_chromeHosting = NO;
 static NSMutableArray<CraBrowser*>* g_pendingCreation = nil;
@@ -170,6 +171,40 @@ static NSArray<NSString*>* g_documentStartParams = nil;
 /// +setTimeZoneOverride:forProfile:, by profile path ("" is Default).
 static NSMutableDictionary<NSString*, NSString*>* g_timeZoneOverrides = nil;
 static NSString* TimeZoneOverrideKey(NSString* profilePath) { return profilePath.length ? profilePath : @""; }
+/// The zone Chromium is to take for the Mac's (CraCore's ExitTimeZone.forEveryProcess), nil for the Mac's own.
+static NSString* (^g_processTimeZone)(void) = nil;
+/// Whether a page has loaded: from then on Chromium listens (its TimeZoneMonitor is made for the first renderer).
+static BOOL g_timeZoneHeard = NO;
+
+/// A page's time zone override (-applyTimeZoneOverride) covers its own frames and their workers. A frame of another site and
+/// a service worker run in processes of their own, where scripts read the Mac's zone. Chromium tells every process that
+/// zone, as it starts and whenever macOS says it changed, and looks at TZ first to find it (ICU, TimeZoneMonitorMac): so
+/// it is told of a change with TZ set, for as long as it looks. Cra's own clock and other programs never see that TZ.
+static void TellTimeZone() {
+    static NSString* told = nil;
+    static BOOL telling = NO;
+    NSString* zone = g_processTimeZone && !g_quitting ? g_processTimeZone() : nil;
+    if (!g_timeZoneHeard || told == zone || [told isEqualToString:zone]) return;
+    told = [zone copy];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // The Mac's own zone changed (it travels): Chromium has just heard that one.
+        [NSNotificationCenter.defaultCenter addObserverForName:NSSystemTimeZoneDidChangeNotification object:nil queue:nil
+                                                    usingBlock:^(NSNotification*) {
+            if (telling) return;
+            told = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{ TellTimeZone(); });
+        }];
+    });
+    telling = YES;
+    if (zone) setenv("TZ", zone.UTF8String, 1);
+    [NSNotificationCenter.defaultCenter postNotificationName:NSSystemTimeZoneDidChangeNotification object:nil];
+    if (zone) {
+        unsetenv("TZ");
+        tzset();   // the C library looked as well
+    }
+    telling = NO;
+}
 
 /// Removes separators a removed item left at either end or next to another one. Hidden items
 /// don't count: Chrome's model keeps some it doesn't show.
@@ -508,6 +543,8 @@ static CraClient* AsCraClient(CefClient* c) {
 - (CefRefPtr<CefBrowser>)cefBrowser;
 - (CefRefPtr<CefClient>)cefClient;
 - (void)createNow;
+/// The profile's proxy has its password: a page that waited for that is made, or a spare taken meanwhile loads.
+- (void)proxySignInEnded;
 - (CefRefPtr<CefRequestContext>)requestContext;
 - (void)hostWindowCreated:(NSWindow*)window;
 - (void)hostPopupBrowserView:(CefRefPtr<CefBrowserView>)view;
@@ -658,10 +695,11 @@ public:
         HideStrayWindow(window);
         NSString* url = NSStringFromCef(request->GetURL());
         if (url.length == 0 || [url isEqualToString:@"about:blank"]) return false;
-        // Chrome's own empty tab (the window it opens to show "extension added" after a
-        // Web Store install): nobody asked for it, so it is closed, not turned into a tab.
+        // Chrome's own empty tab (the window it opens to show "extension added" after an install): nobody asked for it, so it
+        // is closed, not turned into a tab. Not at once: Chrome comes back to that window as soon as the extension runs, and
+        // crashed, Cra with it, when it was gone (upstream: cef-patches/extension-install-ui-null-tab.patch).
         if ([url hasPrefix:@"chrome://newtab"] || [url hasPrefix:@"chrome://new-tab-page"]) {
-            browser->GetHost()->CloseBrowser(true);
+            CloseAfterInstall(browser, window, 500);
             return true;
         }
         // The profile whose extension asked: its pages belong in a space on that profile (#107).
@@ -673,6 +711,21 @@ public:
     }
 
 private:
+    /// Closes the window half a second after Chrome's "added" bubble has come on it, which isn't shown either, or after ten
+    /// seconds without one.
+    static void CloseAfterInstall(CefRefPtr<CefBrowser> browser, __weak NSWindow* window, int looks) {
+        BOOL came = NO;
+        for (NSWindow* bubble in window.childWindows) {
+            bubble.alphaValue = 0;
+            bubble.ignoresMouseEvents = YES;
+            came = YES;
+        }
+        if (looks == 0) { browser->GetHost()->CloseBrowser(true); return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            CloseAfterInstall(browser, window, came && looks > 25 ? 25 : looks - 1);
+        });
+    }
+
     std::map<int, CefRefPtr<CefBrowser>> windows_;
     IMPLEMENT_REFCOUNTING(StrayBrowserClient);
 };
@@ -840,22 +893,6 @@ static void ApplyWebsiteAppearance(CefRefPtr<CefRequestContext> context) {
     if (context->GetChromeColorSchemeMode() != mode) context->SetChromeColorScheme(mode, 0);
 }
 
-static bool g_fingerprintingProtection = false;
-/// Cra's own pref, registered on every profile below and read by Cra's Chromium
-/// (fingerprinting-protection.patch): pages get a seed for the profile and launch, and Blink
-/// noises canvas, WebGL and offline audio readback with it. Chrome pushes a change to open pages.
-static const char kFingerprintingProtection[] = "cra.fingerprinting_protection";
-
-static void ApplyFingerprintingProtection(CefRefPtr<CefRequestContext> context) {
-    if (!context) return;
-    CefRefPtr<CefValue> value = CefValue::Create();
-    value->SetBool(g_fingerprintingProtection);
-    CefString error;
-    if (!context->SetPreference(kFingerprintingProtection, value, error)) {
-        NSLog(@"CraCEF: %s: %s", kFingerprintingProtection, error.ToString().c_str());
-    }
-}
-
 /// Every loaded profile's WebRTC policy decided again: a profile's proxy, macOS's proxy or
 /// Privacy ▸ "Keep WebRTC behind the proxy" changed.
 static void RefreshWebRTCPolicyEverywhere() {
@@ -870,17 +907,46 @@ static void RefreshWebRTCPolicyEverywhere() {
 static void (^g_proxyChangeHandler)(void) = nil;
 static bool g_proxyChangePending = false;
 
+/// Signs a loaded profile in to its proxy when a password is saved for it. `holdsPages`: its new pages wait for that.
+static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, NSString* profilePath, bool holdsPages = true);
+static void SignInToProxiesEverywhere(bool holdsPages);
+static NSString* const kIncognitoKey = @"incognito";
+
+/// The `proxy` a folder takes over from the profile it belongs to, as JSON (CraCore's ProxyOwner: a tab container, an
+/// agent's clean profile), nil for a profile, which has its own.
+static NSString* (^g_followedProxy)(NSString* path) = nil;
+
+/// As such a folder loads, before its WebRTC policy and its first page, and whenever a proxy changes.
+static void FollowProxy(NSString* path, CefRefPtr<CefRequestContext> context) {
+    NSString* json = g_followedProxy ? g_followedProxy(path) : nil;
+    CefRefPtr<CefValue> wanted = json ? CefParseJSON(CefStringFromNS(json), JSON_PARSER_RFC) : nullptr;
+    if (!wanted) return;
+    CefRefPtr<CefValue> now = context->GetPreference("proxy");
+    if (now && now->IsEqual(wanted)) return;
+    CefString error;
+    if (!context->SetPreference("proxy", wanted, error)) NSLog(@"CraCEF: proxy of %@: %s", path.lastPathComponent, error.ToString().c_str());
+}
+static void FollowProxiesEverywhere() {
+    for (auto& [path, context] : g_profileContexts) {
+        NSString* folder = @(path.c_str());
+        if ([g_readyProfiles containsObject:folder]) FollowProxy(folder, context);
+    }
+}
+
 /// A profile's `proxy` changed (Settings ▸ Profiles, chrome.proxy, an extension turned on or
 /// off): WebRTC follows before anything else runs, then Cra hears of it (the exit IP check).
 class ProxyPrefObserver : public CefPreferenceObserver {
 public:
     void OnPreferenceChanged(const CefString& name) override {
         RefreshWebRTCPolicyEverywhere();
-        if (!g_proxyChangeHandler || g_proxyChangePending || g_quitting) return;
+        if (g_proxyChangePending || g_quitting) return;
         g_proxyChangePending = true;
         dispatch_async(dispatch_get_main_queue(), ^{
             g_proxyChangePending = false;
-            if (g_proxyChangeHandler && !g_quitting) g_proxyChangeHandler();
+            if (g_quitting) return;
+            FollowProxiesEverywhere();
+            SignInToProxiesEverywhere(true);
+            if (g_proxyChangeHandler) g_proxyChangeHandler();
         });
     }
 private:
@@ -894,13 +960,25 @@ static void ObserveProxy(CefRefPtr<CefRequestContext> context) {
     if (CefRefPtr<CefRegistration> r = context->AddPreferenceObserver("proxy", observer)) g_proxyObservers.push_back(r);
 }
 
+/// An extension Cra loads from its own folder that reloads itself (chrome.runtime.reload(), as some do when they lock) comes
+/// back as one loaded by hand, and Chromium turns those off unless developer mode is on (upstream's engine keeps it what it
+/// was: cef-patches/extension-reload-location.patch).
+static void KeepOwnExtensionsOn(CefRefPtr<CefRequestContext> context) {
+    if (!g_extensionPaths.count) return;
+    CefRefPtr<CefValue> on = CefValue::Create();
+    on->SetBool(true);
+    CefString error;
+    if (!context->SetPreference("extensions.ui.developer_mode", on, error))
+        NSLog(@"CraCEF: extensions.ui.developer_mode: %s", error.ToString().c_str());
+}
+
 static void ApplyProfilePreferences(CefRefPtr<CefRequestContext> context) {
+    KeepOwnExtensionsOn(context);
     ApplyWebsiteAppearance(context);
     ApplyWebRTCPolicy(context);
     ObserveProxy(context);
     HideDownloadBubble(context);
     ApplyHttpsOnly(context);
-    ApplyFingerprintingProtection(context);
 }
 
 static const char kNotificationBlocksCleared[] = "cra.notification_blocks_cleared";
@@ -1011,12 +1089,14 @@ class ProfileContextHandler : public CefRequestContextHandler {
 public:
     explicit ProfileContextHandler(NSString* path = nil) : path_([path copy]) {}
     void OnRequestContextInitialized(CefRefPtr<CefRequestContext> context) override {
+        if (path_) FollowProxy(path_, context);
         ApplyProfilePreferences(context);
         if (!path_) { g_incognitoReady = true; return; }
         ClearSilentNotificationBlocks(context);
         ObserveExtensionSettings(context);
         if (!g_readyProfiles) g_readyProfiles = [NSMutableSet set];
         [g_readyProfiles addObject:path_];
+        SignInToProxy(path_, context, path_);
         if (auto loaded = g_profileLoadedHandler) {
             NSString* path = path_;
             dispatch_async(dispatch_get_main_queue(), ^{ if (!g_quitting) loaded(path); });
@@ -1073,7 +1153,6 @@ public:
         CefRefPtr<CefValue> no = CefValue::Create();
         no->SetBool(false);
         registrar->AddPreference(kNotificationBlocksCleared, no);
-        registrar->AddPreference(kFingerprintingProtection, no);
     }
 
     CefRefPtr<CefClient> GetDefaultClient() override {
@@ -1110,6 +1189,7 @@ public:
             }
         }
         command_line->AppendSwitchWithValue("autoplay-policy", "document-user-activation-required");
+        command_line->AppendSwitch("disable-popup-blocking");  // CraClient::HoldsBackPopup blocks them
         // WebRTC hides this Mac's local IP behind a random .local name announced over
         // mDNS, and macOS asks for Local Network access the first time any page (an
         // ad script will do) opens a peer connection. Cra offers no local address at
@@ -1178,7 +1258,8 @@ public:
             // after 5 minutes, as Chrome does for background tabs (Cra's are never detached from
             // their window, which is how Chrome gets there). Cra's page windows then let go of
             // it (MainWindowController.releaseHiddenFrames, #195).
-            + "HideDelegatedFrameHostMac");
+            + "HideDelegatedFrameHostMac"
+            + (g_enabledFeatures.count ? "," + CefStringFromNS([g_enabledFeatures componentsJoinedByString:@","]).ToString() : ""));
         // Kerberos/NTLM single sign-on (ADFS /adfs/ls/wia and the like). Chromium only sends
         // the OS ticket to allowlisted hosts, and IT sets that list as a Chrome or Edge policy,
         // which CEF never reads. Without it those logins fail with ERR_INVALID_AUTH_CREDENTIALS.
@@ -1197,9 +1278,11 @@ public:
     // navigator.webdriver ("automation controlled"). Google sign-in then refuses
     // with "This browser or app may not be secure". The copy happens after this
     // hook, so removing the switch here does nothing; switch the feature off.
+    // PushMessaging: CEF leaves out Google's push service, and PushManager.subscribe() never answered: a site's "turn on
+    // notifications" hung. Without PushManager a site knows there is no push. Its notifications while it is open still come.
     void OnBeforeChildProcessLaunch(CefRefPtr<CefCommandLine> command_line) override {
         if (command_line->GetSwitchValue("type") == "renderer") {
-            command_line->AppendSwitchWithValue("disable-blink-features", "AutomationControlled");
+            command_line->AppendSwitchWithValue("disable-blink-features", "AutomationControlled,PushMessaging");
         }
     }
 
@@ -1228,6 +1311,7 @@ public:
         ClearSilentNotificationBlocks(CefRequestContext::GetGlobalContext());
         ObserveExtensionSettings(CefRequestContext::GetGlobalContext());
         ObserveSecureDNS();
+        SignInToProxy(@"", CefRequestContext::GetGlobalContext(), nil);
         g_contextInitialized = true;
         NotifySecureDNS();
         NSArray<CraBrowser*>* pending = [g_pendingCreation copy];
@@ -1290,28 +1374,114 @@ private:
 /// IO thread or the UI thread with the profile (nil is Default), the proxy's host and port.
 static NSArray<NSString*>* (^g_proxyCredentialsHandler)(NSString*, NSString*, NSInteger) = nil;
 
-/// A proxy that turns the saved password away asks again at once. After three asks in ten
-/// seconds Cra stops answering, and Chrome's own sign-in dialog asks the person instead.
+/// Hands the saved user name and password over. A proxy that turns them away asks the same request again: a request is
+/// answered once (FetchClient, SignInClient), and after that Chrome's own dialog asks the person.
 static bool AnswerProxySignIn(NSString* profilePath, const CefString& host, int port, CefRefPtr<CefAuthCallback> callback) {
     NSArray<NSString*>* (^handler)(NSString*, NSString*, NSInteger) = g_proxyCredentialsHandler;
-    if (!handler) return false;
-    NSString* h = NSStringFromCef(host);
-    NSString* key = [NSString stringWithFormat:@"%@|%@:%d", profilePath ?: @"", h, port];
-    static NSMutableDictionary<NSString*, NSMutableArray<NSDate*>*>* asks = [NSMutableDictionary dictionary];
-    @synchronized (asks) {
-        NSMutableArray<NSDate*>* times = asks[key];
-        if (!times) {
-            times = [NSMutableArray array];
-            asks[key] = times;
-        }
-        while (times.count && -times.firstObject.timeIntervalSinceNow >= 10) [times removeObjectAtIndex:0];
-        if (times.count >= 3) return false;
-        [times addObject:[NSDate date]];
-    }
-    NSArray<NSString*>* pair = handler(profilePath, h, port);
+    NSArray<NSString*>* pair = handler ? handler(profilePath, NSStringFromCef(host), port) : nil;
     if (pair.count != 2) return false;
     callback->Continue(CefStringFromNS(pair[0]), CefStringFromNS(pair[1]));
     return true;
+}
+
+// A page's proxy challenge goes to Chrome's own prompt, never to Cra (ChromeContentBrowserClientCef::CreateLoginDelegate).
+// Chromium keeps a proxy's sign-in for the whole profile, though, as soon as it is given one, so one request of Cra's own
+// answers for every page. It has to come first: the pages a launch brings back, and an incognito window's, showed the prompt.
+
+/// Whether the profile's proxy (its pref as JSON) has a password saved (CraCore's ProxySetting, the app's Keychain items).
+static BOOL (^g_proxySignInNeeded)(NSString* proxyJSON, NSString* profilePath) = nil;
+/// The sign-ins under way, each with the pages that wait for it: "" is Default, else a profile's path or kIncognitoKey.
+static NSMutableDictionary<NSString*, NSMutableArray<CraBrowser*>*>* g_signingIn = nil;
+static bool g_incognitoSignInAsked = false;
+
+static void ProxySignInEnded(NSString* key) {
+    NSArray<CraBrowser*>* waiting = g_signingIn[key];
+    [g_signingIn removeObjectForKey:key];
+    for (CraBrowser* b in waiting) [b proxySignInEnded];
+}
+
+/// The sign-in request: to a name that never exists, so the proxy asks for the password and no site hears of it.
+class SignInClient : public CefURLRequestClient {
+public:
+    SignInClient(NSString* key, NSString* profilePath, bool holdsPages)
+        : key_([key copy]), profile_path_([profilePath copy]), holds_pages_(holdsPages) {}
+    void Begin(CefRefPtr<CefRequestContext> context) {
+        CefRefPtr<CefRequest> request = CefRequest::Create();
+        request->SetURL("https://sign-in.invalid/");
+        request->SetFlags(UR_FLAG_DISABLE_CACHE | UR_FLAG_NO_RETRY_ON_5XX);
+        request_ = CefURLRequest::Create(request, this, context);
+        if (!request_) { End("not sent"); return; }
+        // A proxy that is slow or gone holds the pages no longer than this. The request itself goes on: a late answer still
+        // signs the profile in.
+        CefRefPtr<SignInClient> me(this);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ me->LetPagesGo("no answer yet"); });
+    }
+    bool GetAuthCredentials(bool isProxy, const CefString& host, int port, const CefString& realm, const CefString& scheme,
+                            CefRefPtr<CefAuthCallback> callback) override {
+        if (!isProxy || answered_) return false;
+        answered_ = AnswerProxySignIn(profile_path_, host, port, callback);
+        // Chromium keeps the sign-in as it is handed over: a request made in the next line already had it. Nothing else is
+        // wanted of this one.
+        CefRefPtr<SignInClient> me(this);
+        if (answered_) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ me->End("password given"); });
+        return answered_;
+    }
+    void OnRequestComplete(CefRefPtr<CefURLRequest> request) override {
+        CefRefPtr<SignInClient> me(this);
+        dispatch_async(dispatch_get_main_queue(), ^{ me->End(me->answered_ ? "password given" : "not asked"); });
+    }
+    void OnUploadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
+    void OnDownloadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
+    void OnDownloadData(CefRefPtr<CefURLRequest> request, const void* data, size_t length) override {}
+
+private:
+    void End(const char* how) {
+        CefRefPtr<CefURLRequest> request = request_;
+        request_ = nullptr;
+        if (request && request->GetRequestStatus() == UR_IO_PENDING) request->Cancel();
+        LetPagesGo(how);
+    }
+    void LetPagesGo(const char* how) {
+        if (!key_) return;
+        NSString* key = key_;
+        key_ = nil;
+        NSLog(@"CraCEF: proxy of %@: %s", key.length ? key.lastPathComponent : @"Default", how);
+        if (holds_pages_) ProxySignInEnded(key);
+    }
+    NSString* key_;
+    NSString* profile_path_;
+    const bool holds_pages_;
+    CefRefPtr<CefURLRequest> request_;
+    bool answered_ = false;
+    IMPLEMENT_REFCOUNTING(SignInClient);
+};
+
+static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, NSString* profilePath, bool holdsPages) {
+    if (!context || !g_proxySignInNeeded || g_signingIn[key] || g_quitting) return;
+    CefRefPtr<CefValue> proxy = context->GetPreference("proxy");
+    if (!proxy || !g_proxySignInNeeded(NSStringFromCef(CefWriteJSON(proxy, JSON_WRITER_DEFAULT)), profilePath)) return;
+    if (!g_signingIn) g_signingIn = [NSMutableDictionary dictionary];
+    if (holdsPages) g_signingIn[key] = [NSMutableArray array];
+    CefRefPtr<SignInClient> client = new SignInClient(key, profilePath, holdsPages);
+    client->Begin(context);
+}
+
+static void SignInToProxiesEverywhere(bool holdsPages) {
+    if (!g_contextInitialized || g_quitting) return;
+    SignInToProxy(@"", CefRequestContext::GetGlobalContext(), nil, holdsPages);
+    for (auto& [path, context] : g_profileContexts) {
+        NSString* profile = @(path.c_str());
+        if ([g_readyProfiles containsObject:profile]) SignInToProxy(profile, context, profile, holdsPages);
+    }
+    if (g_incognitoContext) SignInToProxy(kIncognitoKey, g_incognitoContext, nil, holdsPages);
+}
+
+/// Whether `browser` waits for its profile's sign-in; -proxySignInEnded comes once that ends.
+static BOOL WaitsForProxySignIn(NSString* key, CraBrowser* browser) {
+    NSMutableArray<CraBrowser*>* waiting = g_signingIn[key];
+    if (!waiting) return NO;
+    if (![waiting containsObject:browser]) [waiting addObject:browser];
+    return YES;
 }
 
 // MARK: - Browser fetch
@@ -1355,15 +1525,93 @@ public:
     void OnDownloadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
     bool GetAuthCredentials(bool isProxy, const CefString& host, int port, const CefString& realm, const CefString& scheme,
                             CefRefPtr<CefAuthCallback> callback) override {
-        return isProxy && AnswerProxySignIn(profile_path_, host, port, callback);
+        if (!isProxy || answered_) return false;
+        answered_ = AnswerProxySignIn(profile_path_, host, port, callback);
+        return answered_;
     }
 
 private:
+    bool answered_ = false;
     CraFetchCompletion completion_;
     std::string body_;
     bool restricted_;
     NSString* profile_path_;
     IMPLEMENT_REFCOUNTING(FetchClient);
+};
+
+/// One of the app's own requests for a page's address (+requestURL:…), told as it comes to the URLSession that asked.
+class PageRequestClient : public CefURLRequestClient {
+public:
+    typedef void (^Response)(NSInteger, NSDictionary<NSString*, NSString*>*);
+    PageRequestClient(NSString* profilePath, Response response, void (^data)(NSData*), void (^done)(NSInteger))
+        : profile_path_([profilePath copy]), response_([response copy]), data_([data copy]), done_([done copy]) {}
+
+    void Begin(CefRefPtr<CefRequest> request, CefRefPtr<CefRequestContext> context) {
+        if (!done_) return;  // stopped while it waited for Chromium
+        request_ = CefURLRequest::Create(request, this, context);
+        if (!request_) End(ERR_FAILED);
+    }
+    /// Tells no more, and ends the request.
+    void Stop() {
+        response_ = nil;
+        data_ = nil;
+        done_ = nil;
+        CefRefPtr<CefURLRequest> request = request_;
+        request_ = nullptr;
+        if (request && request->GetRequestStatus() == UR_IO_PENDING) request->Cancel();
+    }
+    void End(NSInteger error) {
+        void (^done)(NSInteger) = done_;
+        Stop();
+        if (done) done(error);
+    }
+    void OnDownloadData(CefRefPtr<CefURLRequest> request, const void* data, size_t length) override {
+        TellResponse(request);
+        if (data_) data_([NSData dataWithBytes:data length:length]);
+    }
+    void OnRequestComplete(CefRefPtr<CefURLRequest> request) override {
+        CefRefPtr<CefResponse> response = request->GetResponse();
+        // A redirect is stopped at and so ends as a cancelled request, with its status and Location.
+        bool redirect = response && response->GetStatus() >= 300 && response->GetStatus() < 400;
+        bool ok = request->GetRequestStatus() == UR_SUCCESS || redirect;
+        if (ok) TellResponse(request);
+        CefRefPtr<PageRequestClient> me(this);
+        NSInteger error = ok ? 0 : (NSInteger)request->GetRequestError();
+        // CEF is still inside the request here.
+        dispatch_async(dispatch_get_main_queue(), ^{ me->End(error); });
+    }
+    bool GetAuthCredentials(bool isProxy, const CefString& host, int port, const CefString& realm, const CefString& scheme,
+                            CefRefPtr<CefAuthCallback> callback) override {
+        if (!isProxy || answered_) return false;
+        answered_ = AnswerProxySignIn(profile_path_, host, port, callback);
+        return answered_;
+    }
+    void OnUploadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
+    void OnDownloadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
+
+private:
+    void TellResponse(CefRefPtr<CefURLRequest> request) {
+        Response tell = response_;
+        response_ = nil;
+        CefRefPtr<CefResponse> response = tell ? request->GetResponse() : nullptr;
+        if (!response) return;
+        NSMutableDictionary<NSString*, NSString*>* headers = [NSMutableDictionary dictionary];
+        CefResponse::HeaderMap map;
+        response->GetHeaderMap(map);
+        for (const auto& [name, value] : map) {
+            NSString* key = NSStringFromCef(name);
+            NSString* text = NSStringFromCef(value);
+            headers[key] = headers[key] ? [NSString stringWithFormat:@"%@, %@", headers[key], text] : text;
+        }
+        tell(response->GetStatus(), headers);
+    }
+    NSString* profile_path_;
+    Response response_;
+    void (^data_)(NSData*);
+    void (^done_)(NSInteger);
+    CefRefPtr<CefURLRequest> request_;
+    bool answered_ = false;
+    IMPLEMENT_REFCOUNTING(PageRequestClient);
 };
 
 // MARK: - DevTools client
@@ -1944,6 +2192,47 @@ public:
         *use_default_window = false;
     }
 
+    // Pop-ups ---------------------------------------------------------------
+
+    // Chrome's blocker lists what it held back in its address bar, which nobody sees here, and CEF has no word for it (upstream
+    // changed the engine: cef-patches/blocked-popups.patch). So Chrome lets every pop-up through (--disable-popup-blocking) and
+    // its rule stands here (popup_blocker.cc, ShouldBlockPopup): a page opens a tab or window only for a click, a key or a tap,
+    // unless its site may always. What is held back waits behind Cra's own button until the page's next navigation (#357).
+    bool HoldsBackPopup(CefRefPtr<CefBrowser> browser, CraBrowser* o, const CefString& target_url, bool user_gesture) {
+        if (user_gesture || PopupsAlwaysAllowed(browser)) return false;
+        if (blocked_popups_.size() < 25) {  // Chrome's kMaximumNumberOfPopups
+            blocked_popups_.push_back({++next_blocked_popup_, target_url.ToString()});
+            ReportBlockedPopups(o);
+        }
+        return true;
+    }
+
+    static bool OpensNewPage(WindowOpenDisposition d) {
+        return d == CEF_WOD_NEW_FOREGROUND_TAB || d == CEF_WOD_NEW_BACKGROUND_TAB || d == CEF_WOD_NEW_POPUP || d == CEF_WOD_NEW_WINDOW
+            || d == CEF_WOD_NEW_SPLIT_VIEW;
+    }
+
+    /// Chrome's pop-up setting for the page on screen, which is also what the user's Always Allow writes. Its own pages'
+    /// and extensions' default is to allow.
+    static bool PopupsAlwaysAllowed(CefRefPtr<CefBrowser> browser) {
+        CefRefPtr<CefRequestContext> context = browser->GetHost()->GetRequestContext();
+        CefRefPtr<CefFrame> page = browser->GetMainFrame();
+        if (!context || !page) return false;
+        CefString url = page->GetURL();
+        return context->GetContentSetting(url, url, CEF_CONTENT_SETTING_TYPE_POPUPS) == CEF_CONTENT_SETTING_VALUE_ALLOW;
+    }
+
+    void ReportBlockedPopups(CraBrowser* o) {
+        if (![o.delegate respondsToSelector:@selector(browser:didChangeBlockedPopups:urls:)]) return;
+        NSMutableArray<NSNumber*>* ids = [NSMutableArray array];
+        NSMutableArray<NSString*>* urls = [NSMutableArray array];
+        for (const auto& [number, url] : blocked_popups_) {
+            [ids addObject:@(number)];
+            [urls addObject:[NSString stringWithUTF8String:url.c_str()] ?: @""];
+        }
+        [o.delegate browser:o didChangeBlockedPopups:ids urls:urls];
+    }
+
     bool OnBeforePopup(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int popup_id,
                        const CefString& target_url, const CefString& target_frame_name,
                        WindowOpenDisposition target_disposition, bool user_gesture,
@@ -1977,6 +2266,7 @@ public:
             CraPageSettings(settings);
             return false;
         }
+        if (HoldsBackPopup(browser, o, target_url, user_gesture)) return true;
         // Another app's address (spotify:) opens no tab: Cra asks "Open <app>?" over this page.
         if (g_appLinkHandler && g_appLinkHandler(o, NSStringFromCef(target_url), user_gesture)) return true;
         if (OpensLittleWindow(o, target_url, target_disposition, user_gesture)) return true;
@@ -2011,7 +2301,8 @@ public:
         o.isLoading = isLoading;
         o.canGoBack = canGoBack;
         o.canGoForward = canGoForward;
-        [o.delegate browser:o didChangeLoading:isLoading canGoBack:canGoBack canGoForward:canGoForward];
+        // The page's own answers: StockPage's list goes on where Chromium's ends.
+        [o.delegate browser:o didChangeLoading:isLoading canGoBack:o.canGoBack canGoForward:o.canGoForward];
     }
 
     void OnLoadStart(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, TransitionType transition_type) override {
@@ -2020,6 +2311,10 @@ public:
         CraBrowser* o = owner_;
         if (!o || !frame->IsMain()) return;
         favicon_->missing.clear();   // a new load asks for its icon again, as in Chrome
+        if (!blocked_popups_.empty()) {
+            blocked_popups_.clear();
+            ReportBlockedPopups(o);
+        }
         o.pageBackgroundColor = 0;
         NSString* known = o.isIncognito ? nil : SiteColor(frame->GetURL());
         o.expectedColor = ColorFromHex(known);
@@ -2032,6 +2327,8 @@ public:
         SetCommittedLoad(o, YES);
         [o keepAudioMuted];
         [o applyTimeZoneOverride];
+        g_timeZoneHeard = YES;
+        TellTimeZone();
     }
 
     // A proxy that asks for a user name and password (407): the ones saved for the profile. Chrome-style
@@ -2039,7 +2336,7 @@ public:
     // Chrome's own sign-in prompt, which Cra keeps for sites too (#574).
     bool GetAuthCredentials(CefRefPtr<CefBrowser> browser, const CefString& origin_url, bool isProxy, const CefString& host, int port,
                             const CefString& realm, const CefString& scheme, CefRefPtr<CefAuthCallback> callback) override {
-        if (!isProxy) return false;
+        if (!isProxy || ++proxy_asks_ > 3) return false;
         CraBrowser* o = owner_;
         return AnswerProxySignIn(o ? o.profilePath : nil, host, port, callback);
     }
@@ -2131,9 +2428,10 @@ public:
         // Diagnostics sends this log, so the line names the site only.
         LOG(WARNING) << "Cra: loading " << LogHost(browser, failedUrl) << " failed: " << errorText.ToString() << " ("
                      << (int)errorCode << ")";
-        if ((int)errorCode == -3 /* ERR_ABORTED */) return;
-        ReportProcessEvent(browser, @"loadError", [NSString stringWithFormat:@"%d", (int)errorCode], failedUrl);
         CraBrowser* o = owner_;
+        if ((int)errorCode == -3 /* ERR_ABORTED */) { [o mainFrameStayed:NSStringFromCef(failedUrl)]; return; }
+        ReportProcessEvent(browser, @"loadError", [NSString stringWithFormat:@"%d", (int)errorCode], failedUrl);
+        [o mainFrameChanged];
         if (o && [o.delegate respondsToSelector:@selector(browser:didFailLoadingURL:errorCode:)])
             [o.delegate browser:o didFailLoadingURL:NSStringFromCef(failedUrl) errorCode:(NSInteger)errorCode];
         // Chrome-style pages get Chrome's own error page: Reload retries the site and it
@@ -2173,6 +2471,7 @@ public:
             if (shown.rfind("view-source:", 0) == 0) address = shown;
         }
         o.currentURL = [NSString stringWithUTF8String:address.c_str()] ?: @"";
+        if (o.hasCommittedLoad) [o mainFrameChanged];  // else the page being left changed its own address meanwhile
         [o.delegate browser:o didChangeURL:o.currentURL];
     }
 
@@ -2229,22 +2528,6 @@ public:
             NSString* state = args->GetSize() > 0 ? NSStringFromCef(args->GetString(0)) : @"{}";
             if (o && [o.delegate respondsToSelector:@selector(browser:didChangeTranslateState:)])
                 [o.delegate browser:o didChangeTranslateState:state];
-            return true;
-        }
-        // Pop-ups Chromium's blocker holds back: ids and URLs (scripts/cef-patches/blocked-popups.patch).
-        if (message->GetName() == "Cra.popups") {
-            CefRefPtr<CefListValue> args = message->GetArgumentList();
-            NSMutableArray<NSNumber*>* ids = [NSMutableArray array];
-            NSMutableArray<NSString*>* urls = [NSMutableArray array];
-            if (args->GetSize() > 1 && args->GetType(0) == VTYPE_LIST && args->GetType(1) == VTYPE_LIST) {
-                CefRefPtr<CefListValue> idList = args->GetList(0), urlList = args->GetList(1);
-                for (size_t i = 0; i < idList->GetSize() && i < urlList->GetSize(); i++) {
-                    [ids addObject:@(idList->GetInt(i))];
-                    [urls addObject:NSStringFromCef(urlList->GetString(i))];
-                }
-            }
-            if (o && [o.delegate respondsToSelector:@selector(browser:didChangeBlockedPopups:urls:)])
-                [o.delegate browser:o didChangeBlockedPopups:ids urls:urls];
             return true;
         }
         if (message->GetName() == "Cra.activate") {
@@ -2380,6 +2663,8 @@ public:
                           WindowOpenDisposition target_disposition, bool user_gesture) override {
         CraBrowser* o = owner_;
         if (!o) return false;
+        // A click a script made up, with ⌘ in it.
+        if (OpensNewPage(target_disposition) && HoldsBackPopup(browser, o, target_url, user_gesture)) return true;
         if (OpensLittleWindow(o, target_url, target_disposition, user_gesture)) return true;
         if (OpensSplitPane(o, target_url, target_disposition, user_gesture)) return true;
         // Shift-click (Chrome: a new window).
@@ -2716,12 +3001,21 @@ public:
         return true;
     }
 
+    // The package of an extension the user adds in the Web Store ("Add to Chrome"), which Chrome fetches as a download of the
+    // store's page (WebstoreInstaller): Chrome's own, to its own folder, not one of the user's.
+    static bool IsStoreInstall(CefRefPtr<CefDownloadItem> item) {
+        // "installsource=" is the installer's own; a plain link to a package has none and downloads as any file.
+        std::string url = item->GetOriginalUrl().ToString();
+        return url.rfind("https://clients2.google.com/service/update2/crx?", 0) == 0 && url.find("installsource%3D") != std::string::npos;
+    }
+
     bool OnBeforeDownload(CefRefPtr<CefBrowser> browser, CefRefPtr<CefDownloadItem> download_item,
                           const CefString& suggested_name, CefRefPtr<CefBeforeDownloadCallback> callback) override {
         if (windowless_) {
             if (CraBrowser* o = owner_) return [o agentDownloadBefore:download_item callback:callback];
             return true; // Owner closed: never fall through to the user's Downloads folder.
         }
+        if (IsStoreInstall(download_item)) return false;  // where Chrome's installer said
         NSString* name = NSStringFromCef(suggested_name);
         if (name.length == 0) name = @"download";
         // Cra picks the profile's folder, or asks with a save panel; the callback waits for it.
@@ -2774,6 +3068,7 @@ public:
             else g_cancelledDownloads.erase(item->GetId());
             return;
         }
+        if (IsStoreInstall(item)) return;
         if (item->IsInProgress()) g_downloadCallbacks[item->GetId()] = callback;
         else g_downloadCallbacks.erase(item->GetId());
         if (!o) return;
@@ -2882,9 +3177,13 @@ private:
     // Made without a CraBrowser: Document Picture in Picture's client (owner_ is weak, so it can't say).
     const bool ownerless_;
     bool close_requested_ = false;
+    int proxy_asks_ = 0;
     // The renderer ended and none has taken its place yet (setPageEndedHandler:).
     bool process_ended_ = false;
     CefRefPtr<FaviconState> favicon_ = new FaviconState();
+    // The pop-ups the page asked for without a click, oldest first (HoldsBackPopup).
+    std::vector<std::pair<int, std::string>> blocked_popups_;
+    int next_blocked_popup_ = 0;
     CefRefPtr<CefResourceRequestHandler> blocker_;
     IMPLEMENT_REFCOUNTING(CraClient);
 };
@@ -3016,6 +3315,27 @@ private:
 // page), so while a page window is shown CraApplication refuses Chromium's request.
 static int g_showingPageWindow = 0;
 
+// Chromium brings a page forward by bringing its window forward: a notification's click (window.focus(), clients.focus()), an
+// extension (chrome.windows.update), window.open of a tab that has the name. For a tab out of sight that window is an empty one
+// here, which came up unseen while the tab stayed behind. Now the tab does, as upstream's engine has it (cef-patches/
+// page-activate.patch, extension-tab-activate.patch). A page on screen, and one being made, go on as before.
+static void CraWatchPageWindow(NSWindow* window) {
+    static Class watched;
+    if (watched || !window) return;
+    watched = object_getClass(window);
+    const SEL front = @selector(makeKeyAndOrderFront:);
+    Method method = class_getInstanceMethod(watched, front);
+    void (*original)(NSWindow*, SEL, id) = (void (*)(NSWindow*, SEL, id))method_getImplementation(method);
+    class_replaceMethod(watched, front, imp_implementationWithBlock(^(NSWindow* w, id sender) {
+        CraBrowser* page = nil;
+        if (g_showingPageWindow == 0 && !w.isVisible)
+            for (CraBrowser* b in g_allBrowsers) if (b.hostWindow == w) page = b;
+        if (![page.delegate respondsToSelector:@selector(browserRequestsActivation:byPage:)]) return original(w, front, sender);
+        // Not from inside Chromium's call, which goes on with the window.
+        dispatch_async(dispatch_get_main_queue(), ^{ [page.delegate browserRequestsActivation:page byPage:YES]; });
+    }), method_getTypeEncoding(method));
+}
+
 class CraChromeWindowDelegate : public CefWindowDelegate {
 public:
     CraChromeWindowDelegate(CraBrowser* owner, CefRefPtr<CefBrowserView> view) : owner_(owner), view_(view) {}
@@ -3028,6 +3348,7 @@ public:
         g_showingPageWindow--;
         NSView* v = (__bridge NSView*)window->GetWindowHandle();
         NotePageWindowShown(v.window);
+        CraWatchPageWindow(v.window);
         if (CraBrowser* o = owner_) [o hostWindowCreated:v.window];
     }
     bool IsFrameless(CefRefPtr<CefWindow> window) override { return true; }
@@ -3052,9 +3373,12 @@ class CraDevToolsObserver : public CefDevToolsMessageObserver {
         if (method != "Input.dragIntercepted") {
             CraBrowser* o = owner;
             void (^handler)(NSString*, NSString*) = o.devToolsEventHandler;
-            if (!handler || size > 262144) return;
+            NSString* name = NSStringFromCef(method);
+            BOOL media = [name hasPrefix:@"Media."];
+            if ((!handler && !media) || size > 262144) return;
             NSString* body = [[NSString alloc] initWithBytes:params length:size encoding:NSUTF8StringEncoding] ?: @"{}";
-            handler(NSStringFromCef(method), body);
+            if (media) [o mediaEvent:name params:body];
+            if (handler) handler(name, body);
             return;
         }
         if (size > 65536) { owner.interceptedDragData = @"{\"oversized\":true}"; return; }
@@ -3161,7 +3485,12 @@ static BOOL g_makingSpare = NO;
     _pendingHistory = [history[@"history"] isKindOfClass:NSString.class] ? [history copy] : nil;
     if (!_browser) { _spareTakenEarly = YES; return; }
     [self sendDevToolsMethod:@"Cra.setSpare" params:@"{\"spare\":false}" completion:^(NSString*, NSString*) {}];
-    [self loadTakenSpare];
+    if (!WaitsForProxySignIn(_profilePath ?: @"", self)) [self loadTakenSpare];
+}
+
+- (void)proxySignInEnded {
+    if (!_browser) [self createNow];
+    else if (!_isClosed && !_historySuperseded) [self loadTakenSpare];
 }
 
 - (void)loadTakenSpare {
@@ -3215,6 +3544,12 @@ static BOOL g_makingSpare = NO;
     // CreateTopLevelWindow.
     if (_isClosed || _browser || g_quitting) return;
     if (!_isIncognito && !ProfileReady(_profilePath, self)) return;
+    // The first pages of a profile whose proxy wants a password come after its sign-in. A spare loads nothing yet.
+    if (_isIncognito && !g_incognitoSignInAsked) {
+        g_incognitoSignInAsked = true;
+        SignInToProxy(kIncognitoKey, IncognitoContext(), nil);
+    }
+    if (!_isSpare && WaitsForProxySignIn(_isIncognito ? kIncognitoKey : (_profilePath ?: @""), self)) return;
     if (_isAgent) {
         CefWindowInfo info;
         info.SetAsWindowless(nullptr);
@@ -3339,23 +3674,10 @@ static BOOL g_makingSpare = NO;
     // Before the first page commits: the override reaches the renderer with the navigation.
     [self applyTimeZoneOverride];
     if (_sidePanelURL) {
-        // DevTools messages run in order, so the document start scripts are in place as well.
-        __weak CraBrowser* weakSelf = self;
-        void (^load)(NSString*) = ^(NSString* why) {
-            CraBrowser* me = weakSelf;
-            if (!me || !me->_sidePanelURL) return;
-            if (why) NSLog(@"Cra: side panel not marked: %@", why);
-            NSString* url = me->_sidePanelURL;
-            me->_sidePanelURL = nil;
-            if (me->_browser) me->_browser->GetMainFrame()->LoadURL(CefStringFromNS(url));
-        };
-        [self sendDevToolsMethod:@"Cra.extensionSidePanel" params:@"{}"
-                      completion:^(NSString*, NSString* error) { load(error); }];
-        // A CEF without the method never answers: Chromium hands a method it doesn't know to the
-        // page's renderer, and a browser with no page has none. The panel then loads as a tab.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            load(@"no answer");
-        });
+        // Cra's own engine marks the page as a side panel first. This one can't: to its extension the panel is a tab.
+        NSString* url = _sidePanelURL;
+        _sidePanelURL = nil;
+        browser->GetMainFrame()->LoadURL(CefStringFromNS(url));
     }
     if (_isSpare) {
         // Hidden from extensions until a tab takes it; messages run in order, so before any load.
@@ -3377,8 +3699,9 @@ static BOOL g_makingSpare = NO;
 /// told "already in effect" while the first holds it, and the process goes back to the Mac's zone
 /// when the first closes: -browserClosed sends it again for the others, and every main-frame load
 /// does too. A page that never had an override opens no session for it.
+/// An incognito page's profile is made from Default and goes through Default's proxy, so it reads Default's zone.
 - (void)applyTimeZoneOverride {
-    if (!_browser || _isClosed || _isIncognito) return;
+    if (!_browser || _isClosed) return;
     NSString* zone = g_timeZoneOverrides[TimeZoneOverrideKey(_profilePath)];
     if (!zone.length && !self.timeZoneOverridden) return;
     self.timeZoneOverridden = zone.length > 0;
@@ -3470,17 +3793,24 @@ static BOOL g_makingSpare = NO;
     }
 }
 
+- (void)mainFrameChanged {}
+- (void)mainFrameStayed:(NSString*)url {}
+- (void)historyWasCut {
+    self.canGoBack = self.canGoForward = NO;
+    // A page still loading says so itself when it is done.
+    if (!self.isLoading) [self.delegate browser:self didChangeLoading:NO canGoBack:self.canGoBack canGoForward:self.canGoForward];
+}
+- (void)mediaEvent:(NSString*)method params:(NSString*)params {}
+- (void)reportSound:(BOOL)playing ding:(BOOL)ding {
+    self.hasUncontrollableSound = playing && ding;
+    [self audibleChanged:playing];
+}
 - (void)goBack { if (_browser) _browser->GoBack(); }
 - (void)goForward { if (_browser) _browser->GoForward(); }
 - (void)reload { if (_browser) _browser->Reload(); }
 
 // Chrome keys the setting by the page that opens the pop-up (PopupBlocker's opener URL).
-- (BOOL)popupsAllowed {
-    if (!_browser) return NO;
-    CefRefPtr<CefRequestContext> context = _browser->GetHost()->GetRequestContext();
-    CefString url = _browser->GetMainFrame()->GetURL();
-    return context && context->GetContentSetting(url, url, CEF_CONTENT_SETTING_TYPE_POPUPS) == CEF_CONTENT_SETTING_VALUE_ALLOW;
-}
+- (BOOL)popupsAllowed { return _browser && CraClient::PopupsAlwaysAllowed(_browser); }
 
 - (void)setPopupsAllowed:(BOOL)allowed {
     if (!_browser) return;
@@ -4071,6 +4401,20 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
     if (out) [out writeToFile:prefs atomically:YES];
 }
 
+// chrome.management as chrome://extensions has it, in a page nobody sees: a stock CEF has no other way to turn an extension
+// on or off at once. Until the page is there the script fails and is run again, for five seconds at most.
+static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
+    void (^again)(void) = ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ RunOnExtensionsPage(page, params, tries - 1); });
+    };
+    if (tries == 0 || page.isClosed) return [page close];
+    if (!page.isCreated) return again();
+    if (page.isSpare) { [page takeSpareWithURL:@"chrome://extensions/" history:nil]; return again(); }
+    [page sendDevToolsMethod:@"Runtime.evaluate" params:params completion:^(NSString* result, NSString*) {
+        if ([result containsString:@"\"done\""]) [page close]; else again();
+    }];
+}
+
 @implementation CraEngineRuntime
 
 + (void)setChromeHosting:(BOOL)enabled { g_chromeHosting = enabled; }
@@ -4133,16 +4477,8 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
     }
     if (g_incognitoContext && g_incognitoReady) ApplyHttpsOnly(g_incognitoContext);
 }
-+ (void)setFingerprintingProtectionEnabled:(BOOL)enabled {
-    if (enabled == g_fingerprintingProtection) return;
-    g_fingerprintingProtection = enabled;
-    if (!g_contextInitialized || g_quitting) return;
-    ApplyFingerprintingProtection(CefRequestContext::GetGlobalContext());
-    for (auto& [path, context] : g_profileContexts) {
-        if ([g_readyProfiles containsObject:@(path.c_str())]) ApplyFingerprintingProtection(context);
-    }
-    if (g_incognitoContext && g_incognitoReady) ApplyFingerprintingProtection(g_incognitoContext);
-}
+// The noise is Cra's Chromium's (fingerprinting-protection.patch): nothing in a stock CEF reads the switch, and Settings doesn't show it (SettingsGate).
++ (void)setFingerprintingProtectionEnabled:(BOOL)enabled {}
 + (void)setContentBlockingPausedHosts:(NSArray<NSString*>*)hosts {
     cra_blocker::DomainSet paused;
     for (NSString* host in hosts) paused.insert(host.UTF8String ?: "");
@@ -4157,6 +4493,9 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
 + (void)setProxyCredentialsHandler:(NSArray<NSString*>* (^)(NSString*, NSString*, NSInteger))handler {
     g_proxyCredentialsHandler = [handler copy];
 }
++ (void)setFollowedProxyResolver:(NSString* (^)(NSString*))resolver { g_followedProxy = [resolver copy]; }
++ (void)setProxySignInResolver:(BOOL (^)(NSString*, NSString*))resolver { g_proxySignInNeeded = [resolver copy]; }
++ (void)signInToProxies { SignInToProxiesEverywhere(false); }
 + (void)setTimeZoneOverride:(NSString*)timeZone forProfile:(NSString*)profilePath {
     if (!g_timeZoneOverrides) g_timeZoneOverrides = [NSMutableDictionary dictionary];
     NSString* key = TimeZoneOverrideKey(profilePath);
@@ -4166,7 +4505,9 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
     if (zone) g_timeZoneOverrides[key] = zone; else [g_timeZoneOverrides removeObjectForKey:key];
     for (CraBrowser* b in [g_allBrowsers allObjects])
         if ([TimeZoneOverrideKey(b.profilePath) isEqualToString:key]) [b applyTimeZoneOverride];
+    TellTimeZone();
 }
++ (void)setProcessTimeZoneResolver:(NSString* (^)(void))resolver { g_processTimeZone = [resolver copy]; }
 + (NSString*)timeZoneOverrideForProfile:(NSString*)profilePath {
     return g_timeZoneOverrides[TimeZoneOverrideKey(profilePath)];
 }
@@ -4331,7 +4672,7 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
                                       (long)g_pageWindowsShownAnimated];
 }
 
-+ (void)setEnabledFeatures:(NSArray<NSString*>*)features {}
++ (void)setEnabledFeatures:(NSArray<NSString*>*)features { g_enabledFeatures = [features copy]; }
 + (void)runMessageLoop { CefRunMessageLoop(); }
 + (void)whenReady:(void (^)(void))block { block(); }
 + (void)quitMessageLoop { CraQuitMessageLoop(); }
@@ -4358,7 +4699,7 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
 }
 
 + (NSInteger)liveBrowserCount { return g_liveBrowsers; }
-+ (void)endIncognitoSession { g_incognitoContext = nullptr; g_incognitoReady = false; }
++ (void)endIncognitoSession { g_incognitoContext = nullptr; g_incognitoReady = false; g_incognitoSignInAsked = false; }
 + (NSString*)chromiumVersion {
     return [NSString stringWithFormat:@"%d.%d.%d.%d", CHROME_VERSION_MAJOR, CHROME_VERSION_MINOR,
             CHROME_VERSION_BUILD, CHROME_VERSION_PATCH];
@@ -4368,15 +4709,19 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
 + (void)setBrowserDevToolsEventHandler:(void (^)(NSString*, NSString*, NSString* _Nullable))handler {
     g_cdpEventHandler = [handler copy];
 }
-// Shared extensions (GitHub discussion #595) need Chrome's management policy, which CEF's runtime doesn't reach.
-+ (void)setManagedExtensionIDs:(NSDictionary<NSString*, NSArray<NSString*>*>*)idsByProfile {}
-+ (void)installWebStoreExtension:(NSString*)extensionID manifest:(NSString*)manifestJSON
-                     profilePath:(NSString*)profilePath completion:(void (^)(NSString*))completion {
-    completion(@"not on CEF");
-}
+// Shared extensions (GitHub discussion #595) need Chrome's management policy, which CEF's runtime doesn't reach:
+// setManagedExtensionIDs:, setSharedExtensionStorage: and installWebStoreExtension:… aren't here, so ExtensionStore.canShare
+// says no and Settings offers no sharing.
 + (BOOL)uninstallExtension:(NSString*)extensionID profilePath:(NSString*)profilePath { return NO; }
-+ (void)setSharedExtensionStorage:(NSDictionary<NSString*, NSDictionary<NSString*, id>*>*)homes {}
-+ (BOOL)setExtensionEnabled:(NSString*)extensionID enabled:(BOOL)enabled profilePath:(NSString*)profilePath { return NO; }
++ (BOOL)setExtensionEnabled:(NSString*)extensionID enabled:(BOOL)enabled profilePath:(NSString*)profilePath {
+    NSCharacterSet* letters = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnop"];
+    if (extensionID.length != 32 || [extensionID stringByTrimmingCharactersInSet:letters].length) return NO;
+    if ([self loadStateOfProfile:profilePath] != 2) return NO;
+    CraBrowser* page = [[CraBrowser alloc] initSpareWithFrame:NSMakeRect(0, 0, 800, 600) profilePath:profilePath];
+    NSString* call = [NSString stringWithFormat:@"chrome.management.setEnabled('%@', %@).then(() => 'done')", extensionID, enabled ? @"true" : @"false"];
+    RunOnExtensionsPage(page, CraJSONString(@{ @"expression": call, @"awaitPromise": @YES, @"returnByValue": @YES }), 50);
+    return YES;
+}
 + (NSString*)debugFreeWhileDefaultZoneMoves {
   return @"CEF";
 }
@@ -4535,6 +4880,34 @@ static void MarkProfileExitedCleanly(NSString* profileDir) {
             if (FetchClient::InFlight().count(r)) r->Cancel();
         });
     }
+}
++ (void (^)(void))requestURL:(NSString*)url headers:(NSDictionary<NSString*, NSString*>*)headers profilePath:(NSString*)profilePath
+                    response:(void (^)(NSInteger, NSDictionary<NSString*, NSString*>*))response data:(void (^)(NSData*))data
+                        done:(void (^)(NSInteger))done {
+    CefRefPtr<PageRequestClient> client = new PageRequestClient(profilePath, response, data, done);
+    CefRefPtr<CefRequest> request = CefRequest::Create();
+    request->SetURL(CefStringFromNS(url));
+    // No cookies either way and nothing in the profile's cache, where a suggestion's address would keep what was typed.
+    request->SetFlags(UR_FLAG_DISABLE_CACHE | UR_FLAG_NO_RETRY_ON_5XX | UR_FLAG_STOP_ON_REDIRECT);
+    CefRequest::HeaderMap map;
+    for (NSString* name in headers) map.insert({CefStringFromNS(name), CefStringFromNS(headers[name])});
+    request->SetHeaderMap(map);
+    [self beginRequest:request client:client profilePath:profilePath attempt:0];
+    return ^{ client->Stop(); };
+}
+/// Once Chromium, and the profile when it is loading, is up. A profile nothing has opened isn't loaded for an icon.
++ (void)beginRequest:(CefRefPtr<CefRequest>)request client:(CefRefPtr<PageRequestClient>)client profilePath:(NSString*)profilePath
+             attempt:(int)attempt {
+    BOOL ready = g_contextInitialized && !g_quitting && (!profilePath.length || [g_readyProfiles containsObject:profilePath]);
+    if (ready) {
+        client->Begin(request, profilePath.length ? ProfileContext(profilePath) : CefRequestContext::GetGlobalContext());
+        return;
+    }
+    BOOL coming = !g_quitting && (!g_contextInitialized || g_profileContexts.count(profilePath.UTF8String ?: ""));
+    if (!coming || attempt >= 60) { client->End(ERR_FAILED); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self beginRequest:request client:client profilePath:profilePath attempt:attempt + 1];
+    });
 }
 + (void)sendBrowserDevToolsMethod:(NSString*)method params:(NSString*)params sessionID:(NSString*)sessionID
                        completion:(void (^)(NSString* _Nullable, NSString* _Nullable))completion {

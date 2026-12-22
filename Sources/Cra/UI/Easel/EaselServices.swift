@@ -10,7 +10,10 @@ extension EaselBrowser {
             _ = app.useNormalWindow()
             _ = app.store.createTab(url: url, select: true)
         }
-        EaselHooks.fetchLink = { url, done in EaselLinkFetcher.fetch(url, done: done) }
+        // As a page of the space in front asks (ProfileRoute): through its profile's proxy, if it has one.
+        EaselHooks.fetchLink = { url, done in
+            EaselLinkFetcher.fetch(url, by: ProfileRoute.session(EaselLinkFetcher.session, profilePath: NetworkPrivacy.shared.frontProfile()), done: done)
+        }
         EaselHooks.sidebarLink = { [weak app] data in
             guard let app, let drag = try? JSONDecoder().decode(SidebarDragItem.self, from: data),
                   let tab = app.store.item(drag.id)?.tab, Easel.webAddress(tab.url) != nil else { return nil }
@@ -30,7 +33,7 @@ extension EaselLivePage: EaselLive {}
 enum EaselLinkFetcher {
     static let maxImageBytes = 5 * 1024 * 1024
 
-    private static let session: URLSession = {
+    fileprivate static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 10
         c.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
@@ -38,7 +41,7 @@ enum EaselLinkFetcher {
         return URLSession(configuration: c)
     }()
 
-    static func fetch(_ url: String, done: @escaping @MainActor (EaselLinkMetadata?, Data?, Data?) -> Void) {
+    static func fetch(_ url: String, by session: URLSession, done: @escaping @MainActor (EaselLinkMetadata?, Data?, Data?) -> Void) {
         guard let u = URL(string: url) else { Task { @MainActor in done(nil, nil, nil) }; return }
         session.dataTask(with: u) { data, response, _ in
             guard let data, (response as? HTTPURLResponse).map({ (200..<400).contains($0.statusCode) }) ?? false else {

@@ -16,7 +16,7 @@ final class PasskeyAccessService {
     private init() { refresh() }
 
     func refresh() {
-        access = PasskeyAccess(hasEntitlement: Self.hasEntitlement, deviceConfigured: Self.deviceConfigured,
+        access = PasskeyAccess(systemShares: Self.systemShares, hasEntitlement: Self.hasEntitlement, deviceConfigured: Self.deviceConfigured,
                                authorization: Self.authorization)
     }
 
@@ -55,6 +55,11 @@ final class PasskeyAccessService {
     nonisolated static var deviceConfigured: Bool? {
         // macOS 26.2 says; this build's SDK and its Mac are older.
         return nil
+    }
+
+    nonisolated static var systemShares: Bool {
+        if #available(macOS 13.5, *) { return true }
+        return false
     }
 
     nonisolated static var authorization: PasskeyAccess.Authorization {

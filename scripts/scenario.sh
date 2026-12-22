@@ -479,7 +479,22 @@ class Server(http.server.ThreadingHTTPServer):
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+def signed_in(headers):
+    import base64
+    sent = headers.get("Proxy-Authorization", "")
+    return sent.startswith("Basic ") and base64.b64decode(sent[6:]) == b"cra:fixture"
 class Handler(http.server.SimpleHTTPRequestHandler):
+    # A tunnel through the proxy, as for an https page: the log says who was asked for, and that is all there is to it.
+    # sign-in.invalid (Cra's sign-in to a proxy) and *.auth.test want the proxy user first.
+    def do_CONNECT(self):
+        host = self.path.rsplit(":", 1)[0]
+        if (host == "sign-in.invalid" or host.endswith(".auth.test")) and not signed_in(self.headers):
+            self.send_response(407)
+            self.send_header("Proxy-Authenticate", "Basic realm=\"Cra proxy\"")
+        else:
+            self.send_response(502)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
     # ?nostore=1 anywhere in the address: the answer says Cache-Control: no-store, as a signed-in site's pages do
     # (WordPress's admin), so the page a link leaves may be closed at once rather than kept for Back (#2332).
     def end_headers(self):
@@ -492,23 +507,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.no_store = "nostore=1" in self.path
         # An absolute address is a request to a proxy (Settings ▸ Profiles ▸ Proxy set to ${ORIGIN}): pages answer
         # "via proxy <host>", exit-ip.* answers like ipinfo.io with a Tokyo address, and *.auth.test wants the
-        # proxy user cra:fixture (407 until the browser sends it).
+        # proxy user cra:fixture (407 until the browser sends it). An https page's tunnel comes to do_CONNECT.
         if self.path.startswith("http://"):
             host = urllib.parse.urlsplit(self.path).hostname or ""
-            if host.endswith(".auth.test"):
-                sent = self.headers.get("Proxy-Authorization", "")
-                if not sent.startswith("Basic ") or base64.b64decode(sent[6:]).decode("utf-8", "replace") != "cra:fixture":
-                    self.send_response(407)
-                    self.send_header("Proxy-Authenticate", "Basic realm=\"Cra proxy\"")
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
+            if host.endswith(".auth.test") and not signed_in(self.headers):
+                self.send_response(407)
+                self.send_header("Proxy-Authenticate", "Basic realm=\"Cra proxy\"")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if host.startswith("exit-ip."):
                 body = json.dumps({"ip": "203.0.113.7", "city": "Tokyo", "region": "Tokyo", "country": "JP", "loc": "35.6895,139.6917",
                                    "org": "AS64500 Cra fixture", "timezone": "Asia/Tokyo"}).encode()
                 kind = "application/json"
             else:
-                body = f"<title>via proxy {html.escape(host)}</title>proxied".encode()
+                # In a frame, the page tells the one around it the time zone it reads.
+                body = (f"<title>via proxy {html.escape(host)}</title>proxied<script>if (parent !== self) parent.postMessage("
+                        "'frame:'.concat(Intl.DateTimeFormat().resolvedOptions().timeZone), '*')</script>").encode()
                 kind = "text/html"
             self.send_response(200)
             self.send_header("Content-Type", kind)

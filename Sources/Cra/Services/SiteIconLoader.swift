@@ -5,6 +5,7 @@ import ImageIO
 /// the user's tabs, archive and history, and Library ▸ Boosts. Its home page's declared icons, then
 /// /favicon.ico (CraCore SiteIcon), fetched from the page's own origin without cookies, in the order
 /// SiteIconQueue gives, kept in the favicon cache under the site's key unless an icon got there first.
+/// For a profile with a proxy of its own, through that proxy (`route`).
 /// A row reading a section's key ("docs.google.com/spreadsheets") gets that section's page's icon (#909).
 @MainActor
 final class SiteIconLoader {
@@ -15,6 +16,8 @@ final class SiteIconLoader {
     private weak var cache: FaviconCache?
     /// How long one site may hold a fetch slot, all its requests together.
     private let deadline: Duration
+    /// The session a profile's requests go by: this one, or one through its proxy (NetworkPrivacy.install, ProfileRoute).
+    static var route: (URLSession, _ profilePath: String?) -> URLSession = { session, _ in session }
 
     /// What one response may download: a home page's head is near its top, and an icon is small.
     nonisolated static let pageLimit = 512 * 1024, iconLimit = 1024 * 1024
@@ -49,8 +52,11 @@ final class SiteIconLoader {
     private func pump() {
         pumpQueued = false
         while let fetch = queue.next() {
+            let session = Self.route(self.session, fetch.profilePath)
+            // Through a proxy the proxy looks names up: asked here, this network's DNS would hear of every site.
+            let way = Way(session: session, looksNamesUp: session === self.session)
             Task {
-                let png = await Self.icon(at: fetch.origin, session: session, deadline: deadline)
+                let png = await Self.icon(at: fetch.origin, way: way, deadline: deadline)
                 queue.finished(fetch.host)
                 // The engine's icon, or another source's, that arrived meanwhile stays.
                 if let png, let image = NSImage(data: png), let cache, cache.storedImage(fetch.host) == nil {
@@ -63,10 +69,17 @@ final class SiteIconLoader {
         }
     }
 
+    /// How a site is asked.
+    private struct Way: Sendable {
+        let session: URLSession
+        /// Whether each name is looked up on this Mac first, to keep a public page out of the local network (mayConnect).
+        let looksNamesUp: Bool
+    }
+
     /// The site's icon as a PNG at most 64 px on its long side, or nil once `deadline` has passed.
-    private nonisolated static func icon(at origin: URL, session: URLSession, deadline: Duration) async -> Data? {
+    private nonisolated static func icon(at origin: URL, way: Way, deadline: Duration) async -> Data? {
         await withTaskGroup(of: Data?.self) { group in
-            group.addTask { await firstIcon(at: origin, session: session) }
+            group.addTask { await firstIcon(at: origin, way: way) }
             group.addTask { try? await Task.sleep(for: deadline); return nil }
             let first = await group.next() ?? nil
             group.cancelAll()
@@ -79,14 +92,14 @@ final class SiteIconLoader {
     /// /favicon.ico; a site that can't be reached is not asked again. Every request and redirect
     /// passes SiteIcon.mayFetch by name and mayConnect by address, so a public page's icons don't reach
     /// the local network.
-    private nonisolated static func firstIcon(at origin: URL, session: URLSession) async -> Data? {
+    private nonisolated static func firstIcon(at origin: URL, way: Way) async -> Data? {
         let page: (data: Data, url: URL)?
-        do { page = try await get(origin, for: origin, limit: pageLimit, session: session) } catch { return nil }
+        do { page = try await get(origin, for: origin, limit: pageLimit, way: way) } catch { return nil }
         let html = page.map { String(decoding: $0.data.prefix(pageLimit), as: UTF8.self) } ?? ""
         let candidates = SiteIcon.candidates(html: html, base: page?.url ?? origin).filter { SiteIcon.mayFetch($0, for: origin) }
         for url in candidates.prefix(candidateLimit) {
             guard !Task.isCancelled else { return nil }
-            guard let data = try? await get(url, for: origin, limit: iconLimit, session: session)?.data, data.count <= iconLimit,
+            guard let data = try? await get(url, for: origin, limit: iconLimit, way: way)?.data, data.count <= iconLimit,
                   isIcon(data), let png = FaviconCache.png(data) else { continue }
             return png
         }
@@ -104,14 +117,16 @@ final class SiteIconLoader {
     /// A 2xx response's body, cut off past `limit` bytes, and the address it came from after redirects;
     /// nil for another status or a redirect `origin`'s site may not follow. Throws when the site can't be
     /// reached or `url` may not be fetched.
-    private nonisolated static func get(_ url: URL, for origin: URL, limit: Int, session: URLSession) async throws -> (data: Data, url: URL)? {
+    private nonisolated static func get(_ url: URL, for origin: URL, limit: Int, way: Way) async throws -> (data: Data, url: URL)? {
         guard SiteIcon.mayFetch(url, for: origin) else { throw URLError(.cancelled) }
-        let reachable = await withCheckedContinuation { done in
-            DispatchQueue.global(qos: .utility).async { done.resume(returning: mayConnect(url, for: origin)) }
+        if way.looksNamesUp {
+            let reachable = await withCheckedContinuation { done in
+                DispatchQueue.global(qos: .utility).async { done.resume(returning: mayConnect(url, for: origin)) }
+            }
+            guard reachable else { throw URLError(.cancelled) }
         }
-        guard reachable else { throw URLError(.cancelled) }
-        let body = Body(origin: origin, limit: limit)
-        let task = session.dataTask(with: url)
+        let body = Body(origin: origin, limit: limit, looksNamesUp: way.looksNamesUp)
+        let task = way.session.dataTask(with: url)
         task.delegate = body
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { body.start(task, $0) }
@@ -147,14 +162,16 @@ final class SiteIconLoader {
     private final class Body: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let origin: URL
         private let limit: Int
+        private let looksNamesUp: Bool
         private let lock = NSLock()
         private var data = Data()
         private var full = false
         private var done: CheckedContinuation<(data: Data, url: URL)?, Error>?
 
-        init(origin: URL, limit: Int) {
+        init(origin: URL, limit: Int, looksNamesUp: Bool) {
             self.origin = origin
             self.limit = limit
+            self.looksNamesUp = looksNamesUp
         }
 
         func start(_ task: URLSessionDataTask, _ done: CheckedContinuation<(data: Data, url: URL)?, Error>) {
@@ -166,6 +183,7 @@ final class SiteIconLoader {
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
             // Refused, the redirect itself is the response, and it is no 2xx.
             guard let to = request.url, SiteIcon.mayFetch(to, for: origin) else { completionHandler(nil); return }
+            guard looksNamesUp else { completionHandler(request); return }
             let origin = origin
             DispatchQueue.global(qos: .utility).async { completionHandler(SiteIconLoader.mayConnect(to, for: origin) ? request : nil) }
         }

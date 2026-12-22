@@ -62,6 +62,12 @@ struct SettingsGateTests {
         }
     }
 
+    /// The noise is fingerprinting-protection.patch's: on a stock Chromium the switch changed nothing, so it isn't there.
+    @Test func fingerprintingProtectionNeedsTheEngineThatHasIt() {
+        #expect(!SettingsGate.fingerprintingProtection.isOpen(state { $0.fingerprintingProtection = true }))
+        #expect(SettingsGate.fingerprintingProtection.isOpen(SettingsGate.State(settings: AppSettings(), ownEngine: true)))
+    }
+
     /// A search for a hidden row lights the one it hangs on; shown, it lights itself; rows with no gate are as before.
     @Test func searchLightsTheParentOfAHiddenRow() {
         let row = SettingsEntry(tab: .design, page: .sidebar, section: "Folders", title: "Site icons on folders", detail: "", marked: true)

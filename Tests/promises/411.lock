@@ -1,3 +1,4 @@
+#411   Packages/CraCore/Tests/CraCoreTests/PageSoundTests.swift::aPlayerIsAskedWhenSomethingHappensToIt  02bdf0cfc1a7
 #411   Packages/CraCore/Tests/CraCoreTests/PlayerCardSessionTests.swift::aDingAfterAPauseLeavesThePausedCard  9f3902ec65dc
 #411   Packages/CraCore/Tests/CraCoreTests/PlayerCardSessionTests.swift::aDingAfterAnEndLeavesTheCardGoing  425a9d81d374
 #411   Packages/CraCore/Tests/CraCoreTests/PlayerCardSessionTests.swift::aDingOrWebAudioAloneMakesNoCard  de4f74a1dc75

@@ -15,7 +15,8 @@ import WebKit
 /// for that (a page Chromium can't discard closes instead, for one).
 ///
 /// Not here: Chrome extensions (WebKit pages have none), Chromium's site settings and HTTPS-Only
-/// (Chromium's network stack), Chrome's DevTools (WebKit's Web Inspector opens instead). Ad
+/// (Chromium's network stack), Chrome's DevTools (WebKit's Web Inspector opens instead), the exit
+/// address's time zone (WebKit has no such override). Ad
 /// blocking is WebKit's own content blocker, given Cra's lists (WebKitContentBlocking). Cookies
 /// are WebKit's own, per profile (WebKitStores): a service is signed into once more the first
 /// time it opens here.
@@ -24,6 +25,8 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     private(set) var webView: CraWebView?
     private let incognitoPage: Bool
     private let profile: String?
+    /// The way this page's data store went as its web view was made (WebKitStores).
+    private var route = WebKitRoute.asItComes
     /// The address before the web view has one (a page not created yet, a failed load).
     private var pendingURL: String
     private var failedURL: String?
@@ -229,8 +232,15 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     @MainActor
     private func makeWebView(configuration given: WKWebViewConfiguration?) {
         let configuration = given ?? WKWebViewConfiguration()
+        route = WebKitStores.route(profilePath: profile, incognito: incognitoPage)
         if given == nil {
             configuration.websiteDataStore = WebKitStores.store(profilePath: profile, incognito: incognitoPage)
+        }
+        // WebKit's peer connections send UDP straight out, whatever the store's proxy. Where Chromium keeps its pages'
+        // behind the proxy, these have none.
+        if !NetworkPrivacy.shared.allowsPeerConnectionsInWebKit(profilePath: profile),
+           configuration.preferences.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) {
+            configuration.preferences.setValue(false, forKey: "peerConnectionEnabled")
         }
         // A popup's configuration is its opener's copy: it gets its own scripts and handler.
         let content = WKUserContentController()
@@ -398,6 +408,31 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
             return super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
         }
         MainActor.assumeIsolated { setPlaying((web.value(forKey: "_isPlayingAudio") as? Bool) ?? false) }
+    }
+
+    // MARK: Proxy
+
+    /// Whether the profile's proxy has changed since this page's web view was made: it still goes the old way.
+    var isOffRoute: Bool { MainActor.assumeIsolated { created && route != WebKitStores.route(profilePath: profile, incognito: incognitoPage) } }
+
+    /// A profile's proxy changed (NetworkPrivacy): its pages here open again, going the new way or in Chromium
+    /// (PageEngines.handoffTarget).
+    @MainActor
+    static func leaveOldRoutes() {
+        for page in live.allObjects where !page.closed && page.isOffRoute {
+            _ = page.delegate?.browser?(page, handsOffNavigationToURL: page.currentURL, method: "GET")
+        }
+    }
+
+    /// The proxy asks for its user name and password: the saved ones, once. Everything else gets the answer WebKit gives
+    /// itself without this method.
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard challenge.protectionSpace.isProxy(), challenge.previousFailureCount == 0, case .server(let server) = route,
+              let saved = ProxyCredentialStore.shared.credentials(profilePath: profile, host: server.host, port: server.port) else {
+            return completionHandler(.rejectProtectionSpace, nil)
+        }
+        completionHandler(.useCredential, URLCredential(user: saved.user, password: saved.password, persistence: .forSession))
     }
 
     // MARK: State
@@ -1102,7 +1137,8 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
         """
         webView?.evaluateJavaScript(js, in: nil, in: Self.world) { [weak self] r in
             guard let s = (try? r.get()) as? String, let url = SerializedURL.parse(s), ["http", "https", "data"].contains(url.scheme ?? "") else { return }
-            Self.iconSession.dataTask(with: url) { data, _, _ in
+            guard let session = MainActor.assumeIsolated({ self.map { ProfileRoute.session(Self.iconSession, profilePath: $0.profile) } }) else { return }
+            session.dataTask(with: url) { data, _, _ in
                 guard let data, let image = NSImage(data: data), image.size.width > 0 else { return }
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
@@ -1118,7 +1154,7 @@ final class WebKitBrowser: CraBrowser, WKNavigationDelegate, WKUIDelegate, WKDow
     /// it is fetched as the page's icon is, with no cookies, and kept only as NowPlayingArtworkRoute.accepts says.
     func fetchArtwork(_ url: URL) async -> Data? {
         guard NowPlayingArtworkRoute.route(for: url.absoluteString, pageHasDevTools: false) == .direct,
-              let (bytes, response) = try? await Self.iconSession.bytes(from: url),
+              let (bytes, response) = try? await ProfileRoute.session(Self.iconSession, profilePath: profile).bytes(from: url),
               let status = (response as? HTTPURLResponse)?.statusCode,
               NowPlayingArtworkRoute.accepts(status: status, expected: response.expectedContentLength, received: 1) else { return nil }
         var data = Data()

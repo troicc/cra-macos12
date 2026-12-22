@@ -7,6 +7,8 @@ import Foundation
 /// and the person let Cra use them (macOS asks once per app, and keeps the answer under Privacy & Security ▸
 /// Passkeys Access for Web Browsers). Crest and Ardia show the same row.
 public enum PasskeyAccess: Equatable, Sendable {
+    /// macOS before 13.5 hands no browser its passkeys, whoever signed it.
+    case needsNewerMacOS
     /// A build without Apple's entitlement: pages still use security keys, phones and Cra's own Touch ID passkeys.
     case needsEntitlement
     /// macOS says no passkey app is set up on this Mac (macOS 26.2 or later can tell).
@@ -24,8 +26,10 @@ public enum PasskeyAccess: Equatable, Sendable {
 
     /// `deviceConfigured` is nil where macOS can't tell (before macOS 26.2): Cra then goes by the authorization
     /// alone, since a Mac without a passkey app still lets Cra ask.
-    public init(hasEntitlement: Bool, deviceConfigured: Bool?, authorization: Authorization) {
-        if !hasEntitlement {
+    public init(systemShares: Bool = true, hasEntitlement: Bool, deviceConfigured: Bool?, authorization: Authorization) {
+        if !systemShares {
+            self = .needsNewerMacOS
+        } else if !hasEntitlement {
             self = .needsEntitlement
         } else if deviceConfigured == false {
             self = .notSetUp
@@ -41,6 +45,8 @@ public enum PasskeyAccess: Equatable, Sendable {
     /// The row's line under "Passkeys".
     public var explanation: String {
         switch self {
+        case .needsNewerMacOS:
+            return L10n.tr("macOS shares its passkeys with browsers from version 13.5 on.")
         case .needsEntitlement:
             return L10n.tr("This copy can’t use the Mac’s passkeys. Cra from crabrowser.app can.")
         case .notSetUp:
@@ -64,7 +70,7 @@ public enum PasskeyAccess: Equatable, Sendable {
         case .notAsked: return .ask
         case .denied: return .openPrivacySettings
         case .notSetUp: return .openAutoFillSettings
-        case .needsEntitlement, .allowed: return nil
+        case .needsNewerMacOS, .needsEntitlement, .allowed: return nil
         }
     }
 

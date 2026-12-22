@@ -36,11 +36,15 @@ enum ChromiumHistorySwipe {
         let canBlock: @convention(block) (AnyObject, Int32, NSWindow?) -> Bool = { delegate, direction, window in
             if MainActor.assumeIsolated({ belongsToFloatingSidebar(delegate) }) { return false }
             if originalCan(delegate, canSel, direction, window) { return true }
+            if MainActor.assumeIsolated({ keptStep(delegate, direction) != nil }) { return true }
             guard direction == backwards else { return false }
             return MainActor.assumeIsolated { closeToReferrer(delegate) != nil }
         }
         let goBlock: @convention(block) (AnyObject, Int32, NSWindow?) -> Void = { delegate, direction, window in
             if MainActor.assumeIsolated({ belongsToFloatingSidebar(delegate) }) { return }
+            if !originalCan(delegate, canSel, direction, window), let step = MainActor.assumeIsolated({ keptStep(delegate, direction) }) {
+                return DispatchQueue.main.async { step() }
+            }
             guard direction == backwards, !originalCan(delegate, canSel, direction, window),
                   let close = MainActor.assumeIsolated({ closeToReferrer(delegate) }) else {
                 return originalGo(delegate, goSel, direction, window)
@@ -64,6 +68,20 @@ enum ChromiumHistorySwipe {
     private static func historyView(of delegate: AnyObject) -> NSView? {
         guard let method = class_getInstanceMethod(type(of: delegate), viewSel) else { return nil }
         return unsafeBitCast(method_getImplementation(method), to: ViewIMP.self)(delegate, viewSel)
+    }
+
+    /// On stock CEF, where Chromium's own list ends but the tab's goes on (KeptHistory): the page's Back or Forward.
+    private static func keptStep(_ delegate: AnyObject, _ direction: Int32) -> (() -> Void)? {
+        guard let view = historyView(of: delegate), let app = NSApp.delegate as? AppDelegate else { return nil }
+        var shown: CraBrowser?
+        for main in app.mainWindows where shown == nil {
+            if let id = main.browsers.visibleTabID(ofPageView: view) { shown = main.browsers.runtime(for: id)?.browser }
+        }
+        for little in app.littleWindows where shown == nil {
+            if let b = little.browser, view.isDescendant(of: b.pageInputView) { shown = b }
+        }
+        guard let page = shown as? StockPage, direction == backwards ? page.canGoBack : page.canGoForward else { return nil }
+        return { [weak page] in if direction == backwards { page?.goBack() } else { page?.goForward() } }
     }
 
     /// The swipe back's close on the tab whose page `delegate` serves, when that page has nothing

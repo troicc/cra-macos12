@@ -13,15 +13,19 @@ public enum SettingsGate: CaseIterable, Sendable {
     case peekInEveryTab
     case playerTint, playerArtwork
     case agentScripts, agentHistory, agentApproves, agentLinger, agentGlow, agentShowsWork, agentPill, agentCard, agentMark
+    case fingerprintingProtection
 
-    /// What a gate reads: the settings, and the one switch that lives outside them (Settings ▸ AI ▸ Agents).
+    /// What a gate reads: the settings, the one switch that lives outside them (Settings ▸ AI ▸ Agents), and whether Cra
+    /// runs on its own Chromium, whose patches are what some rows switch. A stock engine leaves such a switch doing nothing.
     public struct State: Equatable {
         public var settings: AppSettings
         public var localAgents: Bool
+        public var ownEngine: Bool
 
-        public init(settings: AppSettings, localAgents: Bool = false) {
+        public init(settings: AppSettings, localAgents: Bool = false, ownEngine: Bool = false) {
             self.settings = settings
             self.localAgents = localAgents
+            self.ownEngine = ownEngine
         }
     }
 
@@ -46,6 +50,7 @@ public enum SettingsGate: CaseIterable, Sendable {
         case .agentPill: "Show the pill only on pages the agent works in"
         case .agentCard: "Agent card in the sidebar"
         case .agentMark: "Mark in the sidebar"
+        case .fingerprintingProtection: "Fingerprinting protection"
         }
     }
 
@@ -61,6 +66,7 @@ public enum SettingsGate: CaseIterable, Sendable {
         case .playerTint, .playerArtwork: "Sidebar player"
         case .agentScripts, .agentHistory, .agentApproves, .agentLinger, .agentGlow, .agentShowsWork, .agentPill, .agentCard, .agentMark:
             "What agents may do"
+        case .fingerprintingProtection: "Privacy check"
         }
     }
 
@@ -86,6 +92,7 @@ public enum SettingsGate: CaseIterable, Sendable {
         case .playerTint, .playerArtwork: return s.sidebarPlayer
         case .agentScripts, .agentHistory, .agentApproves, .agentLinger, .agentGlow, .agentShowsWork, .agentPill, .agentCard, .agentMark:
             return state.localAgents
+        case .fingerprintingProtection: return state.ownEngine
         }
     }
 

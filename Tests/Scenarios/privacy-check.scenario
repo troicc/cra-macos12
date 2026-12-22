@@ -1,0 +1,35 @@
+# Settings ▸ Privacy ▸ Privacy check (not in Arc): what a site can tell about the space in front, looked up when the button is
+# pressed and not before. CraCore's IdentityCheck judges each row; here the rows come from Chromium, and a row's button
+# puts it right at once.
+budget rss=800 stalls50=20
+cra://open?url=${PAGE}
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?exitIPURL=http://exit-ip.test/json
+cra://debug?proxy=${ORIGIN}
+expect-log proxy now: http://127\.0\.0\.1:[0-9]+
+cra://debug?settingsPane=privacy
+wait 2
+cra://debug?settingsRows=before&find=Privacy check|Time zone|DNS|Fingerprinting protection
+# The switch that needs Cra's own Chromium isn't offered on a stock one.
+expect-log settings rows before: Privacy check=shown, Time zone=hidden, DNS=hidden, Fingerprinting protection=hidden
+reject-log "GET http://exit-ip\.test/json HTTP/1\.1"
+cra://debug?identity=check
+expect-log "GET http://exit-ip\.test/json HTTP/1\.1" 200
+wait 1
+cra://debug?identity=pressed
+# The runner's clock isn't Tokyo's, and its first language is English.
+expect-log privacy check pressed: address=fits proxy=fits timeZone=mismatch\(matchTimeZone\) language=(fits|hint\(languages\)) webRTC=fits dns=fits
+cra://debug?settingsRows=pressed&find=Address|Proxy|Time zone|Language|WebRTC|DNS
+expect-log settings rows pressed: Address=shown, Proxy=shown, Time zone=shown, Language=shown, WebRTC=shown, DNS=shown
+# Match It.
+cra://debug?identityFix=timeZone
+wait 1
+cra://debug?identity=matched
+expect-log privacy check matched: address=fits proxy=fits timeZone=fits language=
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'tz:'.concat(Intl.DateTimeFormat().resolvedOptions().timeZone)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"tz:Asia/Tokyo"
+# Another proxy is another address: the rows go until the button is pressed again.
+cra://debug?proxy=direct
+wait 1
+cra://debug?identity=changed
+expect-log privacy check changed: no rows

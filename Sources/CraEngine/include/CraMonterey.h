@@ -14,6 +14,12 @@ __attribute__((visibility("default"))) @interface CraMonterey : NSObject
 + (BOOL)setLaunchesAtLogin:(BOOL)on;
 /// Whether macOS moves `window` for a press at `point` (in its coordinates): the shape AppKit last gave the window server.
 + (BOOL)dragsWindow:(NSWindow *)window at:(NSPoint)point;
+/// Whether WebKit here takes a proxy for one data store, as WKWebsiteDataStore.proxyConfigurations does from macOS 14.
+@property (class, nonatomic, readonly) BOOL websiteDataStoresTakeProxies;
+/// A WKWebsiteDataStore whose pages go through `proxy` (CFNetwork's proxy dictionary) and never around it, nil only without
+/// `websiteDataStoresTakeProxies`. It keeps what WebKit's default store keeps, in the same place, with its cookies in
+/// `cookieFile`; without a file it keeps nothing. A proxy's sign-in comes to the page's navigation delegate as a challenge.
++ (nullable id)websiteDataStoreWithProxy:(NSDictionary<NSString *, id> *)proxy cookieFile:(nullable NSURL *)cookieFile;
 /// Has AppKit work that shape out again with the next display. In a window that isn't movable by its background, AppKit 12
 /// misses a view that moves within the title bar's band.
 + (void)refreshDragShapeOf:(NSWindow *)window;

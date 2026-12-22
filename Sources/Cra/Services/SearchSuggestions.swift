@@ -19,6 +19,10 @@ final class SearchSuggestions {
     private var pending: String?
     private var task: Task<Void, Never>?
 
+    /// The session a profile's requests go by: the one below, or one through its proxy (NetworkPrivacy.install,
+    /// ProfileRoute). The search engine heard what was typed from this Mac's address, beside the proxy's.
+    static var route: (URLSession, _ profilePath: String?) -> URLSession = { session, _ in session }
+
     /// No cookies: the request says nothing about who is typing beyond the text itself.
     private lazy var session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
@@ -43,7 +47,7 @@ final class SearchSuggestions {
         return narrowed + rest.filter { !narrowed.contains($0) }
     }
 
-    func fetch(_ query: String, engine: ChromiumSearchEngine, done: @escaping @MainActor () -> Void) {
+    func fetch(_ query: String, engine: ChromiumSearchEngine, profilePath: String? = nil, done: @escaping @MainActor () -> Void) {
         task?.cancel()
         pending = nil
         let q = query.lowercased()
@@ -52,7 +56,7 @@ final class SearchSuggestions {
         pending = q
         let session = self.session
         task = Task { [session, weak self] in
-            let answer = Self.debugHeld ? await self?.debugWait(q) : try? await session.data(from: url)
+            let answer = Self.debugHeld ? await self?.debugWait(q) : try? await Self.route(session, profilePath).data(from: url)
             guard !Task.isCancelled, let self else { return }
             self.pending = nil
             guard let (data, response) = answer, (response as? HTTPURLResponse)?.statusCode == 200 else {

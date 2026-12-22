@@ -66,11 +66,13 @@ struct PrivacyPane: View {
                 SettingsToggleRow("Block cookie banners",
                                   detail: "Hides cookie banners from common consent tools.",
                                   isOn: $store.settings.blockCookieBanners)
-                SettingsCardDivider()
-                // Not in Arc: Cra's Chromium (fingerprinting-protection.patch).
-                SettingsToggleRow("Fingerprinting protection",
-                                  detail: "Adds faint noise to what fingerprinting sites read.",
-                                  isOn: $store.settings.fingerprintingProtection)
+                // Not in Arc: Cra's Chromium (fingerprinting-protection.patch), and only there.
+                if SettingsGate.fingerprintingProtection.isOpen(.init(settings: store.settings, ownEngine: EngineFramework.isChromiumEngine)) {
+                    SettingsCardDivider()
+                    SettingsToggleRow("Fingerprinting protection",
+                                      detail: "Adds faint noise to what fingerprinting sites read.",
+                                      isOn: $store.settings.fingerprintingProtection)
+                }
                 if store.settings.adBlocker == .cra {
                     SettingsCardDivider()
                     SettingsPlainRow("Block lists",
@@ -114,8 +116,10 @@ struct PrivacyPane: View {
                 }
                 SettingsCardDivider()
                 SettingsToggleRow("Match the time zone to the exit IP",
-                                  detail: "Pages see the time zone of the address they come from instead of this Mac’s, so the clock doesn’t give the proxy away. Open pages change at once.",
+                                  detail: "Pages see the time zone of the address they come from instead of this Mac’s, so the clock doesn’t give the proxy away. Open pages change at once. Pages in Safari’s engine keep this Mac’s.",
                                   isOn: $store.settings.matchTimeZoneToExitIP)
+                SettingsCardDivider()
+                PrivacyCheckRows(actions: actions)
             }
 
             // Not in Arc's settings (Arc leaves it to macOS's prompt): Crest and Ardia show this row, Victor's ask
@@ -139,11 +143,13 @@ struct PrivacyPane: View {
             }
 
             // GitHub #1311: Google Translate instead of Apple's on-device translation, Victor's yes (7 Dec 2026).
+            if EngineFramework.offers.pageTranslation {
             SettingsHeader("Translation").padding(.top, 20)
             SettingsFeatureCard {
                 SettingsToggleRow("Translate with Google",
                                   detail: "Faster, but sends the page’s text to Google.",
                                   isOn: $store.settings.translateWithGoogle)
+            }
             }
 
             SettingsHeader("Data").padding(.top, 20)

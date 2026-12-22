@@ -75,6 +75,32 @@ struct ProxySettingTests {
         #expect(ProxySetting.other("Auto-detect").prefJSON == nil)
     }
 
+    /// A profile Chromium hasn't loaded yet is asked in its file, so nothing of its is requested around its proxy meanwhile.
+    @Test func readsAProfileThatHasntLoaded() {
+        func saved(_ json: String) -> ProxySetting { ProxySetting(preferencesFile: Data(json.utf8)) }
+        #expect(saved(#"{"proxy":{"mode":"fixed_servers","server":"http://203.0.113.7:8080"},"profile":{}}"#)
+                == .server(ProxyServer(scheme: .http, host: "203.0.113.7", port: 8080)))
+        #expect(saved(#"{"profile":{}}"#) == .system)
+        #expect(saved("not json") == .system)
+        // An extension's proxy is among its own settings.
+        #expect(saved(#"{"extensions":{"settings":{"abc":{"preferences":{"proxy":{"mode":"pac_script"}}}}}}"#).isProxied == true)
+        #expect(saved(#"{"extensions":{"settings":{"abc":{"regular_only_preferences":{"proxy":{"mode":"direct"}}}}}}"#).isProxied == true)
+        #expect(saved(#"{"extensions":{"settings":{"abc":{"preferences":{}}}}}"#) == .system)
+    }
+
+    @Test func namesTheSitesSentAroundTheServer() {
+        func around(_ list: String) -> [String] {
+            ProxySetting.bypassed(prefJSON: #"{"mode":"fixed_servers","server":"http://h.example:1","bypass_list":"\#(list)"}"#)
+        }
+        #expect(around("a.example;*.b.example, https://c.example:8443") == ["a.example", "*.b.example", "https://c.example:8443"])
+        #expect(around("*") == ["*"])
+        #expect(around("*.cn") == ["*.cn"])
+        // This Mac and its network aren't sites.
+        #expect(around("<local>;<-loopback>;localhost;127.0.0.1;[::1];10.0.0.0/8;192.168.*;*.local;intranet;nas.local:5000") == [])
+        #expect(ProxySetting.bypassed(prefJSON: #"{"mode":"direct","bypass_list":"a.example"}"#) == [])
+        #expect(ProxySetting.bypassed(prefJSON: nil) == [])
+    }
+
     @Test func knowsWhetherPagesGoThroughAProxy() {
         #expect(ProxySetting.system.isProxied == nil)
         #expect(ProxySetting.direct.isProxied == false)

@@ -185,8 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             for window in self.mainWindows {
                 guard let manager = window.browsers, let page = manager.runtime(for: source), !page.discarded else { continue }
                 // Older frameworks and non-Chromium pages retain URL-only duplication.
-                guard page.browser.isMember(of: CraBrowser.self),
-                      page.browser.responds(to: NSSelectorFromString("initWithFrame:url:delegate:incognito:profilePath:duplicating:"))
+                guard page.browser is StockPage || page.browser.isMember(of: CraBrowser.self)
+                        && page.browser.responds(to: NSSelectorFromString("initWithFrame:url:delegate:incognito:profilePath:duplicating:"))
                 else { return }
                 manager.duplicatePage(page.browser, into: copy)
                 return
@@ -3684,6 +3684,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     self.settingsWindow?.close()
                     window.showWindow(nil)
                 },
+                openSettings: { [weak self] place in self?.settingsController?.show(place) },
                 installCrx: { [weak self] url in self?.installCrx(url) },
                 clearContainerData: { [weak self] id in
                     guard let self else { return }
@@ -3785,7 +3786,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let file = NSMenu(title: L10n.tr("File"))
         for (i, section) in FileMenu.sections.enumerated() {
             if i > 0 { file.addItem(.separator()) }
-            for id in section { file.addItem(item(id)) }
+            for id in section where EngineFramework.offers.command(id) { file.addItem(item(id)) }
         }
         menubar.addItem(submenu: file, title: L10n.tr("File"))
 

@@ -7,6 +7,9 @@ final class LinkSummaryImageFetch {
     nonisolated static let timeout: TimeInterval = 8
     private let configuration: URLSessionConfiguration
     private let clock: Scheduler
+    /// The configuration a profile's picture is fetched with: the one it gets, or one that goes through the profile's proxy
+    /// (NetworkPrivacy.install, ProfileRoute).
+    static var route: (URLSessionConfiguration, _ profilePath: String?) -> URLSessionConfiguration = { configuration, _ in configuration }
 
     init(configuration: URLSessionConfiguration = .ephemeral, clock: Scheduler? = nil) {
         self.configuration = configuration.copy() as! URLSessionConfiguration
@@ -58,7 +61,6 @@ final class LinkSummaryImageFetch {
                 self.configuration.httpShouldSetCookies = false
                 self.configuration.urlCredentialStorage = nil
                 self.configuration.urlCache = nil
-                self.configuration.httpAdditionalHeaders = nil
                 let delegates = OperationQueue()
                 delegates.maxConcurrentOperationCount = 1
                 delegates.underlyingQueue = self.queue

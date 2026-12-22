@@ -15,13 +15,16 @@ public struct SiteIconQueue {
         /// On screen: in its list's clip view, in the space the window shows.
         public var visible: Bool
         public var incognito: Bool
+        /// The Chromium folder of the row's profile, nil for Default: the site is asked the way that profile's pages go.
+        public var profilePath: String?
 
-        public init(url: String, iconKey: String?, preset: Bool = false, visible: Bool = true, incognito: Bool) {
+        public init(url: String, iconKey: String?, preset: Bool = false, visible: Bool = true, incognito: Bool, profilePath: String? = nil) {
             self.url = url
             self.iconKey = iconKey
             self.preset = preset
             self.visible = visible
             self.incognito = incognito
+            self.profilePath = profilePath
         }
     }
 
@@ -30,6 +33,8 @@ public struct SiteIconQueue {
     public struct Fetch: Equatable {
         public let host: String
         public let origin: URL
+        /// The row's profile, the first to ask.
+        public var profilePath: String?
     }
 
     public let cap: Int
@@ -51,7 +56,8 @@ public struct SiteIconQueue {
             if isVisible, let i = margin.firstIndex(where: { $0.host == host }) { visible.append(margin.remove(at: i)) }
             return inFlight.contains(host) || visible.contains { $0.host == host } || margin.contains { $0.host == host }
         }
-        guard let fetch = Self.fetch(for: row.url, host: host) else { return false }
+        guard var fetch = Self.fetch(for: row.url, host: host) else { return false }
+        fetch.profilePath = row.profilePath
         asked.insert(host)
         if isVisible { visible.append(fetch) } else { margin.append(fetch) }
         return true

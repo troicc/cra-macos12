@@ -820,8 +820,8 @@ final class SpaceListView: NSView, NSDraggingSource {
                     // and those of spaces paged out of view.
                     let visible = self.placed(row).intersects(self.scrollView.contentView.bounds)
                         && store.showsSpace(self.spaceID, in: self, window: window)
-                    SiteIconLoader.shared.want(.init(url: tab.url, iconKey: tab.iconKey, visible: visible, incognito: incognito),
-                                               into: self.favicons)
+                    SiteIconLoader.shared.want(.init(url: tab.url, iconKey: tab.iconKey, visible: visible, incognito: incognito,
+                                                     profilePath: store.profilePath(item: item.id)), into: self.favicons)
                 }
                 let (homeImg, homeFlip) = navigatedAway ? icon(tab.customIconKey ?? FaviconKey.sectionKey(for: tab.savedURL)) : (img, flip)
                 let developerMode = store.settings.isDeveloperMode(url: tab.url)
@@ -954,8 +954,8 @@ final class SpaceListView: NSView, NSDraggingSource {
         case .tab(let id, let k):
             key = k
             if !favicons.hasOwnImage(forKey: k), let tab = store.item(id)?.tab {
-                SiteIconLoader.shared.want(.init(url: tab.url, iconKey: k, visible: visible(), incognito: incognito),
-                                           into: favicons)
+                SiteIconLoader.shared.want(.init(url: tab.url, iconKey: k, visible: visible(), incognito: incognito,
+                                                 profilePath: store.profilePath(item: id)), into: favicons)
             }
         case .easel: return (shown, Self.easelGlyph, false)
         case .folder, .empty: return (shown, nil, false)

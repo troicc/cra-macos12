@@ -15,6 +15,9 @@ enum EngineFramework {
     /// Built on Chrome's own framework (the engine), not on CEF.
     static let isChromiumEngine: Bool = bundleURL?.deletingPathExtension().lastPathComponent == names[0]
 
+    /// What there is to show and run on this engine.
+    static let offers = EngineOffers(ownEngine: isChromiumEngine)
+
     /// The framework's binary.
     static var binaryURL: URL? {
         guard let bundle = bundleURL else { return nil }

@@ -15,6 +15,9 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "Packages/CraCore/Sources/CraCore/SettingsIndex+Entries.swift")
 
+# A view that opens in a sheet: its rows aren't on the page, so a search for one lights the page's row that opens it.
+SHEET = "sheet"
+
 # The files each tab's rows are written in, in SettingsTab's order, and for a tab with pages each page's
 # (SettingsPage's order, as "tab/page").
 FILES = [
@@ -38,7 +41,11 @@ FILES = [
     ("system/about", [("Sources/Cra/UI/Settings/SystemPages.swift", "", "struct SystemAboutPage")]),
     ("system/environment", [("Sources/Cra/UI/Settings/SystemPages.swift", "", "struct SystemEnvironmentPage"), "Sources/Cra/UI/Settings/KeepActiveSitesView.swift"]),
     ("system/reports", ["Sources/Cra/Perf/PerformancePane.swift"]),
-    ("privacy", ["Sources/Cra/UI/Settings/PrivacyPane.swift", "Sources/Cra/UI/Settings/DNSProviderMenu.swift",
+    ("privacy", [("Sources/Cra/UI/Settings/PrivacyPane.swift", "", "struct PrivacyPane"),
+                 ("Sources/Cra/UI/Settings/PrivacyCheckRows.swift", "Exit IP"),
+                 ("Sources/Cra/UI/Settings/PrivacyPane.swift", "Connection security", "struct SecureDNSRows"),
+                 ("Sources/Cra/UI/Settings/PrivacyPane.swift", "Block lists", "struct BlockListRows", SHEET),
+                 "Sources/Cra/UI/Settings/DNSProviderMenu.swift",
                  "Sources/Cra/UI/Settings/FilterListGroupCard.swift"]),
     ("extensions", ["Sources/Cra/UI/Settings/ExtensionsPane.swift", "Sources/Cra/UI/Settings/PluginsPane.swift"]),
 ]
@@ -97,6 +104,7 @@ def entries():
                 path, section, *only = item
             else:
                 path, section, only = item, "", []
+            sheet = SHEET in only
             src = open(os.path.join(ROOT, path), encoding="utf-8").read()
             if only:
                 # One view of a file with several: from its declaration to the next top-level declaration.
@@ -115,6 +123,8 @@ def entries():
             marks.sort()
             for i, (start, kind, title, end) in enumerate(marks):
                 if not title or "…" == title:
+                    continue
+                if kind == "header" and sheet:
                     continue
                 if kind == "header":
                     section = title
@@ -136,7 +146,7 @@ def entries():
                     continue
                 seen.add(key)
                 # A kit row marks itself; a plain button or switch is found through its section's header.
-                out.append((tab, section, title, detail, kind == "row"))
+                out.append((tab, section, title, detail, kind == "row" and not sheet))
     return out
 
 

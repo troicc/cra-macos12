@@ -115,7 +115,7 @@ struct SystemAboutPage: View {
             // Arc's Advanced buttons.
             HStack(spacing: 16) {
                 Button(L10n.tr("More Settings…")) { actions.openURL("chrome://settings") }
-                ResetTranslatedSitesButton(reset: actions.resetTranslatedSitePrompts)
+                if EngineFramework.offers.pageTranslation { ResetTranslatedSitesButton(reset: actions.resetTranslatedSitePrompts) }
                 Spacer(minLength: 0)
             }
             .padding(.top, 14)

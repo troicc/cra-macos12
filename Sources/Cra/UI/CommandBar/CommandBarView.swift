@@ -518,7 +518,8 @@ final class CommandBarView: NSView {
             // No icon, or only its host's, which another app on the host may have left (#909): ask for its section's.
             if !favicons.hasOwnImage(forKey: s.faviconKey), let url = s.url {
                 let incognito = c.store.window().isIncognito || s.tabID.map(c.store.isIncognito(item:)) == true
-                SiteIconLoader.shared.want(.init(url: url, iconKey: s.faviconKey, preset: s.isPresetSite, incognito: incognito), into: favicons)
+                SiteIconLoader.shared.want(.init(url: url, iconKey: s.faviconKey, preset: s.isPresetSite, incognito: incognito,
+                                                 profilePath: c.profilePath(ofRow: s)), into: favicons)
             }
             let space: Space?
             switch s.kind {

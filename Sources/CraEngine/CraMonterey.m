@@ -7,6 +7,14 @@
 
 static char kIgnoresSafeArea;
 
+@interface NSObject (CraWebsiteDataStoreConfiguration)
+- (instancetype)initNonPersistentConfiguration;
+- (instancetype)_initWithConfiguration:(id)configuration;
+- (void)setProxyConfiguration:(NSDictionary *)proxy;
+- (void)setPreventsSystemHTTPProxyAuthentication:(BOOL)prevents;
+- (void)_setCookieStorageFile:(NSURL *)file;
+@end
+
 /// The rect of a view in the title bar's band (the top 28 pt) that macOS leaves out of window drags, which the window server
 /// starts itself. Since macOS 14 AppKit goes by mouseDownCanMoveWindow. On 12 and 13 it leaves out only a view that accepts
 /// first responder and handles mouseDown:. On the upper part of Cra's sidebar and toolbar buttons the window moved with the
@@ -196,6 +204,27 @@ static LSSharedFileListItemRef CopyLoginItem(LSSharedFileListRef list) {
     return done;
 }
 #pragma clang diagnostic pop
+
+/// WebKit's own configuration for a data store (_WKWebsiteDataStoreConfiguration), which isn't in its headers. The default
+/// store takes no proxy at all, and a store reads its configuration once, as it is made.
+static BOOL TakesProxies(Class configuration) {
+    for (NSString *name in @[@"initNonPersistentConfiguration", @"setProxyConfiguration:", @"setPreventsSystemHTTPProxyAuthentication:", @"_setCookieStorageFile:"])
+        if (![configuration instancesRespondToSelector:NSSelectorFromString(name)]) return NO;
+    return [NSClassFromString(@"WKWebsiteDataStore") instancesRespondToSelector:NSSelectorFromString(@"_initWithConfiguration:")];
+}
+
++ (BOOL)websiteDataStoresTakeProxies { return TakesProxies(NSClassFromString(@"_WKWebsiteDataStoreConfiguration")); }
+
++ (id)websiteDataStoreWithProxy:(NSDictionary<NSString *, id> *)proxy cookieFile:(NSURL *)cookieFile {
+    Class kind = NSClassFromString(@"_WKWebsiteDataStoreConfiguration");
+    if (!TakesProxies(kind)) return nil;
+    id configuration = cookieFile ? [[kind alloc] init] : [[kind alloc] initNonPersistentConfiguration];
+    [configuration setProxyConfiguration:proxy];
+    // Else macOS asks for the proxy's password itself, in an alert of its own over every app.
+    [configuration setPreventsSystemHTTPProxyAuthentication:YES];
+    if (cookieFile) [configuration _setCookieStorageFile:cookieFile];
+    return [[NSClassFromString(@"WKWebsiteDataStore") alloc] _initWithConfiguration:configuration];
+}
 
 + (BOOL)dragsWindow:(NSWindow *)window at:(NSPoint)point {
     SEL drags = NSSelectorFromString(@"_shouldZoomInDragRegionAtLocation:");

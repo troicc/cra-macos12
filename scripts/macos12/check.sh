@@ -107,7 +107,7 @@ read -r w h <<< "${size:-0 0}"
 picture settings SettingsWindow
 
 # Last, since it is modal: a dialog's icon, title and message, and its card's own corners with nothing white in them.
-app "cra://action/quit"; sleep 1.2
+app "cra://debug?quit=menu"; sleep 1.2
 picture dialog DialogPanel
 look dialog "$RUN/out/dialog.png" 16 && pass "a dialog shows its text, with clean corners" || fail "a dialog shows its text, with clean corners"
 grep -h " fault: " "$CRALOG" && fail "no faults in cra.log" || pass "no faults in cra.log"

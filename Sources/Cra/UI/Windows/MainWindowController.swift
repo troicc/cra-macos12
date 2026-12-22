@@ -948,7 +948,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
             let runtime = browsers.runtime(for: id)
             let url = runtime?.browser.currentURL ?? tab.url
             guard PageEngineOverrides.allows(url), runtime?.movingToWebKit != true,
-                  !(runtime?.browser is NativePage), !anotherWindowOwnsPage(id) else { return nil }
+                  !(runtime?.browser is NativePage), !anotherWindowOwnsPage(id),
+                  PageEngines.webKitGoes(store.profilePath(item: id), store.isIncognito(item: id)) else { return nil }
             let current = runtime.map { PageEngines.engine(of: $0.browser) } ?? PageEngines.engine(for: url, tab: id)
             return (current, { [weak self] engine in
                 guard let self, !self.anotherWindowOwnsPage(id) else { return }
@@ -1272,7 +1273,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// The Safari's Engine row of the focused page as the Site Control Center shows it: any web page
     /// has one (#1203).
     func safariEngineRow() -> SafariEngineRow? {
-        guard let id = browsers.visibleTabID, let browser = browsers.runtime(for: id)?.browser, !(browser is NativePage) else { return nil }
+        guard let id = browsers.visibleTabID, let browser = browsers.runtime(for: id)?.browser, !(browser is NativePage),
+              PageEngines.webKitGoes(browser.profilePath, browser.isIncognito) else { return nil }
         return PageEngines.videoPages.row(tab: id, url: browser.currentURL, engine: PageEngines.engine(of: browser),
                                           sites: PageEngines.sites, choices: PageEngines.choices)
     }

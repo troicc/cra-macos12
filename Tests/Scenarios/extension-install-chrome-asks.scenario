@@ -1,0 +1,20 @@
+# A package let go on chrome://extensions, on a stock CEF (docs/macos12.md). There Chrome asks in its own dialog, opens a
+# window of its own to say "added", and comes back to that window once the extension runs. The bridge closed it at once, and
+# Cra crashed after every install (upstream: scripts/cef-patches/extension-install-ui-null-tab.patch). Now it stays until
+# Chrome is done with it, and neither it nor its bubble is seen. On the engine Cra asks: extension-crx-drop.
+requires engine cef on the engine the question is Cra's own sheet (extension-crx-drop)
+budget rss=900
+cra://open?url=chrome://extensions/
+wait 3
+cra://debug?pageJS=chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode:true})
+wait 1
+cra://debug?dropFile=${FIXTURES}/Dropped.crx
+expect-log dropFile: entered=.* performed=true
+wait 2
+cra://debug?pageDialogs=install&press=Add extension
+expect-log page dialogs install: pressed Add extension
+wait 4
+cra://debug?pageDialogs=added
+expect-log page dialogs added: n=0
+cra://debug?cdp=Runtime.evaluate&params={"expression":"chrome.developerPrivate.getExtensionsInfo().then(l=>JSON.stringify(l.map(e=>[e.name,e.state])))","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*Cra Dropped CRX.*ENABLED

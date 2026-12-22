@@ -1,0 +1,32 @@
+# A profile whose proxy wants a password, and the exit address's time zone, from the first page of a launch.
+#
+# A page that asks the proxy before Cra has signed the profile in shows Chrome's "Sign in" prompt, for a password Cra has
+# saved: the pages a launch brings back, and an incognito window's first. They wait for the sign-in, at most 3 s.
+# A frame from another site runs in a process of its own, which no page's time zone override reaches: Chromium takes the
+# exit's zone for the Mac's in every process.
+budget rss=900 stalls50=20
+env CRA_TEST_PROXY_SIGN_IN=Default ${ORIGIN} cra:fixture
+cra://debug?matchTimeZone=on
+cra://debug?exitIPURL=http://exit-ip.auth.test/json
+cra://debug?proxy=${ORIGIN}&proxyUser=cra:fixture
+expect-log "GET http://exit-ip\.auth\.test/json HTTP/1\.1" 200
+wait 1
+cra://debug?exitIP=show
+expect-log exit ip Default: known 203\.0\.113\.7 JP Asia/Tokyo tz=Asia/Tokyo
+cra://open?url=http://restored.auth.test/
+expect-log "GET http://restored\.auth\.test/ HTTP/1\.1" 200
+wait 1
+
+relaunch
+wait 3
+# The page came back through the proxy, and never had to ask.
+reject-log "GET http://restored\.auth\.test/ HTTP/1\.1" 407
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'back:'.concat(location.host, ' ', document.title)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"back:restored\.auth\.test via proxy restored\.auth\.test"
+# A frame of another site reads the exit's time zone, as its page does.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"new Promise(r=>{onmessage=e=>r(e.data);const f=document.createElement('iframe');f.src='http://other.auth.test/';document.body.append(f)})","awaitPromise":true}
+expect-log Cra cdp Runtime.evaluate .*"value":"frame:Asia/Tokyo"
+# An incognito window goes through the same proxy, signed in before its first page, on the same clock.
+cra://debug?incognitoWindow=http://incognito.auth.test/
+expect-log "GET http://incognito\.auth\.test/ HTTP/1\.1" 200
+reject-log "GET http://incognito\.auth\.test/ HTTP/1\.1" 407

@@ -67,7 +67,7 @@ struct ProxySettingsCard: View {
             if let error {
                 SettingsFootnote(error).foregroundStyle(.red).padding(.top, 6)
             } else {
-                SettingsFootnote("When the proxy is down, pages fail instead of loading without it. WebRTC keeps to the proxy too. An HTTP or HTTPS proxy’s user name and password stay in your Keychain: Cra signs the profile in with them, so pages don’t ask. Chromium can’t sign in to SOCKS proxies.")
+                SettingsFootnote("When the proxy is down, pages fail instead of loading without it. WebRTC, tabs in this profile’s containers, search suggestions and site icons keep to the proxy too. An HTTP or HTTPS proxy’s user name and password stay in your Keychain: Cra signs the profile in with them, so pages don’t ask. Chromium can’t sign in to SOCKS proxies.")
                     .padding(.top, 6)
             }
         }

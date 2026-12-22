@@ -28,7 +28,7 @@ final class LinkSummaryService {
     private var titles: [LinkSummaryRequest: String] = [:]
 
     private let fetchPage: (LinkSummaryRequest) async -> LinkSummaryFetch.Page?
-    private let fetchImage: (URL, Bool) async -> NSImage?
+    private let fetchImage: (URL, LinkSummaryRequest) async -> NSImage?
     private let summarize: (URL, LinkSummaryContent.Extracted, String?, String, @escaping (LinkSummaryPrompt.Answer?) -> Void) async -> LinkSummaryPrompt.Answer?
 
     /// Concrete fetch/model boundaries also let the production lifecycle run on controlled input.
@@ -82,7 +82,7 @@ final class LinkSummaryService {
         let imageURL = content.imageURL(page: page.url).map { LinkSummaryPolicy.fetchURL(for: $0, httpsOnly: request.httpsOnly) }
         let imageTask: Task<Void, Never>? = imageURL.map { url in
             Task { @MainActor in
-                guard !Task.isCancelled, self.isAvailable, let image = await self.fetchImage(url, request.httpsOnly), !Task.isCancelled, self.isAvailable,
+                guard !Task.isCancelled, self.isAvailable, let image = await self.fetchImage(url, request), !Task.isCancelled, self.isAvailable,
                       !box.card.finished || box.card.result != nil else { return }
                 box.card.image = image
                 if box.card.finished { self.remember(image, for: request) }
@@ -134,8 +134,9 @@ final class LinkSummaryService {
     }
 
     /// Image failure leaves the summary usable; the parent retains ownership until completion.
-    private static func image(_ url: URL, httpsOnly: Bool) async -> NSImage? {
-        guard let data = await LinkSummaryImageFetch().load(url, httpsOnly: httpsOnly),
+    private static func image(_ url: URL, for request: LinkSummaryRequest) async -> NSImage? {
+        let fetch = LinkSummaryImageFetch(configuration: LinkSummaryImageFetch.route(.ephemeral, request.profilePath))
+        guard let data = await fetch.load(url, httpsOnly: request.httpsOnly),
               let image = NSImage(data: data), image.size.width > 0 else { return nil }
         return image
     }

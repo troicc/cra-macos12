@@ -181,4 +181,12 @@ public enum ExitTimeZone {
         guard enabled, let zone = info?.timeZone, TimeZone(identifier: zone) != nil else { return nil }
         return zone
     }
+
+    /// The zone all of Chromium's processes take for the Mac's, nil for the Mac's own. A page's override reaches its own frames
+    /// and their workers; a frame from another site and a service worker run in processes of their own, where a script read
+    /// the Mac's clock. There is one such zone for all profiles, so it is set only while every loaded one wants the same.
+    public static func forEveryProcess(_ overrides: [String?]) -> String? {
+        guard let first = overrides.first, let zone = first, overrides.allSatisfy({ $0 == zone }) else { return nil }
+        return zone
+    }
 }

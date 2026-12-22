@@ -8,7 +8,7 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 source scripts/harness-cracore.sh
 xcrun swiftc -swift-version 5 -parse-as-library ${CRA_TEST_SWIFTC_FLAGS:-} \
   "${CRACORE[@]}" Sources/Cra/Perf/Perf.swift \
-  Sources/Cra/App/KeyBindings.swift Sources/Cra/Services/KeyboardLayoutCharacters.swift \
+  Sources/Cra/App/KeyBindings.swift Sources/Cra/App/EngineFramework.swift Sources/Cra/Services/KeyboardLayoutCharacters.swift \
   Sources/Cra/Services/Persistence.swift Sources/Cra/Services/CraLog.swift \
   Tests/KeyBindingsTests.swift -o "$TEST_DIR/key-binding-tests"
 mkdir -p "$TEST_DIR/data"

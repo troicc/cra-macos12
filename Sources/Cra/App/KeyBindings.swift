@@ -449,7 +449,7 @@ extension KeyBindingRegistry {
             list.append(KeyAction(id: "moveTabToSpace\(n)", name: L10n.key("Move Tab to Space \(n)"), section: .spaces,
                                   shortcuts: [Shortcut("\(n)", [.command, .control])], inCommandBar: false))
         }
-        return list
+        return list.filter { EngineFramework.offers.command($0.id) }
     }()
 }
 

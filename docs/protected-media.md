@@ -339,6 +339,22 @@ Chromium page. A list update reaches open pages from their next load. Not on Web
 (WebKit can't replace a response) and the AdShield and page-recovery helpers, which are Chromium's.
 Tested by `WebKitContentRulesTests` and `webkit-ad-blocking.scenario`.
 
+## A profile's proxy
+
+A profile can have a proxy of its own on the macOS 12 port (Settings ▸ Profiles ▸ Network). WebKit follows macOS's proxy
+settings and knows nothing of Chromium's `proxy` pref: a page that moved here for a protected video, sign-in cookies and
+all, showed the site this Mac's address. Now it goes the way the profile's Chromium pages go (`WebKitRoute` in CraCore).
+
+- An HTTP or SOCKS5 server goes into the profile's data store: `proxyConfigurations` from macOS 14. Before it a store takes
+  a proxy only as it is made, from a configuration WebKit keeps to itself (`CraMonterey.websiteDataStoreWithProxy:cookieFile:`).
+  Checked on 12.6: pages, media and HLS segments go through it, names are the proxy's to look up, cookies stay. The proxy's
+  password comes to the page's navigation delegate; without `preventsSystemHTTPProxyAuthentication` macOS asks for it in an
+  alert of its own. On 12 and 13 a plain http page shows a password proxy's 407: CFNetwork never asks for those.
+- A script, rules, SOCKS4 or a proxy spoken to over TLS can't be handed over: such a profile's pages all stay in Chromium.
+- WebKit's peer connections send UDP around any proxy, so its pages have none in a profile with one, nor with "Keep WebRTC
+  behind the proxy" on.
+- When the proxy changes, the profile's open WebKit pages open again. The exit address's time zone isn't matched here.
+
 ## What a WebKit page doesn't have
 
 - **Chrome extensions**, including password managers' autofill: those services are signed into

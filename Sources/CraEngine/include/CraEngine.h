@@ -622,10 +622,25 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
 /// Default) and the proxy's host and port, or nil to leave it to Chrome's sign-in dialog. Called on
 /// any thread, Chromium's IO thread included: it must not touch the main thread's state.
 + (void)setProxyCredentialsHandler:(nullable NSArray<NSString *> * _Nullable (^)(NSString * _Nullable profilePath, NSString *host, NSInteger port))handler;
+/// The `proxy` pref, as JSON, that a Chromium folder takes over from the profile it belongs to (a tab container, an agent's
+/// clean profile), nil for a profile. Asked on the main thread as a folder loads, before its first page, and for every
+/// loaded one whenever a proxy changes.
++ (void)setFollowedProxyResolver:(nullable NSString * _Nullable (^)(NSString *path))resolver;
+/// Whether the profile's proxy (its `proxy` pref as JSON) has a password saved. Such a profile signs in to it as it loads
+/// and when its proxy changes, on the main thread, and its first pages wait for that (3 s at most): Chrome-style CEF shows
+/// Chrome's own prompt for a page's challenge, and Chromium keeps a sign-in for the whole profile once it has one.
++ (void)setProxySignInResolver:(nullable BOOL (^)(NSString * _Nullable proxyJSON, NSString * _Nullable profilePath))resolver;
+/// The sign-in again for every loaded profile and the incognito session, which no page waits for: Chrome forgot it (Delete
+/// browsing data), or the network wasn't up yet.
++ (void)signInToProxies;
 /// The time zone pages of a profile see (Emulation.setTimezoneOverride on each page; Date, Intl
-/// and workers in the page's process follow). Nil or empty is the Mac's own. Not for incognito.
+/// and workers in the page's process follow). Nil or empty is the Mac's own. Incognito pages take Default's.
 + (void)setTimeZoneOverride:(nullable NSString *)timeZone forProfile:(nullable NSString *)profilePath;
 + (nullable NSString *)timeZoneOverrideForProfile:(nullable NSString *)profilePath;
+/// The zone Chromium takes for the Mac's in every process, nil for the Mac's own: for the frames of other sites and the
+/// service workers no page's override reaches. Asked on the main thread when a page starts to load and after each
+/// +setTimeZoneOverride:forProfile:.
++ (void)setProcessTimeZoneResolver:(nullable NSString * _Nullable (^)(void))resolver;
 /// Arc's View ▸ Appearance ("Websites, Easels, and Notes will use:"): 0 Automatic (the Mac's),
 /// 1 Light, 2 Dark. Chrome's colour mode in every profile, which pages' prefers-color-scheme and
 /// Chrome's own pages follow; profiles that load later get it too.
@@ -679,7 +694,7 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
                    useChromeStyle:(BOOL)useChromeStyle
                   useMockKeychain:(BOOL)useMockKeychain;
 /// Chromium features to turn on at start beside the engine's own (ChromiumStartFeatures), set before
-/// -runMessageLoop. The CEF bridge ignores them.
+/// -runMessageLoop. The CEF bridge takes the ones set before -initialize… (StockFeatures).
 + (void)setEnabledFeatures:(NSArray<NSString *> *)features;
 /// Runs the Chromium-integrated AppKit run loop. Returns after -quitMessageLoop.
 + (void)runMessageLoop;
@@ -832,6 +847,16 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
 + (void)fetchPluginURL:(NSString *)url headers:(nullable NSDictionary<NSString *, NSString *> *)headers
           profilePath:(nullable NSString *)profilePath
            completion:(void (^)(NSInteger status, NSString *finalURL, NSString *mimeType, NSString *body))completion;
+/// One of the app's own requests for a site on behalf of a profile (nil is Default): its icon, a link's picture, the
+/// search engine's suggestions. As the profile's pages go, through its proxy and never around it, with Chromium's user
+/// agent and languages, but with no cookies and nothing kept in its cache. A redirect isn't followed: it is the response,
+/// with its Location. `response` comes once, then `data` as it arrives, then `done` with 0 or a net error, all on the main
+/// queue. The returned block ends the request; nothing is told after it. Main thread only.
++ (void (^)(void))requestURL:(NSString *)url headers:(nullable NSDictionary<NSString *, NSString *> *)headers
+                 profilePath:(nullable NSString *)profilePath
+                    response:(void (^)(NSInteger status, NSDictionary<NSString *, NSString *> *headers))response
+                        data:(void (^)(NSData *data))data
+                        done:(void (^)(NSInteger netError))done;
 /// Same, inside an attached target's session (Target.attachToTarget with flatten).
 + (void)sendBrowserDevToolsMethod:(NSString *)method params:(NSString *)params sessionID:(nullable NSString *)sessionID
                        completion:(void (^)(NSString * _Nullable result, NSString * _Nullable error))completion;
@@ -873,7 +898,8 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
 /// in all of them; websites' cookies and logins stay each profile's own. Replaces the whole map. Does nothing on CEF.
 + (void)setSharedExtensionStorage:(NSDictionary<NSString *, NSDictionary<NSString *, id> *> *)homes;
 /// Turns an extension on or off in a loaded profile (nil profilePath is Default), as chrome://extensions' switch does.
-/// NO when the profile hasn't loaded (this doesn't load it) or the extension isn't there. NO on CEF.
+/// NO when the profile hasn't loaded (this doesn't load it) or the extension isn't there. On CEF YES says it was asked for:
+/// the settings change handler tells when it is done.
 + (BOOL)setExtensionEnabled:(NSString *)extensionID enabled:(BOOL)enabled profilePath:(nullable NSString *)profilePath
     NS_SWIFT_NAME(setExtensionEnabled(_:enabled:profilePath:));
 /// A profile's pref as Chromium holds it now (nil profilePath is Default), as JSON: how Cra reads
@@ -990,3 +1016,6 @@ FOUNDATION_EXTERN void CraRecordFatalException(NSException *exception) NS_SWIFT_
 FOUNDATION_EXTERN const char *_Nullable CraRecordedFatalException(void) NS_SWIFT_NAME(craRecordedFatalException());
 
 NS_ASSUME_NONNULL_END
+
+// Last: a category on CraBrowser (macOS 12 port).
+#import "CraStockCEF.h"

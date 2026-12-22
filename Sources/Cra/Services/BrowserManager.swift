@@ -1662,6 +1662,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             if !browser.isIncognito, let clear = BrowsingDataClear.webKitClear(messageJSON: message, now: self.clock.now) {
                 WebKitStores.clear(clear, profilePath: browser.profilePath)
             }
+            // Chrome forgets the proxy's sign-in with the cookies or the passwords, and every page then asked for it.
+            Self.browsingDataCleared()
             if browser.currentURL.hasPrefix("chrome://settings") { self.watchClearBrowsingData(browser, item: id) }
         })
     }
@@ -2749,6 +2751,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// Arc's Boosts: the site's boost for this page (set by the app; BoostStore), nil for none. `engineTints`:
     /// the page's engine draws the tint (`tint`, Boost.Colorize.engineString), so `css` leaves it out (#602).
     static var boostFor: ((_ url: String, _ engineTints: Bool) -> (css: String, js: String, tint: String?)?)?
+    /// Chrome's Delete browsing data was confirmed on a page (NetworkPrivacy).
+    static var browsingDataCleared: () -> Void = {}
 
     /// Every page on `host` gets its boost again (the editor's changes, live).
     func reapplyBoosts(host: String) {
@@ -3498,7 +3502,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// an older one's place in the page, and a page that navigates away ends its own.
     private func watchProtectedVideo(_ id: UUID, _ browser: CraBrowser) {
         guard let rt = runtimes[id], rt.browser === browser, !(browser is NativePage), PageEngines.engine(of: browser) == .chromium,
-              PageEngines.sites.mixedSite(for: browser.currentURL) != nil else { return }
+              PageEngines.sites.mixedSite(for: browser.currentURL) != nil,
+              PageEngines.webKitGoes(browser.profilePath, browser.isIncognito) else { return }
         rt.protectedVideoWatch &+= 1
         let watch = rt.protectedVideoWatch
         let params = Self.jsonObjectString(["expression": PageScript.protectedVideoRequest, "returnByValue": true, "awaitPromise": true])
@@ -3623,7 +3628,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     /// loading; a newer ask takes an older one's place, and a page that navigates away ends its own.
     private func watchWidevineFailure(_ id: UUID, _ browser: CraBrowser) {
         guard let rt = runtimes[id], rt.browser === browser, !(browser is NativePage), PageEngines.engine(of: browser) == .chromium,
-              PageEngines.sites.movesWhenWidevineFails(at: browser.currentURL, choices: PageEngines.choices, incognito: browser.isIncognito)
+              PageEngines.sites.movesWhenWidevineFails(at: browser.currentURL, choices: PageEngines.choices, incognito: browser.isIncognito),
+              PageEngines.webKitGoes(browser.profilePath, browser.isIncognito)
         else { return }
         rt.widevineFailureWatch &+= 1
         let watch = rt.widevineFailureWatch

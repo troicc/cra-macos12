@@ -551,6 +551,12 @@ extension CommandBarController {
         onNoticeLearnMore()
     }
 
+    /// The Chromium folder a row's page loads in, nil for Default: its tab's, else its space's or the bar's.
+    func profilePath(ofRow row: Suggestion) -> String? {
+        if let tab = row.tabID { return store.profilePath(item: tab) }
+        return store.profilePath(space: row.spaceID ?? focusedSpaceID ?? store.focusedSpaceID)
+    }
+
     /// Whether row `index` is a visited page's or an archived tab's, which Arc's ✕ and ⌥⌘⌫ delete (#779).
     func canDelete(row index: Int) -> Bool {
         guard scope == nil, result.items.indices.contains(index), !store.window().isIncognito else { return false }

@@ -198,6 +198,8 @@ if [ "$ENGINE" = chromium ]; then
 else
   FW_NAME="Chromium Embedded Framework"
   clone_tree "$ROOT/$CEF_DIR/Release/$FW_NAME.framework" "$APP/Contents/Frameworks/$FW_NAME.framework"
+  # Before the framework is signed: an extension's popup came two seconds after its click.
+  scripts/macos12/cef-popup-wait.py "$APP/Contents/Frameworks/$FW_NAME.framework/$FW_NAME"
 fi
 # Sparkle's XPC services are only for sandboxed apps; Cra uses Autoupdate and Updater.app.
 if [ "$IDENTITY" = "-" ] && [ -f "$ROOT/vendor/sparkle/VERSION" ] && \

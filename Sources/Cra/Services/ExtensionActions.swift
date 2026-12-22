@@ -64,7 +64,15 @@ final class ExtensionActions {
         do {
             // Turned off in chrome://extensions moments ago: Chromium writes that to the
             // profile's prefs ~10 s later, and triggerAction on it crashes Chromium (#41).
-            if inDefaultProfile, await isTurnedOff(extensionID) { throw Failure.turnedOff }
+            if !EngineFramework.isChromiumEngine {
+                switch stockClick(extensionID, on: browser) {
+                case .nothing: throw Failure.turnedOff
+                case .sidePanel(let url): toggleSidePanel(extensionID, url: url, from: browser); return true
+                case .action: break
+                }
+            } else if inDefaultProfile, await isTurnedOff(extensionID) {
+                throw Failure.turnedOff
+            }
             let tab = try await tabTarget(for: browser)
             // Chrome runs the action on its window's active tab, whichever tab the target names (ExtensionActionViewModel::
             // ExecuteUserAction): the page becomes that tab first. Cra makes a page the active tab as it takes the focus,
@@ -193,6 +201,22 @@ final class ExtensionActions {
     private func isTurnedOff(_ extensionID: String) async -> Bool {
         let list = (try? await call("Extensions.getExtensions"))?["extensions"] as? [[String: Any]] ?? []
         return list.first { $0["id"] as? String == extensionID }?["enabled"] as? Bool == false
+    }
+
+    private static func profileFolder(of browser: CraBrowser) -> String {
+        browser.profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default"
+    }
+
+    /// On stock CEF: what the button may do now, in any profile (ExtensionClick).
+    private func stockClick(_ extensionID: String, on browser: CraBrowser) -> ExtensionClick {
+        ExtensionClick(extensionID, settings: ExtensionStore.liveExtensionSettings(inProfile: Self.profileFolder(of: browser)),
+                       panelPath: ExtensionStore.shared.entries.first { $0.extensionID == extensionID }?.sidePanelPath)
+    }
+
+    /// What Chromium's sidePanelRequested asks for on Cra's own engine.
+    private func toggleSidePanel(_ extensionID: String, url: String, from browser: CraBrowser) {
+        let request = ExtensionSidePanelRequest(extensionID: extensionID, profile: Self.profileFolder(of: browser), kind: .toggle, url: url, targetID: "")
+        sidePanelHandler?(request, liveTabs().first { $0.browser === browser }?.tab)
     }
 
     /// The tab target that holds this browser's page: attach to each tab target and let it

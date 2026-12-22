@@ -123,6 +123,8 @@ extension ExtensionStore {
         var popupPath: String?
         /// options_ui.page or options_page, relative to the folder.
         var optionsPath: String?
+        /// side_panel.default_path, relative to the folder.
+        var sidePanelPath: String?
         /// Installed by Chrome into the profile (Web Store); Chrome owns the folder and
         /// loads changes at once, so removing goes through chrome://extensions.
         var managedByChrome = false
@@ -918,7 +920,8 @@ extension ExtensionStore {
                      icon: actionIcons.flatMap { ExtensionImporter.icon($0, folder: dir, points: 16) }
                         ?? ExtensionImporter.icon(manifest: m, folder: dir, points: 16),
                      logoCache: Entry.LazyLogo(icons: logoIcons, folder: dir),
-                     popupPath: (action?["default_popup"] as? String).flatMap { $0.isEmpty ? nil : $0 }, optionsPath: options)
+                     popupPath: (action?["default_popup"] as? String).flatMap { $0.isEmpty ? nil : $0 }, optionsPath: options,
+                     sidePanelPath: (m["side_panel"] as? [String: Any])?["default_path"] as? String)
     }
 
     /// Chromium's ID: the first 128 bits of SHA-256 over the manifest key (or the
