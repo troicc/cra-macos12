@@ -12,7 +12,7 @@ struct AppIconCatalogTests {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
 
-    @Test(.bug("https://github.com/crabrowser/cra/issues/739")) func theBundledIconHasALightADarkAndATintedLook() throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/739"), .enabled(if: IconTools.compileIcons)) func theBundledIconHasALightADarkAndATintedLook() throws {
         let out = FileManager.default.temporaryDirectory.appendingPathComponent("cra-app-icon-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: out) }
         let compiled = try Self.run(Self.root.appendingPathComponent("scripts/compile-app-icon.sh").path, out.path)

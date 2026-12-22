@@ -56,8 +56,12 @@ extension URLComponents {
         self.init(string: string)
     }
 
+    /// The host as the address spells it: from macOS 13 Foundation turns a name of other letters into its ASCII form there.
     var encodedHost: String? {
-        get { percentEncodedHost }
+        get {
+            if #available(macOS 13.0, *) { return (self as NSURLComponents).encodedHost }
+            return percentEncodedHost
+        }
         set { percentEncodedHost = newValue }
     }
 }

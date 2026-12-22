@@ -16,12 +16,18 @@ final class FloatingSidebarGround: NSView {
     private let capture: CALayer? = {
         let c = ShellView.makeBehindWindowCapture()
         c?.setValue(false, forKey: "allowsSubstituteColor")
-        if OverlayGround.material(drawnInWindow: FloatingSidebarController.inWindow) == .withinWindow {
-            c?.setValue(false, forKey: "windowServerAware")
-            c?.setValue(nil, forKey: "groupName")
-        }
         return c
     }()
+    /// The capture's group as made, for one behind its window.
+    private lazy var group = capture?.value(forKey: "groupName")
+
+    /// Takes what is behind its window (in a panel), or what the window draws under it.
+    func setDrawnInWindow(_ inWindow: Bool) {
+        let group = group
+        let within = OverlayGround.material(drawnInWindow: inWindow) == .withinWindow
+        capture?.setValue(!within, forKey: "windowServerAware")
+        capture?.setValue(within ? nil : group, forKey: "groupName")
+    }
     private let dim = CALayer()
     private let lift = CALayer()
     /// Whether its capture draws AppKit's flat substitute colour while the window server resolves it (#1461); nil without one.
@@ -44,6 +50,7 @@ final class FloatingSidebarGround: NSView {
         layer?.addSublayer(dim)
         layer?.addSublayer(lift)
         isHidden = true
+        setDrawnInWindow(FloatingSidebarController.inWindow)
     }
 
     required init?(coder: NSCoder) { fatalError() }

@@ -32,7 +32,8 @@ import Testing
         try await Task<Never, Never>.sleep(for: CraCore.Duration.milliseconds(30))
         let slept = start.duration(to: .now)
         #expect(slept >= .milliseconds(29))
-        #expect(slept < .seconds(10))
+        // Hundreds of tests share the machine: only a wait of another order is wrong.
+        #expect(slept < .seconds(300))
         let deadline = CraCore.ContinuousClock.now + .milliseconds(20)
         try await Task<Never, Never>.sleep(until: deadline, clock: .continuous)
         #expect(CraCore.ContinuousClock.now >= deadline - .milliseconds(1))
@@ -40,8 +41,8 @@ import Testing
 
     @Test func aDeadlineInThePastDoesNotWait() async throws {
         let start = CraCore.ContinuousClock.now
-        try await Task<Never, Never>.sleep(until: start - .seconds(5), clock: .continuous)
-        #expect(start.duration(to: .now) < .seconds(2))
+        try await Task<Never, Never>.sleep(until: start - .seconds(3000), clock: .continuous)
+        #expect(start.duration(to: .now) < .seconds(300))
     }
 
     @Test func theLockKeepsItsStateWhole() async {

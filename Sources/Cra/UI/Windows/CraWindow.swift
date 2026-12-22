@@ -502,7 +502,11 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
         let roster = InWindowPanelRoster(window: self)
         // A Peek is still a window over this one: the overlays opened meanwhile are windows too, so the ⌘T bar opened
         // from it stays over it (#379), and a folder's preview from the sidebar slid out over it isn't under it.
-        roster.drawsOverlays = { [weak self] in (self?.windowController as? MainWindowController)?.peekOver != true }
+        // So is a page beside its docked DevTools on stock CEF: it lies over everything drawn in this window.
+        roster.drawsOverlays = { [weak self] in
+            guard let main = self?.windowController as? MainWindowController else { return true }
+            return !main.peekOver && !main.pageLiesOverWindow
+        }
         roster.isPage = { NSStringFromClass(type(of: $0)) == "RenderWidgetHostViewCocoa" }
         return roster
     }()

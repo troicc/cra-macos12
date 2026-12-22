@@ -7,6 +7,7 @@
 #include "include/views/cef_window_delegate.h"
 #include <crt_externs.h>
 #include <dlfcn.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #include <atomic>
 #include <map>
@@ -271,6 +272,90 @@ static void CraAfterChromeMenu(CraBrowser* page, void (^work)(void)) {
     if (!g_chromeMenuUp || g_chromeMenuPage != page) { work(); return; }
     if (!g_afterChromeMenu) g_afterChromeMenu = [NSMutableArray array];
     [g_afterChromeMenu addObject:[work copy]];
+}
+
+// MARK: - The window an embedded page sees
+//
+// A page's window.outerWidth, outerHeight, screenX and screenY are its NSWindow's. An embedded page's is Cra's, sidebar and
+// all: outerWidth - innerWidth came to 338, which sites take for open DevTools. Discord then takes its sign-in token out of
+// storage until its page goes, so every other Discord tab opened signed out. The page is told of its own column instead,
+// from the window's top to the page's bottom, as a page in Chrome's window sees its window. Upstream changed the engine
+// (cra-page-window-bounds.patch); here Chromium's view gets the column where it reads its window's frame and its own place
+// in it, the only two methods that do, so the page's place on the screen (popups, input methods) comes out as before.
+
+/// Stands for a window with another frame.
+@interface CraColumnWindow : NSProxy
+@property (nonatomic, strong) NSWindow* window;
+@property (nonatomic) NSRect column;
+@end
+@implementation CraColumnWindow
+- (NSRect)frame { return self.column; }
+- (NSMethodSignature*)methodSignatureForSelector:(SEL)sel { return [self.window methodSignatureForSelector:sel]; }
+- (void)forwardInvocation:(NSInvocation*)invocation { [invocation invokeWithTarget:self.window]; }
+@end
+
+static __unsafe_unretained NSView* g_columnView = nil;   // the page view being asked now, inside its own method
+static NSRect g_column;                                  // its column, in its window
+static CraColumnWindow* g_columnWindow = nil;
+static IMP g_renderViewWindow = nullptr, g_renderViewConvert = nullptr, g_sendViewBounds = nullptr, g_sendWindowFrame = nullptr;
+
+/// Runs `original` with `view` seeing its column as its window; plainly where the page has a window of Chrome's.
+static void CraWithColumn(NSView* view, SEL sel, IMP original) {
+    NSWindow* window = ((NSWindow* (*)(id, SEL))g_renderViewWindow)(view, @selector(window));
+    NSView* page = view.superview;
+    static Class widget = NSClassFromString(@"NativeWidgetMacNSWindow");
+    BOOL embedded = window && !g_columnView && ![window isKindOfClass:widget]
+        && [NSStringFromClass(page.class) isEqualToString:@"WebContentsViewCocoa"];
+    if (embedded) {
+        NSRect r = [page convertRect:page.bounds toView:nil];
+        embedded = NSWidth(r) > 0 && NSHeight(window.frame) > NSMinY(r);
+        if (embedded) {
+            g_column = NSMakeRect(NSMinX(r), NSMinY(r), NSWidth(r), NSHeight(window.frame) - NSMinY(r));
+            if (!g_columnWindow) g_columnWindow = [CraColumnWindow alloc];
+            g_columnWindow.window = window;
+            g_columnWindow.column = [window convertRectToScreen:g_column];
+            g_columnView = view;
+        }
+    }
+    ((void (*)(id, SEL))original)(view, sel);
+    if (!embedded) return;
+    g_columnView = nil;
+    g_columnWindow.window = nil;
+}
+static NSWindow* CraRenderViewWindow(NSView* self, SEL _cmd) {
+    if (self == g_columnView) return (NSWindow*)g_columnWindow;
+    return ((NSWindow* (*)(id, SEL))g_renderViewWindow)(self, _cmd);
+}
+static NSRect CraRenderViewConvert(NSView* self, SEL _cmd, NSRect rect, NSView* view) {
+    NSRect r = ((NSRect (*)(id, SEL, NSRect, NSView*))g_renderViewConvert)(self, _cmd, rect, view);
+    return self == g_columnView && !view ? NSOffsetRect(r, -NSMinX(g_column), -NSMinY(g_column)) : r;
+}
+static void CraSendWindowFrame(NSView* self, SEL _cmd) { CraWithColumn(self, _cmd, g_sendWindowFrame); }
+static void CraSendViewBounds(NSView* self, SEL _cmd) {
+    CraWithColumn(self, _cmd, g_sendViewBounds);
+    // The column moves with the page in Cra's window (the sidebar sliding away), not only with the window.
+    static SEL frame = NSSelectorFromString(@"sendWindowFrameInScreenToHost");
+    ((void (*)(id, SEL))objc_msgSend)(self, frame);
+}
+
+/// Once, as the first page gets its window: Chromium's classes are there then.
+static void CraInstallColumns() {
+    static BOOL tried = NO;
+    if (tried) return;
+    tried = YES;
+    Class view = NSClassFromString(@"RenderWidgetHostViewCocoa");
+    SEL bounds = NSSelectorFromString(@"sendViewBoundsInWindowToHost"), frame = NSSelectorFromString(@"sendWindowFrameInScreenToHost");
+    Method sendBounds = view ? class_getInstanceMethod(view, bounds) : nullptr, sendFrame = view ? class_getInstanceMethod(view, frame) : nullptr;
+    Method window = view ? class_getInstanceMethod(view, @selector(window)) : nullptr;
+    Method convert = view ? class_getInstanceMethod(view, @selector(convertRect:toView:)) : nullptr;
+    if (!sendBounds || !sendFrame || !window || !convert) { NSLog(@"Cra: pages see Cra's whole window as theirs: Chromium's view changed"); return; }
+    g_renderViewWindow = method_getImplementation(window);
+    g_renderViewConvert = method_getImplementation(convert);
+    // Added, never replaced: a Chromium whose class has one of its own keeps it, and pages see Cra's window as before.
+    if (!class_addMethod(view, @selector(window), (IMP)CraRenderViewWindow, method_getTypeEncoding(window))
+        || !class_addMethod(view, @selector(convertRect:toView:), (IMP)CraRenderViewConvert, method_getTypeEncoding(convert))) return;
+    g_sendViewBounds = method_setImplementation(sendBounds, (IMP)CraSendViewBounds);
+    g_sendWindowFrame = method_setImplementation(sendFrame, (IMP)CraSendWindowFrame);
 }
 
 // MARK: - Translate “…”, on selected text
@@ -1053,6 +1138,13 @@ public:
             // history search, Gemini in Chrome, Lens. 11-12 MB less in the browser process at 20 tabs
             // (scripts/perf/bench.sh procs, two rounds), nothing else changed.
             + "OptimizationHints,PreloadingHeuristicsMLModel,HistoryEmbeddings,Glic,LensOverlay,"
+            // A site's "Sign in with" dialog through FedCM hangs on the Chrome widget that owns the page's view. An embedded
+            // page has none, and Chromium stopped there (upstream: cra-fedcm-dialog.patch). Without it sites open their
+            // sign-in window, as they do in browsers that lack FedCM.
+            + "FedCm,"
+            // The copy of the app Chrome makes at launch for its own updater: its clean-up helper crashed after an update of
+            // Cra had taken the old version's folder away.
+            + "MacAppCodeSignClone,"
             // Chrome's "Image copied" and "Link copied" pills, after a row of the page's menu: they hang
             // over the top edge of the page's hidden Chrome window, half out of Cra's. Arc has none (#2058).
             + "ImageCopiedToast,LinkCopiedToast,VideoFrameCopiedToast,LinkToHighlightCopiedToast");
@@ -3217,6 +3309,7 @@ static BOOL g_makingSpare = NO;
 - (CefRefPtr<CefClient>)cefClient { return _client; }
 
 - (void)hostWindowCreated:(NSWindow*)window {
+    CraInstallColumns();
     self.hostWindow = window;
     // A spare's window stays out of sight until a tab takes it (its delegate then places it).
     if (_isSpare) { [window orderOut:nil]; return; }

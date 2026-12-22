@@ -60,6 +60,11 @@ final class FloatingSidebarController {
     /// The sidebar's shadow, in a panel of its own under the sidebar's that lets clicks through. The
     /// sidebar panel's window shadow drew a hard outline round it; Arc has only the soft shadow (#293).
     private var shadowPanel: NSPanel?
+    /// Whether the sidebar is drawn in the browser window now (`inWindow`), or in panels over it as before that: chosen each
+    /// time it comes out (chooseHome).
+    private(set) var drawnInWindow = FloatingSidebarController.inWindow
+    /// Whether a page's own window lies over everything drawn in this one (a page beside its docked DevTools on stock CEF).
+    var pageLiesOverWindow: () -> Bool = { false }
     private let shadowView = NSView()
     private let shadowCutout = CAShapeLayer()
     /// The window's rounded outline, one per panel: a child window isn't clipped by its parent (#341).
@@ -1159,7 +1164,7 @@ final class FloatingSidebarController {
 
     /// Both panels on the window, the shadow's under the sidebar's.
     private func attachPanels(_ p: NSPanel, _ s: NSPanel) {
-        if Self.inWindow { attachHosts(p, s); return }
+        if drawnInWindow { attachHosts(p, s); return }
         if s.parent !== window { window.addChildWindow(s, ordered: .above) }
         if p.parent !== window { window.addChildWindow(p, ordered: .above) }
         // A window behind another (its sidebar out on hover, #936) keeps its place: a child window ordered to the front
@@ -1180,13 +1185,13 @@ final class FloatingSidebarController {
     /// The shadow's panel and the sidebar's, bottom first, while they are on the window.
     var attachedPanels: [NSWindow] {
         // In the window (CRA_FLAGS=sidebar=window) there are none: ordered in, the empty panels caught every click over the sidebar.
-        guard !Self.inWindow, let panel, attached(panel) else { return [] }
+        guard !drawnInWindow, let panel, attached(panel) else { return [] }
         return [shadowPanel, panel].compactMap { $0 }
     }
 
     private func detachPanels() {
         liftOverPictureInPicture(false)
-        if Self.inWindow { detachHosts() }
+        if drawnInWindow { detachHosts() }
         for w in [panel, shadowPanel].compactMap({ $0 }) {
             window.removeChildWindow(w)
             w.orderOut(nil)
@@ -1234,6 +1239,20 @@ final class FloatingSidebarController {
         return b
     }
 
+    /// In the window, except while a page lies over it: the sidebar would slide out under that page, out of reach. The
+    /// panels are made for the one or the other, so they are made again when that changes.
+    private func chooseHome() {
+        let inWindow = Self.inWindow && !pageLiesOverWindow()
+        guard inWindow != drawnInWindow else { return }
+        if panel != nil { detachPanels() }
+        gradientHost?.removeFromSuperview()
+        trafficLights?.removeFromSuperview()
+        (panel, shadowPanel, trafficLights) = (nil, nil, nil)
+        drawnInWindow = inWindow
+        ground.setDrawnInWindow(inWindow)
+        CraLog.note("floating sidebar: \(inWindow ? "in the window" : "in panels, a page lies over the window")")
+    }
+
     private func makePanel() -> FloatingSidebarPanel {
         let p = FloatingSidebarPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 600),
                                      styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView, .nonactivatingPanel],
@@ -1261,7 +1280,7 @@ final class FloatingSidebarController {
         roundSlider(cornerRadius, radii: cornerRadii)
         slider.layer?.masksToBounds = true
         content.addSubview(slider)
-        blur.blendingMode = Self.inWindow ? .withinWindow : .behindWindow
+        blur.blendingMode = drawnInWindow ? .withinWindow : .behindWindow
         blur.state = .active
         blur.autoresizingMask = [.width, .height]
         slider.addSubview(blur)
@@ -1823,6 +1842,7 @@ final class FloatingSidebarController {
     /// window but letting clicks through until it comes out.
     private func stage() {
         guard !shell.sidebarDetached else { return }
+        chooseHome()
         staged = true
         transitionGeneration &+= 1
         let p = panel ?? makePanel()
@@ -2382,23 +2402,23 @@ extension FloatingSidebarController {
 
     /// The panel's content view, wherever it is hosted.
     fileprivate func content(of p: NSWindow) -> NSView? {
-        guard Self.inWindow else { return p.contentView }
+        guard drawnInWindow else { return p.contentView }
         return host(of: p)?.subviews.first
     }
 
     /// Whether the panel is on the browser window: its child window, or its content in the window.
     fileprivate func attached(_ p: NSWindow) -> Bool {
-        guard Self.inWindow else { return p.parent === window }
+        guard drawnInWindow else { return p.parent === window }
         guard let h = host(of: p) else { return false }
         return h.superview != nil && h.window === window
     }
 
     /// The sidebar's content as drawn: the panel's content view, or with the sidebar in the window, what its host holds.
-    var contentRoot: NSView? { Self.inWindow ? host(of: panel)?.subviews.first : panel?.contentView }
+    var contentRoot: NSView? { drawnInWindow ? host(of: panel)?.subviews.first : panel?.contentView }
 
     /// A new panel's content goes into a host view for the window.
     fileprivate func adoptContent(of p: NSWindow) {
-        guard Self.inWindow, let base = p as? FloatingSidebarPanelBase, let content = p.contentView else { return }
+        guard drawnInWindow, let base = p as? FloatingSidebarPanelBase, let content = p.contentView else { return }
         let h = FloatingSidebarInWindowHost(panel: p)
         p.contentView = NSView(frame: content.frame)
         h.frame = content.frame
@@ -2427,7 +2447,7 @@ extension FloatingSidebarController {
     /// In the window the panel's copies of the traffic lights never see the pointer, so only the green one (which tracks
     /// it itself, for macOS's tiling menu) showed its icon on hover. The window's own lights stand in, in the sidebar's top
     /// row: macOS tracks those as usual.
-    fileprivate var usesWindowLights: Bool { Self.inWindow }
+    fileprivate var usesWindowLights: Bool { drawnInWindow }
 
     /// For the readouts: the window's own lights are the sidebar's now, out in its top row, not at the window's corner.
     var windowLightsStandIn: Bool {
@@ -2451,7 +2471,7 @@ extension FloatingSidebarController {
 
     /// Each host where its panel's frame is, in the window's content.
     fileprivate func syncHosts() {
-        guard Self.inWindow, let cv = window.contentView else { return }
+        guard drawnInWindow, let cv = window.contentView else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for w in [shadowPanel as NSWindow?, panel].compactMap({ $0 }) {

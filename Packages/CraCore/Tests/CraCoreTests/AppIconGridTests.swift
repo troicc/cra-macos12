@@ -8,7 +8,7 @@ import Testing
 /// 0.1.57). Since Gilad's Icon Composer icon became Cra's (27 Nov), actool renders it from resources/AppIcon.icon
 /// (scripts/compile-app-icon.sh, as scripts/build.sh does); macOS 26 and later draw the catalog (AppIconCatalogTests).
 struct AppIconGridTests {
-    @Test(.bug("https://github.com/crabrowser/cra/issues/739")) func theBundledIconSitsOnApplesGrid() throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/739"), .enabled(if: IconTools.compileIcons)) func theBundledIconSitsOnApplesGrid() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -70,7 +70,7 @@ struct AppIconGridTests {
     /// included (scripts/render-icon-as-macos.sh). They were Icon Composer's ictool renderings, which draw the same file
     /// flatter, so the tile didn't look like the Dock beside it (Victor, 30 Nov 2026). The old flat Segments tile is
     /// 11 645 channels more than 40 off this; a fresh render of the same icon on the same Mac is 0.
-    @Test(.bug("https://github.com/crabrowser/cra/issues/935")) func theTilesAreTheIconsAsMacOSDrawsThem() throws {
+    @Test(.bug("https://github.com/crabrowser/cra/issues/935"), .enabled(if: IconTools.compileIcons)) func theTilesAreTheIconsAsMacOSDrawsThem() throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -98,7 +98,7 @@ struct AppIconGridTests {
     /// "directly in the center"). 8b9ffc721 centred the outline instead and every C looked too far right. Offsets are px on
     /// the 512 px picture, outline centre minus tile centre. The Dock icons are measured as macOS draws them, against the
     /// same icon with every group hidden; the flat pictures against their tile, taken row by row from its two sides.
-    @Test func everyCSitsWhereItLooksCentred() throws {
+    @Test(.enabled(if: IconTools.compileIcons)) func everyCSitsWhereItLooksCentred() throws {
         let dock: [String: Double] = ["AppIcon.icon": -7, "AppIcon-Original.icon": -7]
         for (icon, expected) in dock.sorted(by: { $0.key < $1.key }) {
             let work = FileManager.default.temporaryDirectory.appendingPathComponent("cra-icon-centre-\(UUID().uuidString)")

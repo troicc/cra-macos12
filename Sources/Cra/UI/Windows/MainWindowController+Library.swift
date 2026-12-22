@@ -275,6 +275,7 @@ extension MainWindowController {
             SpaceBackgroundView(store: store, ui: sidebarUI, floating: true)
         })
         f.tintTransmission = SpaceBackground.transmission
+        f.pageLiesOverWindow = { [weak self] in self?.pageLiesOverWindow == true }
         // GitHub #1277: the line around a dark floating panel can be turned off.
         f.outline = { [weak self] in self?.store.settings.floatingSidebarOutline ?? true }
         // Settings ▸ General ▸ "Show the hidden sidebar without waiting" (#1229): no wait at the edge.
