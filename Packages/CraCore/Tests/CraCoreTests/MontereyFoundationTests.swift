@@ -6,18 +6,18 @@ import Testing
 @Suite struct MontereyFoundationTests {
     @Test func partsOfAnAddress() throws {
         let u = try #require(URL(string: "https://example.com/a%20b/c?q=x%20y#top"))
-        #expect(u.host() == "example.com")
-        #expect(u.host(percentEncoded: false) == "example.com")
-        #expect(u.path() == "/a%20b/c")
-        #expect(u.path(percentEncoded: false) == "/a b/c")
-        #expect(u.query() == "q=x%20y")
-        #expect(u.query(percentEncoded: false) == "q=x y")
-        #expect(u.fragment() == "top")
+        #expect(URLParts.host(u) == "example.com")
+        #expect(URLParts.host(u, percentEncoded: false) == "example.com")
+        #expect(URLParts.path(u) == "/a%20b/c")
+        #expect(URLParts.path(u, percentEncoded: false) == "/a b/c")
+        #expect(URLParts.query(u) == "q=x%20y")
+        #expect(URLParts.query(u, percentEncoded: false) == "q=x y")
+        #expect(URLParts.fragment(u) == "top")
     }
 
     @Test func anAddressWithoutAHostHasNone() throws {
-        #expect(try #require(URL(string: "about:blank")).host() == nil)
-        #expect(try #require(URL(string: "file:///tmp/x")).host() == nil)
+        #expect(URLParts.host(try #require(URL(string: "about:blank"))) == nil)
+        #expect(URLParts.host(try #require(URL(string: "file:///tmp/x"))) == nil)
     }
 
     /// A language by its parts, as macOS 13's Locale.Language: Chinese is told apart by script, named or by region.

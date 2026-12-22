@@ -23,6 +23,11 @@ extension CGPath {
 }
 
 enum PathArithmetic {
+    // For the tests, where Core Graphics' own of the same name are in sight as well.
+    static func union(_ a: CGPath, _ b: CGPath, using rule: CGPathFillRule = .winding) -> CGPath { a.union(b, using: rule) }
+    static func difference(_ a: CGPath, _ b: CGPath) -> CGPath { a.subtracting(b) }
+    static func intersection(_ a: CGPath, _ b: CGPath) -> CGPath { a.intersection(b) }
+
     /// How far a polygon may stray from the curve it stands for.
     private static let tolerance: CGFloat = 0.003
     /// Every point sits on this grid, so points that meet are the same point.

@@ -40,13 +40,13 @@ import Testing
         #expect(wrong == 0, "\(name): \(wrong) points")
     }
 
-    @Test func unions() { for (n, a, b) in Self.pairs { Self.check(n, a.union(b), a, b) { $0 || $1 } } }
-    @Test func differences() { for (n, a, b) in Self.pairs { Self.check(n, a.subtracting(b), a, b) { $0 && !$1 } } }
-    @Test func intersections() { for (n, a, b) in Self.pairs { Self.check(n, a.intersection(b), a, b) { $0 && $1 } } }
+    @Test func unions() { for (n, a, b) in Self.pairs { Self.check(n, PathArithmetic.union(a, b), a, b) { $0 || $1 } } }
+    @Test func differences() { for (n, a, b) in Self.pairs { Self.check(n, PathArithmetic.difference(a, b), a, b) { $0 && !$1 } } }
+    @Test func intersections() { for (n, a, b) in Self.pairs { Self.check(n, PathArithmetic.intersection(a, b), a, b) { $0 && $1 } } }
 
     @Test func nothingLeftIsAnEmptyPath() {
-        #expect(Self.box(5, 5, 4, 4).subtracting(Self.box(0, 0, 20, 20)).isEmpty)
-        #expect(Self.circle(5, 5, 2).intersection(Self.circle(15, 15, 2)).isEmpty)
+        #expect(PathArithmetic.difference(Self.box(5, 5, 4, 4), Self.box(0, 0, 20, 20)).isEmpty)
+        #expect(PathArithmetic.intersection(Self.circle(5, 5, 2), Self.circle(15, 15, 2)).isEmpty)
     }
 
     @Test func aSelfCrossingPathCountsByItsRule() {
@@ -57,7 +57,7 @@ import Testing
         })
         star.closeSubpath()
         let far = Self.box(40, 40, 1, 1)
-        #expect(star.union(far).contains(CGPoint(x: 12, y: 12)))
-        #expect(!star.union(far, using: .evenOdd).contains(CGPoint(x: 12, y: 12)))
+        #expect(PathArithmetic.union(star, far).contains(CGPoint(x: 12, y: 12)))
+        #expect(!PathArithmetic.union(star, far, using: .evenOdd).contains(CGPoint(x: 12, y: 12)))
     }
 }
