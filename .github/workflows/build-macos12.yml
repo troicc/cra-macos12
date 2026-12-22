@@ -2,6 +2,8 @@ name: Build Cra for macOS 12.6 (CEF 150)
 
 on:
   workflow_dispatch:
+    inputs:
+      scenarios: { type: boolean, default: false, description: "Also run the scenarios" }
   push:
     branches: [macos12, macos12-next]
 
@@ -14,100 +16,22 @@ jobs:
   # On an arm64 Mac and an Intel one at once, both making the arm64 app: when GitHub's arm64 Macs are all taken, a job
   # is dropped after 15 minutes in the queue, and the Intel one still has the build.
   build:
-    name: Build Cra.app on ${{ matrix.os }}
+    name: Build
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, cef: vendor/cef, app: build/Cra.app, artifact: Cra-macOS12-arm64 }
-          - { os: macos-15-intel, cef: vendor/cef-arm64, app: build/arm64/Cra.app, artifact: Cra-macOS12-arm64-from-intel }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 70
-    env:
-      CRA_ENGINE: cef
-      CRA_ARCH: arm64
-      CRA_ALLOW_STOCK_CEF: "1"
-      # OBS Studio 33's own CEF 150 build (branch 7871): built with Chromium's proprietary codecs,
-      # so H.264/AAC/HEVC play (Spotify's stock build has none), and still minos 12.0. Chromium 151+
-      # needs macOS 13. The hash is the one OBS pins in its CMakePresets.json (obs-studio 33.0.1).
-      CEF_VERSION: "150.0.19+gcf60f42+chromium-150.0.7871.252"
-      CEF_URL: "https://cdn-fastly.obsproject.com/downloads/cef_binary_7871_macos_arm64.tar.xz"
-      CEF_SHA256: "0343233fc462384c2f1f58a4222028bc6171f05948a822241f89df2faa7cee8d"
-      MACOSX_DEPLOYMENT_TARGET: "12.6"
-      CEF_DIR: ${{ matrix.cef }}
-      CEF_ARCH: macosarm64
-    steps:
-      - uses: actions/checkout@v4
+          - { os: macos-15, artifact: Cra-macOS12-arm64 }
+          - { os: macos-15-intel, artifact: Cra-macOS12-arm64-from-intel }
+    uses: ./.github/workflows/build-one.yml
+    with: { os: "${{ matrix.os }}", arch: arm64, artifact: "${{ matrix.artifact }}" }
 
-      - name: Check toolchain
-        run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_16.4*.app /Applications/Xcode_16*.app | head -1)"
-          xcodebuild -version
-          swift --version
-          cmake --version || brew install cmake
-
-      - name: Restore CEF 150 cache
-        id: cef-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ matrix.cef }}
-          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6-${{ matrix.os }}
-
-      - name: Fetch OBS's CEF 150 (with codecs)
-        if: steps.cef-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          rm -rf "$CEF_DIR" && mkdir -p "$CEF_DIR"
-          curl -fsSL "$CEF_URL" -o cef.tar.xz
-          echo "$CEF_SHA256  cef.tar.xz" | shasum -a 256 -c -
-          tar -xJf cef.tar.xz -C "$CEF_DIR"   # OBS's archive has no top-level folder
-          rm cef.tar.xz
-          grep -q "\"$CEF_VERSION\"" "$CEF_DIR/include/cef_version.h"
-          echo "$CEF_URL" > "$CEF_DIR/.cra-source"   # fetch-cef.sh then keeps it and only builds the wrapper
-
-      - name: Build CEF 150 wrapper
-        if: steps.cef-cache.outputs.cache-hit != 'true'
-        run: scripts/fetch-cef.sh
-
-      - name: Save CEF 150 cache
-        if: steps.cef-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ matrix.cef }}
-          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6-${{ matrix.os }}
-
-      - name: Restore SwiftPM build cache
-        uses: actions/cache/restore@v4
-        with:
-          path: |
-            .build
-            build/swiftpm-arm64
-          key: swiftpm-macos12-${{ matrix.os }}-${{ github.run_id }}
-          restore-keys: swiftpm-macos12-${{ matrix.os }}-
-
-      - name: Build Cra.app
-        run: scripts/build.sh release
-
-      - name: Save SwiftPM build cache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            .build
-            build/swiftpm-arm64
-          key: swiftpm-macos12-${{ matrix.os }}-${{ github.run_id }}
-
-      - name: Package Cra.app
-        run: |
-          ditto -c -k --sequesterRsrc --keepParent ${{ matrix.app }} Cra-macOS12-arm64.zip
-          ls -lh Cra-macOS12-arm64.zip
-
-      - name: Upload Cra-macOS12-arm64.zip
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          path: Cra-macOS12-arm64.zip
-          retention-days: 14
+  # An Intel app for the scenarios alone: GitHub's Intel Macs start at once, its arm64 ones often don't.
+  build-for-scenarios:
+    name: Build
+    if: contains(github.event.head_commit.message, '[scenarios]') || inputs.scenarios
+    uses: ./.github/workflows/build-one.yml
+    with: { os: macos-15-intel, arch: x86_64, artifact: Cra-for-scenarios }
 
   # CraCore's own tests (every decision that needs no window), beside the app's build: they share nothing.
   core:
@@ -130,25 +54,23 @@ jobs:
           path: Packages/CraCore/.build
           key: core-tests-${{ github.run_id }}
 
-  # The app through upstream's user journeys, four Macs at once. For a commit whose message says [scenarios]: about an
-  # hour each. They run macOS 15, so what only Monterey does is tested on a Monterey Mac (docs/macos12.md).
+  # The app through upstream's user journeys, six Macs at once, for a commit whose message says [scenarios]. They run
+  # macOS 15, so what only Monterey does is tested on a Monterey Mac (docs/macos12.md).
   scenarios:
-    name: Scenarios ${{ matrix.shard }}/4
-    needs: build
-    if: "!cancelled() && contains(github.event.head_commit.message, '[scenarios]')"
-    runs-on: macos-15
+    name: Scenarios ${{ matrix.shard }}/6
+    needs: build-for-scenarios
+    runs-on: macos-15-intel
     timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: Cra-macOS12-arm64*
-          merge-multiple: true
-      - run: mkdir -p build && ditto -x -k Cra-macOS12-arm64.zip build && ls build
+          name: Cra-for-scenarios
+      - run: mkdir -p build && ditto -x -k Cra-for-scenarios.zip build && ls build
       - name: Test display
         run: scripts/virtual-display.sh
       - name: Scenarios
@@ -158,7 +80,7 @@ jobs:
           CRA_SCENARIO_VM: "1"
           CRA_TEST_REDUCE: "off"
           CRA_BUDGETS: report
-          CRA_SCENARIO_SHARD: ${{ matrix.shard }}/4
+          CRA_SCENARIO_SHARD: ${{ matrix.shard }}/6
           CRA_LANES: "3"
         run: |
           scripts/scenario.sh solid-spaces > /dev/null 2>&1 || true

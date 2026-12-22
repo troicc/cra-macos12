@@ -41,7 +41,8 @@ The port is made to be merged again and again, so it changes upstream's files as
 ## Building and testing
 
 Xcode for macOS 12 can't build Cra. `.github/workflows/build-macos12.yml` does on every push, with CraCore's tests beside
-it; a commit whose message says `[scenarios]` also goes through upstream's user journeys, four Macs at once.
+it; a commit whose message says `[scenarios]` also makes an Intel app and takes it through upstream's user journeys, six
+Macs at once (GitHub's Intel Macs start at once, its arm64 ones often don't).
 
 GitHub has no Mac on macOS 12. What only Monterey shows is checked on one, in under a minute:
 

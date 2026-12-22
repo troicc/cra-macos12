@@ -19,4 +19,13 @@ import Testing
         #expect(try #require(URL(string: "about:blank")).host() == nil)
         #expect(try #require(URL(string: "file:///tmp/x")).host() == nil)
     }
+
+    /// A language by its parts, as macOS 13's Locale.Language: Chinese is told apart by script, named or by region.
+    @Test func aLanguageByItsParts() {
+        #expect(LanguageParts(identifier: "zh-Hans").script == LanguageParts(identifier: "zh_CN").script)
+        #expect(LanguageParts(identifier: "zh-TW").script == .init(identifier: "Hant"))
+        #expect(LanguageParts(identifier: "zh-Hant-HK").languageCode == .chinese)
+        #expect(LanguageParts(identifier: "en-GB").languageCode == LanguageParts(identifier: "en").languageCode)
+        #expect(LanguageParts(identifier: "en-GB").script == nil)
+    }
 }

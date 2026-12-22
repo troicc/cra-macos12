@@ -1,0 +1,106 @@
+name: Build one Cra.app
+
+# One app for one kind of CPU, on the Mac named: build-macos12.yml calls this for the arm64 app (twice, on an arm64 and an
+# Intel Mac) and for the Intel one its scenarios run on.
+on:
+  workflow_call:
+    inputs:
+      os: { type: string, required: true }
+      arch: { type: string, required: true }        # arm64 or x86_64
+      artifact: { type: string, required: true }
+
+jobs:
+  build:
+    name: ${{ inputs.arch }} on ${{ inputs.os }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 70
+    env:
+      CRA_ENGINE: cef
+      CRA_ARCH: ${{ inputs.arch }}
+      CRA_ALLOW_STOCK_CEF: "1"
+      # OBS Studio 33's own CEF 150 build (branch 7871): built with Chromium's proprietary codecs,
+      # so H.264/AAC/HEVC play (Spotify's stock build has none), and still minos 12.0. Chromium 151+
+      # needs macOS 13. The hashes are the ones OBS pins in its CMakePresets.json (obs-studio 33.0.1).
+      CEF_VERSION: "150.0.19+gcf60f42+chromium-150.0.7871.252"
+      CEF_URL: "https://cdn-fastly.obsproject.com/downloads/cef_binary_7871_macos_${{ inputs.arch }}.tar.xz"
+      CEF_SHA256: "${{ inputs.arch == 'arm64' && '0343233fc462384c2f1f58a4222028bc6171f05948a822241f89df2faa7cee8d' || '980783bba509e7e79a671c29040bbe29d832a934c1368b500a17a22e076eb0f4' }}"
+      CEF_ARCH: "${{ inputs.arch == 'arm64' && 'macosarm64' || 'macosx64' }}"
+      # scripts/build.sh keeps the app for another CPU than the Mac's in folders of its own.
+      CEF_DIR: "${{ (inputs.arch == 'arm64') == (inputs.os == 'macos-15') && 'vendor/cef' || format('vendor/cef-{0}', inputs.arch) }}"
+      APP: "${{ (inputs.arch == 'arm64') == (inputs.os == 'macos-15') && 'build/Cra.app' || format('build/{0}/Cra.app', inputs.arch) }}"
+      ZIP: "${{ inputs.arch == 'arm64' && 'Cra-macOS12-arm64.zip' || format('{0}.zip', inputs.artifact) }}"
+      MACOSX_DEPLOYMENT_TARGET: "12.6"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check toolchain
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16.4*.app /Applications/Xcode_16*.app | head -1)"
+          xcodebuild -version
+          swift --version
+          cmake --version || brew install cmake
+
+      - name: Restore CEF 150 cache
+        id: cef-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CEF_DIR }}
+          key: cef-obs-7871-${{ env.CEF_SHA256 }}-${{ env.CEF_ARCH }}-12.6-${{ inputs.os }}
+
+      - name: Fetch OBS's CEF 150 (with codecs)
+        if: steps.cef-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          rm -rf "$CEF_DIR" && mkdir -p "$CEF_DIR"
+          curl -fsSL "$CEF_URL" -o cef.tar.xz
+          echo "$CEF_SHA256  cef.tar.xz" | shasum -a 256 -c -
+          tar -xJf cef.tar.xz -C "$CEF_DIR"   # OBS's archive has no top-level folder
+          rm cef.tar.xz
+          grep -q "\"$CEF_VERSION\"" "$CEF_DIR/include/cef_version.h"
+          echo "$CEF_URL" > "$CEF_DIR/.cra-source"   # fetch-cef.sh then keeps it and only builds the wrapper
+
+      - name: Build CEF 150 wrapper
+        if: steps.cef-cache.outputs.cache-hit != 'true'
+        run: scripts/fetch-cef.sh
+
+      - name: Save CEF 150 cache
+        if: steps.cef-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CEF_DIR }}
+          key: cef-obs-7871-${{ env.CEF_SHA256 }}-${{ env.CEF_ARCH }}-12.6-${{ inputs.os }}
+
+      - name: Restore SwiftPM build cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build
+            build/swiftpm-${{ inputs.arch }}
+          key: swiftpm-macos12-${{ inputs.arch }}-${{ inputs.os }}-${{ github.run_id }}
+          restore-keys: |
+            swiftpm-macos12-${{ inputs.arch }}-${{ inputs.os }}-
+            ${{ inputs.arch == 'arm64' && format('swiftpm-macos12-{0}-', inputs.os) || 'none' }}
+
+      - name: Build Cra.app
+        run: scripts/build.sh release
+
+      - name: Save SwiftPM build cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .build
+            build/swiftpm-${{ inputs.arch }}
+          key: swiftpm-macos12-${{ inputs.arch }}-${{ inputs.os }}-${{ github.run_id }}
+
+      - name: Package Cra.app
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
+          ls -lh "$ZIP"
+
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ env.ZIP }}
+          retention-days: 14
