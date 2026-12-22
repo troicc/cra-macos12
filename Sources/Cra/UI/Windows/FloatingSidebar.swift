@@ -2288,6 +2288,29 @@ final class FloatingTrafficLights: NSView {
                                y: sidebar.maxY - CraMetrics.titleRowCenter - buttonFrame.midY))
     }
 
+    // macOS 12 and 13 lay the group's hover areas out at the panel's own title bar, not in this row, so the pointer over the
+    // lights brought no symbols out. There the row answers for its lights itself; from macOS 14 on AppKit does (#1107).
+    private var hovered = false { didSet { if hovered != oldValue { for b in subviews { b.needsDisplay = true } } } }
+    private var hoverArea: NSTrackingArea?
+
+    override func responds(to selector: Selector!) -> Bool {
+        selector == NSSelectorFromString("_mouseInGroup:") ? TitleBarRoom.isNeeded : super.responds(to: selector)
+    }
+
+    @objc(_mouseInGroup:) func mouseInGroup(_ button: NSButton) -> Bool { hovered }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard TitleBarRoom.isNeeded else { return }
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: buttonFrame, options: [.mouseEnteredAndExited, .activeAlways], owner: self)
+        addTrackingArea(area)
+        hoverArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true }
+    override func mouseExited(with event: NSEvent) { hovered = false }
+
     /// Scenarios (#1175): the green button pressed, as a click on it does.
     func debugPressZoom() { zoomWindow() }
 

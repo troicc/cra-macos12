@@ -38,7 +38,7 @@ app "cra://open?url=http://127.0.0.1:$PORT/page.html"; sleep 2.5
 picture() { probe "shot $1 $2"; until_line 5 "shot .*/$1.png" "$LOG" > /dev/null; }
 
 picture main main
-python3 -I "$ROOT/scripts/macos12/check/look.py" lights "$RUN/out/main.png" 23 && pass "the browser window's traffic lights" || fail "the browser window's traffic lights"
+python3 -I "$ROOT/scripts/macos12/check/look.py" lights "$RUN/out/main.png" 24 && pass "the browser window's traffic lights" || fail "the browser window's traffic lights"
 python3 -I "$ROOT/scripts/macos12/check/look.py" corners "$RUN/out/main.png" > "$RUN/corners.txt" && pass "round window corners" || { fail "round window corners"; cat "$RUN/corners.txt"; }
 
 band="$(app "cra://debug?titleBand=main"; until_line 4 "title band main:" "$RUN"/data/cra*.log)"

@@ -594,12 +594,18 @@ final class LittleWindow: NSPanel {
     }
 
     private func positionTrafficLights() {
-        guard !styleMask.contains(.fullScreen) else { return }
+        // On macOS 12 and 13 the title bar is made as tall as the strip, or it cuts the lights off (TitleBarRoom).
+        guard !styleMask.contains(.fullScreen), TitleBarRoom.make(LittleMetrics.barHeight, in: self) else { return }
+        var moved = false
         for (i, type) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let b = standardWindowButton(type), let sv = b.superview else { continue }
             let target = NSPoint(x: 17 + CGFloat(i) * 22 - b.frame.width / 2, y: sv.bounds.height - LittleMetrics.barHeight / 2 - b.frame.height / 2)
-            if abs(b.frame.origin.x - target.x) > 0.5 || abs(b.frame.origin.y - target.y) > 0.5 { b.setFrameOrigin(target) }
+            if abs(b.frame.origin.x - target.x) > 0.5 || abs(b.frame.origin.y - target.y) > 0.5 {
+                b.setFrameOrigin(target)
+                moved = true
+            }
         }
+        if moved { TitleBarRoom.refitHoverOnceStill(in: self) }
     }
 }
 

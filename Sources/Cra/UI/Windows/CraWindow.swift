@@ -330,6 +330,8 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
         let sel = NSSelectorFromString("_updateMouseTracking")
         guard frame.responds(to: sel) else { CraLog.note("lights hover: frame has no _updateMouseTracking"); return }
         frame.perform(sel)
+        // macOS 12 and 13 have a second one, the title bar's own.
+        TitleBarRoom.refitHover(in: self)
     }
 
     /// For `cra://debug?windowState`: whether AppKit's hover area for the lights is on them (`on`), so the pointer over them
@@ -341,7 +343,11 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
         let row = lights.map { $0.convert($0.bounds, to: frame) }.reduce(NSRect.null) { $0.union($1) }
         // The three share one area, the frame's own and a light tall; the green one has another for its tiling menu.
         let areas = frame.trackingAreas.filter { ($0.owner as AnyObject?) === frame && $0.rect.height < 2 * row.height }
-        return areas.contains { $0.rect.insetBy(dx: -1, dy: -1).contains(row) } ? "on" : "off"
+        guard areas.contains(where: { $0.rect.insetBy(dx: -1, dy: -1).contains(row) }) else { return "off" }
+        // macOS 12 and 13: the title bar's own as well, or its edge puts the symbols out over the lights (TitleBarRoom).
+        guard TitleBarRoom.isNeeded, let bar = lights[0].superview,
+              let own = bar.trackingAreas.first(where: { ($0.owner as AnyObject?) === bar }) else { return "on" }
+        return bar.convert(own.rect, to: frame).insetBy(dx: -1, dy: -1).contains(row) ? "on" : "off"
     }
 
     struct DockedLibraryControls: Equatable {
@@ -561,13 +567,18 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
             ?? ((windowController as? MainWindowController)?.sidebarUI.libraryPage != nil))
         let leading = inLibrary ? 16 : TrafficLightLayout.leading
         let center = inLibrary ? LibraryMetrics.searchCenterY : CraMetrics.titleRowCenter
+        // macOS 12 and 13 cut the lights off at AppKit's 28 pt title bar: it is as tall as their row while they are in it.
+        // Where it isn't the window's (full screen, and on the way in and out) they are AppKit's to place.
+        if !fullScreen, !TitleBarRoom.make(parked ? 0 : CraMetrics.titleAreaHeight, in: self) { return }
         var moved = false
         let xs = TrafficLightLayout.originsX(system: buttons.map { Double($0.frame.minX) }, leading: leading + offset)
         for (b, x) in zip(buttons, xs) {
             guard let sv = b.superview else { continue }
             if fullScreen, trafficLightsParked || b.frame.minX > -Self.parkedShift / 2 { continue }
             let x = CGFloat(x) + shift.width - (parked ? Self.parkedShift : 0)
-            let y = sv.bounds.height - center - b.frame.height / 2 - shift.height
+            // Full screen's bar is only as tall as AppKit's: on macOS 12 and 13 its middle, or it cuts them off.
+            let y = fullScreen && TitleBarRoom.isNeeded ? ((sv.bounds.height - b.frame.height) / 2).rounded()
+                : sv.bounds.height - center - b.frame.height / 2 - shift.height
             let target = NSPoint(x: x, y: y)
             if abs(b.frame.origin.x - target.x) > 0.5 || abs(b.frame.origin.y - target.y) > 0.5 {
                 b.setFrameOrigin(target)
