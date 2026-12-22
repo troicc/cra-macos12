@@ -30,7 +30,7 @@ final class SpacePagerView: NSView {
     private var settleGeneration = 0
     private var settleStarted: CFTimeInterval = 0
     /// Only for the settle's readout: the first frame Cra draws after it began (#613, #1069).
-    private var link: CompatDisplayLink?
+    private var link: CADisplayLink?
     private var awaitingFirstSettleFrame = false
     private static let settleKey = "settle"
 
@@ -354,14 +354,14 @@ final class SpacePagerView: NSView {
         CATransaction.commit()
         awaitingFirstSettleFrame = abs(x) > 0.5
         if awaitingFirstSettleFrame {
-            let l = compatDisplayLink(target: self, selector: #selector(firstSettleFrame))
+            let l = displayLink(target: self, selector: #selector(firstSettleFrame))
             l.add(to: .main, forMode: .common)
             link = l
         }
     }
 
     /// The first frame Cra draws after the settle began: how far it had gone, for the readout.
-    @objc private func firstSettleFrame(_ link: CompatDisplayLink) {
+    @objc private func firstSettleFrame(_ link: CADisplayLink) {
         link.invalidate()
         self.link = nil
         guard awaitingFirstSettleFrame, let settling, abs(settling.x0) > 0.5 else { return }

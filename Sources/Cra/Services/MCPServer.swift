@@ -1235,7 +1235,7 @@ extension MCPServer {
                     guard let runtime = app?.runtime(for: id) else { return false }
                     return !runtime.discarded && runtime.browser.isCreated && !runtime.browser.isLoading
                 }
-                for _ in 0..<100 where !loaded() && canContinue() { try? await Task.compatSleep(milliseconds: 100) }
+                for _ in 0..<100 where !loaded() && canContinue() { try? await Task.sleep(for: .milliseconds(100)) }
                 guard let self, !woke, loaded(), canContinue() else {
                     reject(.pageUnavailable, "The tab was asleep and is still loading. Try again in a moment."); return
                 }
@@ -1550,7 +1550,7 @@ extension MCPServer {
     private func waitUntil(_ condition: () -> Bool, whileActive: () -> Bool) async -> Bool {
         for _ in 0..<200 {
             if condition() || !whileActive() { break }
-            try? await Task.compatSleep(milliseconds: 50)
+            try? await Task.sleep(for: .milliseconds(50))
         }
         return condition() && whileActive()
     }

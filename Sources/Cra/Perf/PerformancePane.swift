@@ -33,7 +33,7 @@ struct PerformancePane: View {
             guard nav.isOpen, store.settings.perfRecording else { return }
             while !Task.isCancelled {
                 if let r = PerfRecorder.shared { r.snapshot { report = $0 } }
-                try? await Task.compatSleep(seconds: 2)
+                try? await Task.sleep(for: .seconds(2))
             }
         }
     } }

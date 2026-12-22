@@ -48,7 +48,7 @@ final class PortraitCapturePopover: NSObject, NSPopoverDelegate {
         hoverButton = button
         previewDeadline = .now + .milliseconds(150)
         hoverTask = Task { [weak button] in
-            try? await Task.compatSleep(milliseconds: 65)
+            try? await Task.sleep(for: .milliseconds(65))
             guard !Task.isCancelled, let button, Self.takesHover(button.window),
                   !button.isHiddenOrHasHiddenAncestor, NSEvent.pressedMouseButtons == 0, !isShown else { return }
             button.action()
@@ -65,7 +65,7 @@ final class PortraitCapturePopover: NSObject, NSPopoverDelegate {
     private func checkExit() {
         hoverTask?.cancel()
         hoverTask = Task {
-            try? await Task.compatSleep(milliseconds: 150)
+            try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
             let point = NSEvent.mouseLocation
             if let b = hoverButton, let w = b.window, w.convertToScreen(b.convert(b.bounds, to: nil)).contains(point) { return }

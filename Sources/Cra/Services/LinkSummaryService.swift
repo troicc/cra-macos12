@@ -247,10 +247,10 @@ final class LinkSummaryService {
     private static func respond(_ input: LinkSummaryPrompt.Input, partial: @escaping (LinkSummaryPrompt.Answer?) -> Void) async throws -> LinkSummaryPrompt.Answer? {
         if TidyTabsService.fakeModel {
             let answer = LinkSummaryPrompt.fakeAnswer(content: input.content)
-            try await Task.compatSleep(seconds: 0.6)
+            try await Task.sleep(for: .seconds(0.6))
             try Task.checkCancellation()
             partial(LinkSummaryPrompt.Answer(blocked: answer.blocked, userQuestion: answer.userQuestion, quickSummary: answer.quickSummary, details: Array(answer.details.prefix(1))))
-            try await Task.compatSleep(seconds: 0.6)
+            try await Task.sleep(for: .seconds(0.6))
             try Task.checkCancellation()
             return answer
         }

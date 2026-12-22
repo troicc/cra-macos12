@@ -1700,7 +1700,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         TabHoverCardController.shared.dismiss(in: self)
         scrollRest?.cancel()
         scrollRest = Task { @MainActor [weak self] in
-            try? await Task.compatSleep(milliseconds: 200)
+            try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
             ArcTooltipController.shared.paused = false
             self?.scrolling = false

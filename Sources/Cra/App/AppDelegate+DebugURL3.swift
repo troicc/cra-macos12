@@ -1233,7 +1233,7 @@ extension AppDelegate {
                         if d > 40 { mismatches += 1 }
                     }
                 }
-                try? await Task.compatSleep(milliseconds: expectedHex == nil ? 4 : 2)
+                try? await Task.sleep(for: .milliseconds(expectedHex == nil ? 4 : 2))
             }
         }
         let browser = rt.browser, page = MCPPage(browser), cdp = MCPCDP(browser) { true }
@@ -1241,7 +1241,7 @@ extension AppDelegate {
             await page.attach(cdp)
             var outcome = "none"
             for i in 0..<repeatCount {
-                if i > 0, intervalMs > 0 { try? await Task.compatSleep(milliseconds: intervalMs) }
+                if i > 0, intervalMs > 0 { try? await Task.sleep(for: .milliseconds(intervalMs)) }
                 do {
                     let reply = try await page.run("page_screenshot", arguments: arguments, cdp: cdp)
                     let parts = reply["content"] as? [[String: Any]] ?? []
@@ -1254,7 +1254,7 @@ extension AppDelegate {
                     break
                 }
             }
-            try? await Task.compatSleep(milliseconds: thumbnailsDuring ? 1500 : 300)
+            try? await Task.sleep(for: .milliseconds(thumbnailsDuring ? 1500 : 300))
             sampler.cancel()
             page.detach()
             let frozenAfter = browser.isCaptureFrozen ? 1 : 0

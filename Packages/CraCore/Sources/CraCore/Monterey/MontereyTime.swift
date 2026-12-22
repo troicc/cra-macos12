@@ -90,10 +90,6 @@ public extension Task where Success == Never, Failure == Never {
     static func sleep(until deadline: ContinuousClock.Instant, tolerance: Duration? = nil, clock: ContinuousClock) async throws {
         try await clock.sleep(until: deadline, tolerance: tolerance)
     }
-
-    /// The names the first macOS 12 port gave these (scripts/macos12/codemod.py).
-    static func compatSleep(seconds: Double) async throws { try await sleep(for: .seconds(seconds)) }
-    static func compatSleep(milliseconds: Double) async throws { try await sleep(for: .milliseconds(milliseconds)) }
 }
 
 /// os's lock that owns its state, on os_unfair_lock itself (macOS 10.12).

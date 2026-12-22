@@ -264,7 +264,7 @@ extension TidyTabsService {
     /// Groups tabs by site, named after it, after a model-like pause: enough to drive the UI in a
     /// test copy on a Mac without Apple Intelligence.
     private static func fakeAnswer(_ request: TidyTabs.Request) async throws -> TidyTabsModel.Answer {
-        try await Task.compatSleep(seconds: 1.6)
+        try await Task.sleep(for: .seconds(1.6))
         var bySite: [String: [Int]] = [:]
         var order: [String] = []
         for (id, tab) in request.tabs.enumerated() {

@@ -8,7 +8,7 @@ import AppKit
 final class LibraryRailIconView: NSView {
     let icon: LibraryRailIcon
     private var player: LibraryRailIcons.Player
-    private var link: CompatDisplayLink?
+    private var link: CADisplayLink?
     /// The lines' colour, and what fills them (nil: nothing).
     var primary = NSColor.white { didSet { if primary != oldValue { needsDisplay = true } } }
     var secondary: NSColor? { didSet { if secondary != oldValue { needsDisplay = true } } }
@@ -39,7 +39,7 @@ final class LibraryRailIconView: NSView {
         }
         player.selected(at: CACurrentMediaTime())
         if link == nil {
-            let l = compatDisplayLink(target: self, selector: #selector(step))
+            let l = displayLink(target: self, selector: #selector(step))
             l.add(to: .main, forMode: .common)
             link = l
         }
@@ -48,7 +48,7 @@ final class LibraryRailIconView: NSView {
 
     var isPlaying: Bool { link != nil }
 
-    @objc private func step(_ link: CompatDisplayLink) {
+    @objc private func step(_ link: CADisplayLink) {
         needsDisplay = true
         if player.isSettled(at: link.targetTimestamp) {
             // Its last frame draws after this, a moment before targetTimestamp: it rests on selection-end all the same.

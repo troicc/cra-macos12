@@ -32,7 +32,7 @@ struct ExtensionsPane: View {
             // the pane; the first has the pane's.
             ForEach(Array(sections.enumerated()), id: \.offset) { index, section in WithPerceptionTracking {
                 SettingsHeader(section.title)
-                    .compatOnGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Self.titleFrames[index] = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Self.titleFrames[index] = $0 }
                     .onDisappear { Self.titleFrames[index] = nil }
                     .padding(.top, index == 0 ? 0 : 20)
                 SettingsCard {
@@ -43,7 +43,7 @@ struct ExtensionsPane: View {
                         }
                     } }
                 }
-                .compatOnGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Self.cardFrames[index] = $0 }
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Self.cardFrames[index] = $0 }
                 .onDisappear { Self.cardFrames[index] = nil }
             } }
             // Three buttons don't fit one row at the window's width: the ways to add one, then Chrome's page.

@@ -52,7 +52,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var librarySettleSpring: (clock: SettleClock, from: CGFloat, velocity: CGFloat, target: CGFloat)?
     /// The frames a Library settle has drawn so far.
     var librarySettleFrames = 0
-    var librarySettleLink: CompatDisplayLink?
+    var librarySettleLink: CADisplayLink?
     /// Frames of the Library's slide on which the space pages' mask was still easing after the column (#717).
     var libraryMaskTrailFrames = 0
     /// Shows the lists' overlay knob again once a swipe's scroller flash has faded.

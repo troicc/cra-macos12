@@ -158,7 +158,7 @@ struct ShortcutsPane: View {
                         .onDisappear { ShortcutsDetailProbe.remove(index) }
                 } }
             }
-            .compatOnGeometryChange(for: CGFloat.self) { $0.size.width } action: { ShortcutsDetailProbe.setWidth($0) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { ShortcutsDetailProbe.setWidth($0) }
             .onDisappear { ShortcutsDetailProbe.clear() }
             Text(a.map { L10n.lookup($0.name) } ?? L10n.tr("Custom Shortcuts")).font(.system(size: 14, weight: .semibold))
                 .padding(.top, 22)

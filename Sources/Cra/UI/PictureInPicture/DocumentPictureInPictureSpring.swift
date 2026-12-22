@@ -16,7 +16,7 @@ final class DocumentPictureInPictureSpring {
     private var observer: NSObjectProtocol?
     private var drags: [ObjectIdentifier: DocumentPictureInPictureDrag] = [:]
     private var release: Timer?
-    private var flights: [ObjectIdentifier: (window: NSWindow, flight: PictureInPictureFlight, link: CompatDisplayLink)] = [:]
+    private var flights: [ObjectIdentifier: (window: NSWindow, flight: PictureInPictureFlight, link: CADisplayLink)] = [:]
     private var lastTick: [ObjectIdentifier: CFTimeInterval] = [:]
 
     private init() {}
@@ -75,13 +75,13 @@ final class DocumentPictureInPictureSpring {
     private func fly(_ window: NSWindow, to origin: NSPoint) {
         let id = ObjectIdentifier(window)
         flights[id]?.link.invalidate()
-        let link = window.compatDisplayLink(target: self, selector: #selector(tick(_:)))
+        let link = window.displayLink(target: self, selector: #selector(tick(_:)))
         link.add(to: .main, forMode: .common)
         flights[id] = (window, PictureInPictureFlight(from: window.frame.origin, velocity: .zero, to: origin), link)
         lastTick[id] = 0
     }
 
-    @objc private func tick(_ link: CompatDisplayLink) {
+    @objc private func tick(_ link: CADisplayLink) {
         guard let found = flights.first(where: { $0.value.link === link }) else { return link.invalidate() }
         let id = found.key, entry = found.value
         guard entry.window.isVisible else {

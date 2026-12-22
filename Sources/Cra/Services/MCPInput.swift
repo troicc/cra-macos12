@@ -74,7 +74,7 @@ final class MCPInput {
 
     func run(name: String, arguments: [String: Any]) async -> [String: Any] {
         let deadline = Task { @MainActor in
-            do { try await Task.compatSleep(seconds: (MCPInputPlan.durationBudget(text: arguments["text"] as? String ?? ""))); expired = true } catch {}
+            do { try await Task.sleep(for: .seconds(MCPInputPlan.durationBudget(text: arguments["text"] as? String ?? ""))); expired = true } catch {}
         }
         defer { deadline.cancel() }
         humanize = arguments["humanize"] as? Bool == true
@@ -509,7 +509,7 @@ final class MCPInput {
 
     private func pause(_ seconds: Double) async throws {
         try check()
-        try await Task.compatSleep(seconds: seconds)
+        try await Task.sleep(for: .seconds(seconds))
         try check()
     }
 
@@ -1472,7 +1472,7 @@ final class MCPInput {
         if browser.suppressesContextMenu {
             // Chromium asks for the menu just after the press; keep refusing it a little longer.
             let browser = browser
-            Task { @MainActor in try? await Task.compatSleep(milliseconds: 600); browser.suppressesContextMenu = false }
+            Task { @MainActor in try? await Task.sleep(for: .milliseconds(600)); browser.suppressesContextMenu = false }
         }
         if choosersIntercepted {
             _ = try? await rawCall("Page.setInterceptFileChooserDialog", ["enabled": false])

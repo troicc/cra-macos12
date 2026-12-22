@@ -13,6 +13,9 @@ APP="${1:-$ROOT/build/Cra.app}"; EXE="$APP/Contents/MacOS/Cra"
 RUN="${CRA_CHECK_DIR:-$ROOT/build/macos12-check}"; rm -rf "$RUN"; mkdir -p "$RUN/data" "$RUN/out" "$RUN/home/Downloads"; RUN="$(cd "$RUN" && pwd -P)"
 clang -fobjc-arc -dynamiclib -arch arm64 -mmacosx-version-min=12.0 -framework Cocoa -framework QuartzCore \
   -Wno-deprecated-declarations -o "$RUN/probe.dylib" "$ROOT/scripts/macos12/check/probe.m" || exit 2
+clang -fobjc-arc -arch arm64 -mmacosx-version-min=12.0 -framework Cocoa -framework QuartzCore -framework CoreServices -I "$ROOT/Sources/CraEngine/include" \
+  -Wno-deprecated-declarations -o "$RUN/appkit" "$ROOT/scripts/macos12/check/appkit.m" "$ROOT/Sources/CraEngine/CraMonterey.m" || exit 2
+"$RUN/appkit"; APPKIT=$?
 : > "$RUN/cmd"; : > "$RUN/probe.cmd"
 echo '{"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "warnBeforeQuitting": true, "disabledDefaultDeveloperHosts": ["127.0.0.1"]}' > "$RUN/data/settings.json"
 python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory "$ROOT/Tests/Fixtures/Pages" > "$RUN/server.log" 2>&1 & SERVER=$!
@@ -21,7 +24,7 @@ env CRA_DATA_DIR="$RUN/data" CRA_COMMAND_FILE="$RUN/cmd" CRA_TEST_BACKGROUND=1 C
   "$EXE" -ApplePersistenceIgnoreState YES > "$RUN/stdout.log" 2>&1 & PID=$!
 disown "$PID" "$SERVER"
 trap 'kill "$PID" "$SERVER" 2>/dev/null; sleep 1; kill -KILL "$PID" 2>/dev/null' EXIT
-LOG="$RUN/out/probe.log"; FAILED=0
+LOG="$RUN/out/probe.log"; FAILED=$APPKIT
 pass() { echo "✓ $1"; }
 fail() { echo "✗ $1"; FAILED=1; }
 app() { echo "$1" >> "$RUN/cmd"; }
@@ -63,6 +66,13 @@ app "cra://open?url=http://127.0.0.1:$PORT/page.html&little=1"; sleep 2.5
 picture little LittleWindow
 python3 -I "$ROOT/scripts/macos12/check/look.py" lights "$RUN/out/little.png" 23 && pass "the Little Window's traffic lights" || fail "the Little Window's traffic lights"
 python3 -I "$ROOT/scripts/macos12/check/look.py" corners "$RUN/out/little.png" > "$RUN/corners-little.txt" && pass "round Little Window corners" || { fail "round Little Window corners"; cat "$RUN/corners-little.txt"; }
+# Settings keeps its own size: a hosting controller on macOS 12 stretched the window to its longest pane.
+app "cra://action/settings"; sleep 1.5; probe "windows"; sleep .3
+size="$(grep -E '^win .*SettingsWindow' "$LOG" | tail -1 | sed -E 's/.* ([0-9.]+)x([0-9.]+)\).*/\1 \2/')"
+read -r w h <<< "${size:-0 0}"
+[ "${w%.*}" -ge 600 ] && [ "${h%.*}" -ge 500 ] && [ "${h%.*}" -le 760 ] && pass "Settings is ${w%.*}x${h%.*} pt" || fail "Settings is ${w:-?}x${h:-?} pt"
+picture settings SettingsWindow
+
 # Last, since it is modal: a dialog's icon, title and message, and its card's own corners with nothing white in them.
 app "cra://action/quit"; sleep 1.2
 picture dialog DialogPanel

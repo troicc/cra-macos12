@@ -374,7 +374,7 @@ private struct SidebarPreview: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 24)
             }
-            .compatScrollIndicators(.never)
+            .scrollIndicators(.never)
             .frame(height: Self.height)
             .mask(VStack(spacing: 0) {
                 Color.black

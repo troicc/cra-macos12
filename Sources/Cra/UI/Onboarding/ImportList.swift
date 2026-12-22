@@ -37,7 +37,7 @@ struct ImportList<Content: View>: View {
         ScrollView {
             content.padding(.top, ScrollFade.top).padding(.bottom, bottom)
         }
-        .compatScrollIndicators(.never)
+        .scrollIndicators(.never)
         .frame(width: ImportMetrics.columnWidth, height: ImportMetrics.listHeight + bottom + rise, alignment: .topLeading)
         .mask(ScrollFade())
         .offset(y: ImportMetrics.listTop - ScrollFade.top - rise)

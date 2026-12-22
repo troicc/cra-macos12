@@ -603,7 +603,7 @@ final class PagedGradientView: NSView {
     private var materialHandoff: (spaceID: UUID, colors: [CGColor])?
     private var materialCover: (layer: CAGradientLayer, spaceID: UUID)?
     private var retireMaterialCover: DispatchWorkItem?
-    private var materialCoverLink: CompatDisplayLink?
+    private var materialCoverLink: CADisplayLink?
     private var materialCoverStart: CFTimeInterval?
     private var materialCoverClearance = 0.0
     private static let materialClearance: Double = 0.07
@@ -823,7 +823,7 @@ final class PagedGradientView: NSView {
         // window to disappear underneath the chrome.
         materialCoverClearance = hasLivePage(in: spaceID) ? 0 : Self.materialClearance
         materialCoverStart = nil
-        let link = compatDisplayLink(target: self, selector: #selector(stepMaterialCover))
+        let link = displayLink(target: self, selector: #selector(stepMaterialCover))
         materialCoverLink = link
         link.add(to: .main, forMode: .common)
         // If the display sleeps or the panel goes away, there is no frame on
@@ -836,7 +836,7 @@ final class PagedGradientView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: retire)
     }
 
-    @objc private func stepMaterialCover(_ link: CompatDisplayLink) {
+    @objc private func stepMaterialCover(_ link: CADisplayLink) {
         guard let cover = materialCover?.layer else { removeMaterialCover(); return }
         let start = materialCoverStart ?? link.targetTimestamp
         materialCoverStart = start

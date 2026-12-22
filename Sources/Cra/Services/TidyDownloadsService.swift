@@ -210,7 +210,7 @@ extension TidyDownloadsService {
         dismissAt = Date().addingTimeInterval(delay)
         let id = card?.id
         dismissal = Task { @MainActor [weak self] in
-            try? await Task.compatSleep(seconds: delay)
+            try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, self.card?.id == id else { return }
             self.card = nil
         }

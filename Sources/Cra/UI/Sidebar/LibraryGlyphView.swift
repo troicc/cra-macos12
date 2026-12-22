@@ -7,7 +7,7 @@ import AppKit
 @MainActor
 final class LibraryGlyphView: NSView {
     private var motion = LibraryGlyph.Motion()
-    private var link: CompatDisplayLink?
+    private var link: CADisplayLink?
     /// The frame drawn last, and how many were drawn since the last hover change, for cra://debug.
     private(set) var drawn = LibraryGlyph.Frame(pose: LibraryGlyph.rest)
     private(set) var framesSinceChange = 0
@@ -49,13 +49,13 @@ final class LibraryGlyphView: NSView {
             return
         }
         if link == nil {
-            let l = compatDisplayLink(target: self, selector: #selector(step))
+            let l = displayLink(target: self, selector: #selector(step))
             l.add(to: .main, forMode: .common)
             link = l
         }
     }
 
-    @objc private func step(_ link: CompatDisplayLink) {
+    @objc private func step(_ link: CADisplayLink) {
         // Start and sample on the same display clock, including when a hover reverses.
         motion.head(to: target, at: link.timestamp)
         needsDisplay = true

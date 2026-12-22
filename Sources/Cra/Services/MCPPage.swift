@@ -47,7 +47,7 @@ final class MCPCDP {
             }
             reply.timer = Task { @MainActor in
                 do {
-                    try await Task.compatSleep(seconds: timeout)
+                    try await Task.sleep(for: .seconds(timeout))
                     reply.finish(.failure(Failure(message: "Chromium did not acknowledge \(method). Outcome may be unknown; inspect before repeating an action.", code: .timedOut)))
                 } catch {}
             }
@@ -855,7 +855,7 @@ final class MCPPage {
                     throw error
                 }
                 _ = try? await cdp.call("Log.enable", timeout: 5)
-                try await Task.compatSleep(milliseconds: 200)
+                try await Task.sleep(for: .milliseconds(200))
                 note = "Capture started with this call; it includes the messages Chromium kept from before. Call again for new ones."
             }
             let level = arguments["level"] as? String ?? "all"
@@ -1287,7 +1287,7 @@ final class MCPPage {
             if ContinuousClock.now >= deadline {
                 throw MCPCDP.Failure(message: "Chromium did not commit a document before page_screenshot timed out.", code: .timedOut)
             }
-            try await Task.compatSleep(milliseconds: 25)
+            try await Task.sleep(for: .milliseconds(25))
         }
         try checkCaptureReady()
     }
@@ -2045,7 +2045,8 @@ final class MCPPage {
     /// for a new document to load, then compares the interactive elements.
     func changes(since before: Before, cdp: MCPCDP) async -> [String: Any] {
         defer { stopNetwork("watch") }
-        let deadline = ProcessInfo.processInfo.systemUptime + 1.5
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(1500))
         var unsettled = false
         var pollDelayMs = 20
         while true {
@@ -2062,7 +2063,7 @@ final class MCPPage {
             }
             if !pending, quiet, ready != "loading" { break }
             if clock.now >= deadline { unsettled = true; break }
-            try? await Task.compatSleep(milliseconds: pollDelayMs)
+            try? await Task.sleep(for: .milliseconds(pollDelayMs))
             pollDelayMs = min(50, pollDelayMs + 15)
         }
         var out: [String: Any] = [:]
@@ -2090,7 +2091,7 @@ final class MCPPage {
     // MARK: Network
 
     private var networkUsers: Set<String> = []
-    private var lastNetworkEvent: TimeInterval = ProcessInfo.processInfo.systemUptime
+    private var lastNetworkEvent = ContinuousClock.now
 
     /// The Network domain of Cra's own DevTools session (pages can't see it), on while a capture
     /// (page_network) or an action's watch needs it.

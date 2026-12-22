@@ -97,10 +97,10 @@ struct SpaceStyleEditor: View {
             let controls = SpaceStyleControls.enabled(key: pad.key)
             HStack(spacing: 0) {
                 WaveSlider(value: $pad.intensity, enabled: controls).frame(width: 224, height: 50)
-                    .compatOnGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { SpaceStyleTick.sliderFrame = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { SpaceStyleTick.sliderFrame = $0 }
                 Spacer(minLength: 0)
                 GrainDial(value: $pad.noise, texture: $pad.texture, enabled: controls).frame(width: 70, height: 70)
-                    .compatOnGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { SpaceStyleTick.dialFrame = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { SpaceStyleTick.dialFrame = $0 }
             }
             .frame(height: 70)
             .padding(.leading, 17)
@@ -414,7 +414,7 @@ private struct ColorPad: View {
                     }
                     draggingKnob = nil
                 })
-            .compatOnGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { SpaceStyleTick.padFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { SpaceStyleTick.padFrame = $0 }
             .onDisappear { SpaceStyleTick.padFrame = nil }
         } }
     } }

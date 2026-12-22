@@ -28,7 +28,7 @@ final class FirstLaunchIntroPlayer {
             while let self, !self.ended {
                 if self.started == nil, ContinuousClock.now - made > Self.beginAnyway { self.begin() }
                 if self.started != nil, self.frame(at: Date()).ended { self.end(); return }
-                try? await Task.compatSleep(milliseconds: 100)
+                try? await Task.sleep(for: .milliseconds(100))
             }
         }
     }

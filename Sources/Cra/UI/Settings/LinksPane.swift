@@ -117,7 +117,7 @@ struct LinksPane: View {
                 .padding(.bottom, SettingsMetrics.paneBottom)
             }
         }
-        .compatScrollIndicators(.automatic)
+        .scrollIndicators(.automatic)
     } }
 
     private var shortcut: String { KeyBindingRegistry.shared.action("newLittleWindow")?.primary?.display ?? "⌥⌘N" }

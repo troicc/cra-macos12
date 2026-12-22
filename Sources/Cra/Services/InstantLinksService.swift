@@ -108,7 +108,7 @@ extension InstantLinksService {
         }
         // A model or a page that never answers must not leave the row spinning for good.
         watchdogs[row.id] = Task { [weak self] in
-            try? await Task.compatSleep(seconds: 75)
+            try? await Task.sleep(for: .seconds(75))
             guard !Task.isCancelled, let self, self.tasks[row.id] != nil else { return }
             self.tasks[row.id]?.cancel()
             CraLog.note("Instant Links: gave up after 75 s")
@@ -189,11 +189,11 @@ extension InstantLinksService {
     private func makePlan(for phrase: String, store: SidebarStore) async -> InstantLinks.Plan? {
         // CRA_INSTANT_LINKS_FAIL=1 fails the model and the fallback alike, so the error row stays testable.
         if Self.failsOnPurpose {
-            if TidyTabsService.fakeModel { try? await Task.compatSleep(seconds: 1.6) }
+            if TidyTabsService.fakeModel { try? await Task.sleep(for: .seconds(1.6)) }
             return nil
         }
         if TidyTabsService.fakeModel {
-            try? await Task.compatSleep(seconds: 1.6)
+            try? await Task.sleep(for: .seconds(1.6))
             if Self.modelFailsOnPurpose { return fallbackPlan(for: phrase, failure: "test") }
             return InstantLinks.plainPlan(for: phrase)
         }

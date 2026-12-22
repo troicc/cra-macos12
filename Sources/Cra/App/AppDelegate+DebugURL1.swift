@@ -1468,7 +1468,7 @@ extension AppDelegate {
             var waits = 0
             while row.model?[keyPath: state] != true, waits < 100 {
                 waits += 1
-                try? await Task.compatSleep(milliseconds: 5)
+                try? await Task.sleep(for: .milliseconds(5))
             }
             row.list?.debugHover(row)
             CraLog.note("tab hover card \(label): \(TabHoverCardController.shared.readout) \(field)=\(row.model?[keyPath: state] == true ? 1 : 0)")

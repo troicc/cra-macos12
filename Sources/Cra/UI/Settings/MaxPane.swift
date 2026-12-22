@@ -163,13 +163,13 @@ struct MaxPane: View {
                 .padding(.bottom, SettingsMetrics.paneBottom)
             }
         }
-        .compatScrollIndicators(.automatic)
+        .scrollIndicators(.automatic)
         // Coming back from System Settings brings Cra to the front, which reads the status again;
         // a model still downloading gets there without that.
         .task {
             while !Task.isCancelled {
                 service.refresh()
-                try? await Task.compatSleep(seconds: 3)
+                try? await Task.sleep(for: .seconds(3))
             }
         }
     } }
@@ -536,7 +536,7 @@ private struct MaxReasonProbeModifier: ViewModifier {
     let text: String
     func body(content: Content) -> some View { WithPerceptionTracking {
         content
-            .compatOnGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { MaxReasonProbe.set(text, $0) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { MaxReasonProbe.set(text, $0) }
             .onDisappear { MaxReasonProbe.clear(text) }
     } }
 }

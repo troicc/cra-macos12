@@ -14,7 +14,7 @@ final class NewSpacePlusView: NSView {
     private var spring = NewSpaceSwipe.Spring()
     private var lastStep: CFTimeInterval = 0
     private var releaseOffset: (() -> CGFloat)?
-    private var link: CompatDisplayLink?
+    private var link: CADisplayLink?
     private var activated = false
     private static let creationExit = "creationExit"
     var isDark = true { didSet { if isDark != oldValue { applyLook(animated: false) } } }
@@ -96,7 +96,7 @@ final class NewSpacePlusView: NSView {
         releaseOffset = offset
         guard link == nil else { return }
         lastStep = CACurrentMediaTime()
-        let link = compatDisplayLink(target: self, selector: #selector(step))
+        let link = displayLink(target: self, selector: #selector(step))
         link.add(to: .main, forMode: .common)
         self.link = link
     }
@@ -124,7 +124,7 @@ final class NewSpacePlusView: NSView {
         CATransaction.commit()
     }
 
-    @objc private func step(_ link: CompatDisplayLink) {
+    @objc private func step(_ link: CADisplayLink) {
         let now = link.targetTimestamp
         spring.advance(toward: 0, by: now - lastStep)
         lastStep = now

@@ -92,7 +92,7 @@ extension OnDeviceTranslator {
         Task { @MainActor in
             var flush = TranslationFlush()
             for (index, text) in out.enumerated() {
-                try? await Task.compatSleep(milliseconds: ms)
+                try? await Task.sleep(for: .milliseconds(ms))
                 if let part = flush.add(index, text, now: ProcessInfo.processInfo.systemUptime) { progress(part) }
             }
             let rest = flush.finish()

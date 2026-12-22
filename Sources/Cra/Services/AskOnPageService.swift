@@ -418,7 +418,7 @@ enum AskOnPageLocalModel {
             // scenario saw it unfinished. 100 in 2 s still outpace the card's ten redraws a second.
             let answer = draft.answer ?? ""
             for end in stride(from: 5, to: answer.count, by: max(5, answer.count / 100)) {
-                try await Task.compatSleep(milliseconds: 20)
+                try await Task.sleep(for: .milliseconds(20))
                 update(.init(excerpts: draft.excerpts, answer: String(answer.prefix(end))))
             }
             await Task.yield()

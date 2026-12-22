@@ -27,7 +27,7 @@ struct ProfilesPane: View {
                 list(current: current)
                     .frame(width: 205)
                 SettingsScrollView { detail(for: current).padding(.bottom, 1) }
-                    .compatScrollIndicators(.automatic)
+                    .scrollIndicators(.automatic)
                     .frame(maxWidth: .infinity)
             }
             .frame(maxHeight: .infinity)

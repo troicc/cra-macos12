@@ -469,7 +469,7 @@ private struct ArcTooltipModifier: ViewModifier {
 
     func body(content: Content) -> some View { WithPerceptionTracking {
         content
-            .compatOnGeometryChange(for: CGSize.self) { $0.size } action: { source.size = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { source.size = $0 }
             .onContinuousHover(coordinateSpace: .local) { phase in
                 switch phase {
                 case .active(let location):

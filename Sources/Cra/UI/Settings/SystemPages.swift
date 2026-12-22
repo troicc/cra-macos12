@@ -234,7 +234,7 @@ private struct ResetTranslatedSitesButton: View {
         Button(done ? L10n.tr("Done") : L10n.tr("Reset Translated-site Prompts")) {
             reset()
             done = true
-            Task { try? await Task.compatSleep(seconds: 2); done = false }
+            Task { try? await Task.sleep(for: .seconds(2)); done = false }
         }
         .disabled(done)
     } }

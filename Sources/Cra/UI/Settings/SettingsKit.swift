@@ -279,7 +279,7 @@ private struct SettingsRowHeight: ViewModifier {
 
     func body(content: Content) -> some View { WithPerceptionTracking {
         if SettingsRowSizes.measuring {
-            content.compatOnGeometryChange(for: CGFloat.self) { $0.size.height } action: { probe[keyPath: part] = $0 }
+            content.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { probe[keyPath: part] = $0 }
         } else {
             content
         }
@@ -419,7 +419,7 @@ struct SettingsCardPane<Content: View>: View {
                     .padding(.bottom, SettingsMetrics.paneBottom)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .compatScrollIndicators(.automatic)
+            .scrollIndicators(.automatic)
         }
     } }
 }
@@ -672,7 +672,7 @@ private struct SettingsRowLayoutProbe: ViewModifier {
 
     func body(content: Content) -> some View { WithPerceptionTracking {
         content
-            .compatOnGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minX } action: { x in
                 minX = x
                 SettingsRowLayout.set(id, row(x))
             }
@@ -703,7 +703,7 @@ private struct SettingsLabelLinesProbe: ViewModifier {
 
     func body(content: Content) -> some View { WithPerceptionTracking {
         content
-            .compatOnGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                 let line = NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: fontSize))
                 SettingsLabelLines.set(name, max(1, Int((height / line).rounded())))
             }

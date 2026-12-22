@@ -175,7 +175,7 @@ final class MCPTransfers {
         func startTimeout() {
             timeout = Task { @MainActor [weak self] in
                 do {
-                    try await Task.compatSleep(seconds: 60)
+                    try await Task.sleep(for: .seconds(60))
                     guard let self else { return }
                     self.timeout = nil
                     if self.state == "in_progress" || self.state == "cancelled" && self.browser?.agentDownloadReady == false {

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // SwiftUI names from macOS 13 and 14 that upstream's code uses, for the macOS 12 build. A type or member of this module
 // wins over the SDK's of the same name, so the code that calls them stays as upstream wrote it.
@@ -28,8 +29,108 @@ extension View {
         modifier(OnChangeOfBoth(value: value, initial: initial, action: { _, _ in action() }))
     }
 
-    /// macOS 14 flashes the scroll bars; here they are as the system draws them.
-    func scrollIndicatorsFlash(onAppear: Bool) -> some View { self }
+}
+
+// MARK: - A view's size as it changes (macOS 13)
+
+extension View {
+    func onGeometryChange<T: Equatable>(for type: T.Type, of transform: @escaping (GeometryProxy) -> T, action: @escaping (T) -> Void) -> some View {
+        background(GeometryReader { proxy in
+            let value = transform(proxy)
+            Color.clear
+                .onAppear { action(value) }
+                .onChange(of: value, perform: action)
+        })
+    }
+}
+
+// MARK: - Scroll bars (macOS 13)
+
+enum ScrollIndicatorVisibility { case automatic, visible, hidden, never }
+
+/// Sets up the AppKit scroll view behind the SwiftUI one it is put on. Cra's scroll bars are the slim ones that show while
+/// scrolling, as Arc's, also on a Mac whose setting is to show them always: those take 15 pt off a pane made to measure.
+private struct ScrollerStyle: NSViewRepresentable {
+    let visibility: ScrollIndicatorVisibility
+    var flashes = false
+
+    final class Finder: NSView {
+        var visibility = ScrollIndicatorVisibility.automatic
+        var flashes = false
+        private var observer: NSObjectProtocol?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            guard window != nil else { return }
+            // AppKit puts the system's style back when the setting or the mouse changes.
+            observer = NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil,
+                                                              queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.style() } }
+            // SwiftUI makes the scroll view beside this one in the same pass.
+            DispatchQueue.main.async { [weak self] in
+                self?.style()
+                if self?.flashes == true { self?.scrollView?.flashScrollers() }
+            }
+        }
+
+        deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+        /// The scroll view this lies behind: the nearest one in a view above that covers the same spot.
+        private var scrollView: NSScrollView? {
+            func first(in view: NSView) -> NSScrollView? {
+                if let s = view as? NSScrollView { return s }
+                for v in view.subviews { if let s = first(in: v) { return s } }
+                return nil
+            }
+            var parent = superview
+            let spot = convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil)
+            while let p = parent {
+                if let s = first(in: p), s.bounds.contains(s.convert(spot, from: nil)) { return s }
+                parent = p.superview
+            }
+            return nil
+        }
+
+        func style() {
+            guard let s = scrollView else { return }
+            s.scrollerStyle = .overlay
+            s.autohidesScrollers = true
+            if visibility == .hidden || visibility == .never {
+                s.hasVerticalScroller = false
+                s.hasHorizontalScroller = false
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Finder { Finder() }
+    func updateNSView(_ view: Finder, context: Context) {
+        (view.visibility, view.flashes) = (visibility, flashes)
+        view.style()
+    }
+}
+
+extension View {
+    func scrollIndicators(_ visibility: ScrollIndicatorVisibility) -> some View { background(ScrollerStyle(visibility: visibility)) }
+    func scrollIndicatorsFlash(onAppear: Bool) -> some View { background(ScrollerStyle(visibility: .automatic, flashes: onAppear)) }
+}
+
+// MARK: - Dropping an address on a view (macOS 13)
+
+extension View {
+    func dropDestination(for type: URL.Type, action: @escaping ([URL], CGPoint) -> Bool, isTargeted: ((Bool) -> Void)? = nil) -> some View {
+        onDrop(of: [.fileURL, .url], isTargeted: isTargeted.map { set in Binding(get: { false }, set: set) }) { providers in
+            let usable = providers.filter { $0.canLoadObject(ofClass: URL.self) }
+            for provider in usable {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url { DispatchQueue.main.async { _ = action([url], .zero) } }
+                }
+            }
+            return !usable.isEmpty
+        }
+    }
 }
 
 // MARK: - Springs by duration (macOS 14)
@@ -326,4 +427,46 @@ extension MenuStyle where Self == MontereyButtonMenuStyle {
 extension View {
     /// A sheet's own background is the window's on macOS 12; the material goes over it.
     func presentationBackground<S: ShapeStyle>(_ style: S) -> some View { background(style) }
+}
+
+// MARK: - Drawing a view to a picture
+
+@MainActor
+func compatRenderSwiftUIImage<V: View>(_ view: V, scale: CGFloat = 2) -> NSImage? {
+    let host = NSHostingView(rootView: view)
+    let size = host.fittingSize
+    guard size.width > 0, size.height > 0 else { return nil }
+    host.frame = CGRect(origin: .zero, size: size)
+    // Attach to an offscreen window so SwiftUI's displayScale and CALayer contentsScale pick up
+    // the Retina backing scale instead of rasterizing SF Symbols and shapes at 1x.
+    let win = NSWindow(
+        contentRect: CGRect(origin: .zero, size: size),
+        styleMask: .borderless,
+        backing: .buffered,
+        defer: false
+    )
+    win.isReleasedWhenClosed = false
+    win.isOpaque = false
+    win.backgroundColor = .clear
+    win.contentView = host
+    host.layoutSubtreeIfNeeded()
+    let pxW = max(1, Int((size.width * scale).rounded()))
+    let pxH = max(1, Int((size.height * scale).rounded()))
+    guard let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil,
+        pixelsWide: pxW,
+        pixelsHigh: pxH,
+        bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true,
+        isPlanar: false,
+        colorSpaceName: .deviceRGB,
+        bytesPerRow: 0,
+        bitsPerPixel: 0
+    ) else { return nil }
+    rep.size = size
+    host.cacheDisplay(in: host.bounds, to: rep)
+    let img = NSImage(size: size)
+    img.addRepresentation(rep)
+    return img
 }

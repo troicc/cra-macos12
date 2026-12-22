@@ -313,7 +313,7 @@ final class CaptureView: NSView {
     private var lensVelocity = [CGFloat](repeating: 0, count: 4)
     private var lensAlpha: CGFloat = 0
     private var lensAlphaTarget: CGFloat = 0
-    private var link: CompatDisplayLink?
+    private var link: CADisplayLink?
     private var lastStep: CFTimeInterval = 0
 
     // The picker: one question at a time, the latest point waiting.
@@ -859,13 +859,13 @@ final class CaptureView: NSView {
 
     private func run() {
         guard link == nil else { return }
-        let l = compatDisplayLink(target: self, selector: #selector(step))
+        let l = displayLink(target: self, selector: #selector(step))
         l.add(to: .main, forMode: .common)
         link = l
         lastStep = CACurrentMediaTime()
     }
 
-    @objc private func step(_ l: CompatDisplayLink) {
+    @objc private func step(_ l: CADisplayLink) {
         let now = CACurrentMediaTime()
         let elapsed = min(now - lastStep, 1.0 / 30)
         var dt = elapsed
@@ -1307,7 +1307,7 @@ final class CaptureMenuRow: NSView {
 
     override func layout() {
         super.layout()
-        fill.frame = bounds.safeInsetBy(dx: 5, dy: 2)
+        fill.frame = bounds.insetBy(dx: 5, dy: 2)
         icon.frame = NSRect(x: 25 - 10, y: (bounds.height - 20) / 2, width: 20, height: 20)
         label.sizeToFit()
         // A long easel name ends in an ellipsis inside the menu.

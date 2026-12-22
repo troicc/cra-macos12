@@ -76,6 +76,19 @@ enum PathArithmetic {
     // MARK: Curves to edges
 
     private static func edges(of path: CGPath) -> [Edge] {
+        // Out of the block first: a switch this long inside one takes the compiler for ever.
+        var elements: [(type: CGPathElementType, points: [CGPoint])] = []
+        path.applyWithBlock { element in
+            let count: Int
+            switch element.pointee.type {
+            case .moveToPoint, .addLineToPoint: count = 1
+            case .addQuadCurveToPoint: count = 2
+            case .addCurveToPoint: count = 3
+            default: count = 0
+            }
+            let points = element.pointee.points
+            elements.append((element.pointee.type, (0..<count).map { points[$0] }))
+        }
         var out: [Edge] = []
         var start = CGPoint.zero, at = CGPoint.zero
         func line(to p: CGPoint) {
@@ -83,10 +96,8 @@ enum PathArithmetic {
             if e.a != e.b { out.append(e) }
             at = p
         }
-        func steps(_ bend: CGFloat) -> Int { max(1, min(256, Int((bend / (8 * tolerance)).squareRoot().rounded(.up)))) }
-        path.applyWithBlock { element in
-            let p = element.pointee.points
-            switch element.pointee.type {
+        for (type, p) in elements {
+            switch type {
             case .moveToPoint:
                 if at != start { line(to: start) }
                 start = p[0]
@@ -94,21 +105,9 @@ enum PathArithmetic {
             case .addLineToPoint:
                 line(to: p[0])
             case .addQuadCurveToPoint:
-                let (p0, p1, p2) = (at, p[0], p[1])
-                let n = steps(2 * hypot(p0.x - 2 * p1.x + p2.x, p0.y - 2 * p1.y + p2.y))
-                for i in 1...n {
-                    let t = CGFloat(i) / CGFloat(n), u = 1 - t
-                    line(to: CGPoint(x: u * u * p0.x + 2 * u * t * p1.x + t * t * p2.x, y: u * u * p0.y + 2 * u * t * p1.y + t * t * p2.y))
-                }
+                for q in quad(at, p[0], p[1]) { line(to: q) }
             case .addCurveToPoint:
-                let (p0, p1, p2, p3) = (at, p[0], p[1], p[2])
-                let bend = max(hypot(p0.x - 2 * p1.x + p2.x, p0.y - 2 * p1.y + p2.y), hypot(p1.x - 2 * p2.x + p3.x, p1.y - 2 * p2.y + p3.y))
-                let n = steps(6 * bend)
-                for i in 1...n {
-                    let t = CGFloat(i) / CGFloat(n), u = 1 - t
-                    let (c0, c1, c2, c3) = (u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t)
-                    line(to: CGPoint(x: c0 * p0.x + c1 * p1.x + c2 * p2.x + c3 * p3.x, y: c0 * p0.y + c1 * p1.y + c2 * p2.y + c3 * p3.y))
-                }
+                for q in cubic(at, p[0], p[1], p[2]) { line(to: q) }
             case .closeSubpath:
                 if at != start { line(to: start) }
                 at = start
@@ -117,6 +116,43 @@ enum PathArithmetic {
         }
         if at != start { line(to: start) }
         return out
+    }
+
+    /// Into how many lines a curve goes, by how sharply it bends (its second derivative at most).
+    private static func steps(_ bend: CGFloat) -> Int {
+        let n: CGFloat = (bend / (8 * tolerance)).squareRoot().rounded(.up)
+        return max(1, min(256, Int(n)))
+    }
+
+    /// How far `b` lies from the middle of its neighbours, doubled.
+    private static func bend(_ a: CGPoint, _ b: CGPoint, _ c: CGPoint) -> CGFloat {
+        let x: CGFloat = a.x - 2 * b.x + c.x
+        let y: CGFloat = a.y - 2 * b.y + c.y
+        return hypot(x, y)
+    }
+
+    private static func quad(_ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint) -> [CGPoint] {
+        let n = steps(2 * bend(p0, p1, p2))
+        return (1...n).map { i in
+            let t = CGFloat(i) / CGFloat(n)
+            let u: CGFloat = 1 - t
+            let a: CGFloat = u * u, b: CGFloat = 2 * u * t, c: CGFloat = t * t
+            let x: CGFloat = a * p0.x + b * p1.x + c * p2.x
+            let y: CGFloat = a * p0.y + b * p1.y + c * p2.y
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    private static func cubic(_ p0: CGPoint, _ p1: CGPoint, _ p2: CGPoint, _ p3: CGPoint) -> [CGPoint] {
+        let n = steps(6 * max(bend(p0, p1, p2), bend(p1, p2, p3)))
+        return (1...n).map { i in
+            let t = CGFloat(i) / CGFloat(n)
+            let u: CGFloat = 1 - t
+            let a: CGFloat = u * u * u, b: CGFloat = 3 * u * u * t, c: CGFloat = 3 * u * t * t, d: CGFloat = t * t * t
+            let x1: CGFloat = a * p0.x + b * p1.x, x2: CGFloat = c * p2.x + d * p3.x
+            let y1: CGFloat = a * p0.y + b * p1.y, y2: CGFloat = c * p2.y + d * p3.y
+            return CGPoint(x: x1 + x2, y: y1 + y2)
+        }
     }
 
     // MARK: Splitting where edges meet

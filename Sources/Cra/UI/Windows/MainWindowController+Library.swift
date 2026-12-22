@@ -919,7 +919,7 @@ extension MainWindowController {
         let clock = SettleClock(started: CACurrentMediaTime())
         librarySettleSpring = (clock: clock, from: r, velocity: velocity, target: target)
         if librarySettleLink == nil {
-            let link = shell.compatDisplayLink(target: self, selector: #selector(stepLibrarySettle))
+            let link = shell.displayLink(target: self, selector: #selector(stepLibrarySettle))
             link.add(to: .main, forMode: .common)
             librarySettleLink = link
         }
@@ -933,7 +933,7 @@ extension MainWindowController {
         }
     }
 
-    @objc private func stepLibrarySettle(_ link: CompatDisplayLink) {
+    @objc private func stepLibrarySettle(_ link: CADisplayLink) {
         guard var s = librarySettleSpring else { return stopLibrarySettle() }
         // Timed from its first frame, as the space pager's (SettleClock, #613).
         let t = CGFloat(s.clock.elapsed(atFrame: link.targetTimestamp, interval: link.targetTimestamp - link.timestamp))

@@ -77,14 +77,29 @@ extension NSHostingView {
     }
 }
 
+/// The view a hosting controller on macOS 12 gets around its SwiftUI one: it takes the size it is given. The hosting view
+/// itself passes its content's size on to the window or popover it fills (Settings grew to 2322 pt on a long pane).
+private final class HostingRoom: NSView {}
+
 extension NSHostingController {
     var sizingOptions: HostSizing {
-        get { .preferredContentSize }
-        set { applySizing(newValue, to: view) }
+        get { view is HostingRoom ? [] : .preferredContentSize }
+        set {
+            guard newValue.isEmpty, !(view is HostingRoom) else { return }
+            let hosting = view
+            let room = HostingRoom(frame: hosting.frame)
+            view = room
+            hosting.translatesAutoresizingMaskIntoConstraints = true
+            hosting.autoresizingMask = [.width, .height]
+            hosting.frame = room.bounds
+            room.addSubview(hosting)
+        }
     }
 
     var safeAreaRegions: SafeAreaRegions {
-        get { CraMonterey.ignoresSafeArea(view) ? [] : .all }
-        set { CraMonterey.setIgnoresSafeArea(newValue.isEmpty, for: view) }
+        get { CraMonterey.ignoresSafeArea(hostingView) ? [] : .all }
+        set { CraMonterey.setIgnoresSafeArea(newValue.isEmpty, for: hostingView) }
     }
+
+    private var hostingView: NSView { (view as? HostingRoom)?.subviews.first ?? view }
 }

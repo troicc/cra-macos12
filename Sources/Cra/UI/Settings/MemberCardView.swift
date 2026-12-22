@@ -36,7 +36,7 @@ struct SyncPane: View {
             .padding(.horizontal, 34)
             .padding(.bottom, SettingsMetrics.paneBottom)
         }
-        .compatScrollIndicators(.automatic)
+        .scrollIndicators(.automatic)
         .onAppear { system.refreshSoon() }
         .sheet(isPresented: $nav.sharing) { WithPerceptionTracking { ShareCraSheet() } }
     } }
@@ -169,7 +169,7 @@ private struct MemberCardColumn: View {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([image])
         copied = true
-        Task { try? await Task.compatSleep(seconds: 2); copied = false }
+        Task { try? await Task.sleep(for: .seconds(2)); copied = false }
     }
 }
 
@@ -592,9 +592,9 @@ struct ShareCraSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
                 Text(ShareCra.message)
-                    .compatOnGeometryChange(for: CGSize.self) { $0.size } action: { Self.shown["message"] = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { Self.shown["message"] = $0 }
                 Text(ShareCra.link).textSelection(.enabled)
-                    .compatOnGeometryChange(for: CGSize.self) { $0.size } action: { Self.shown["link"] = $0 }
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { Self.shown["link"] = $0 }
             }
             .font(Self.font)
             .foregroundStyle(.white)
@@ -607,7 +607,7 @@ struct ShareCraSheet: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(ShareCra.link, forType: .string)
                 copied = true
-                Task { try? await Task.compatSleep(seconds: 2); copied = false }
+                Task { try? await Task.sleep(for: .seconds(2)); copied = false }
             } label: {
                 Text(copied ? "COPIED!" : "COPY LINK")
                     .font(.system(size: 13, weight: .bold)).foregroundStyle(.white)

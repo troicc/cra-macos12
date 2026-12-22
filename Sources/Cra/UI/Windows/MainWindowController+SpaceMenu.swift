@@ -258,7 +258,7 @@ final class StyleEditorRevealView: NSView {
     private var dismissalAnchor = CGPoint.zero
     private var dismissalDuration = ThemeEditorDismissal.duration
     private var dismissal: (started: CFTimeInterval, scale: CGFloat, alpha: CGFloat, pivot: CGPoint, offset: CGPoint)?
-    private var dismissalLink: CompatDisplayLink?
+    private var dismissalLink: CADisplayLink?
     private var dismissalTimeout: DispatchWorkItem?
     private var dismissalCompletion: (() -> Void)?
     /// The card's light or dark, which the blur takes.
@@ -356,7 +356,7 @@ final class StyleEditorRevealView: NSView {
         layer.removeAnimation(forKey: "reveal.fade")
         window.alphaValue = alpha
         CATransaction.commit()
-        let link = compatDisplayLink(target: self, selector: #selector(stepDismissal(_:)))
+        let link = displayLink(target: self, selector: #selector(stepDismissal(_:)))
         dismissalLink = link
         link.add(to: .main, forMode: .common)
         // No orphaned overlay if the screen sleeps or the window stops getting display frames.
@@ -365,7 +365,7 @@ final class StyleEditorRevealView: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + dismissalDuration + 0.12, execute: timeout)
     }
 
-    @objc private func stepDismissal(_ link: CompatDisplayLink) {
+    @objc private func stepDismissal(_ link: CADisplayLink) {
         guard let d = dismissal, let layer, let window else { finishDismissal(); return }
         let time = max(0, link.targetTimestamp - d.started)
         let frame = ThemeEditorDismissal.sample(at: time, duration: dismissalDuration)

@@ -44,7 +44,7 @@ struct SkippedList: View {
                         .textSelection(.enabled)
                     } }
                 }
-                .compatOnGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = $0 }
             }
             .frame(height: min(max(rowsHeight, 1), 280))
         }

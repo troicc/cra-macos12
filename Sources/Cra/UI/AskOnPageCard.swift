@@ -300,7 +300,7 @@ struct AskOnPageView: View {
         }
         .frame(width: state.width, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
-        .compatOnGeometryChange(for: CGFloat.self) { $0.size.height } action: { controller?.heightChanged($0) }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controller?.heightChanged($0) }
         .frame(maxHeight: .infinity, alignment: .top)
         // Arc's card is nearly opaque (the reporter's capture): the material only shows at its edge.
         .background(RoundedRectangle(cornerRadius: AskOnPageMetrics.radius, style: .continuous)
@@ -335,7 +335,7 @@ struct AskOnPageView: View {
                 RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.06)).padding(6)
             }
         }
-        .compatOnGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.inputHeight = $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { state.inputHeight = $0 }
     }
 
     @ViewBuilder private var findControls: some View {
@@ -409,9 +409,9 @@ private struct AskOnPageConversation: View {
                 }
                 .padding(.horizontal, 18).padding(.top, 17).padding(.bottom, 12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .compatOnGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
-            .compatScrollIndicators(.automatic)
+            .scrollIndicators(.automatic)
             .frame(height: min(max(contentHeight, 1), state.conversationHeightLimit))
             .mask(fades)
         }
@@ -419,7 +419,7 @@ private struct AskOnPageConversation: View {
 
     private func messageView(_ message: AskOnPageService.Message, proxy: ScrollViewProxy) -> some View {
         AskOnPageMessageView(message: message, state: state, controller: controller)
-            .compatOnGeometryChange(for: Bool.self) { $0.size.height > 0 } action: { laidOut in
+            .onGeometryChange(for: Bool.self) { $0.size.height > 0 } action: { laidOut in
                 guard laidOut, revealedQuestionID != message.id,
                       message.id == (state.service.current?.id ?? state.service.messages.last?.id) else { return }
                 revealedQuestionID = message.id

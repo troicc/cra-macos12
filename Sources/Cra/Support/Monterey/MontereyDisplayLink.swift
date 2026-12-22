@@ -8,7 +8,7 @@ import CoreVideo
 /// CoreVideo calls on its own thread; each frame goes to the main queue once. A main thread that is late gets the newest
 /// frame, never a queue of old ones. As with CADisplayLink, a running link lives until `invalidate()`; the target is
 /// held weakly, and a link whose target is gone ends itself.
-final class CompatDisplayLink: NSObject {
+final class MontereyDisplayLink: NSObject {
     /// The last frame's time, and when the one being drawn now will show, on CACurrentMediaTime's clock.
     private(set) var timestamp: CFTimeInterval = CACurrentMediaTime()
     private(set) var targetTimestamp: CFTimeInterval = CACurrentMediaTime()
@@ -31,7 +31,7 @@ final class CompatDisplayLink: NSObject {
     private var started = false
     private var lastDrawn: CFTimeInterval = 0
     /// Set while running: the link holds itself, as the run loop holds a CADisplayLink.
-    private var alive: CompatDisplayLink?
+    private var alive: MontereyDisplayLink?
 
     /// The newest frame CoreVideo told of, written on its thread and read on the main one.
     private final class Latest: @unchecked Sendable {
@@ -130,13 +130,16 @@ final class CompatDisplayLink: NSObject {
 }
 
 extension NSView {
-    func compatDisplayLink(target: AnyObject, selector: Selector) -> CompatDisplayLink {
-        CompatDisplayLink(view: self, target: target, selector: selector)
+    func displayLink(target: AnyObject, selector: Selector) -> MontereyDisplayLink {
+        MontereyDisplayLink(view: self, target: target, selector: selector)
     }
 }
 
 extension NSWindow {
-    func compatDisplayLink(target: AnyObject, selector: Selector) -> CompatDisplayLink {
-        CompatDisplayLink(window: self, target: target, selector: selector)
+    func displayLink(target: AnyObject, selector: Selector) -> MontereyDisplayLink {
+        MontereyDisplayLink(window: self, target: target, selector: selector)
     }
 }
+
+/// QuartzCore's own came to the Mac with macOS 14.
+typealias CADisplayLink = MontereyDisplayLink

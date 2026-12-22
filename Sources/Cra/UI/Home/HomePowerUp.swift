@@ -25,7 +25,7 @@ final class HomePowerUp {
     nonisolated static let pageFade: (start: Float, length: Float) = (1, 2)
 
     private let drawer = HomeLightDrawer()
-    private var link: CompatDisplayLink?
+    private var link: CADisplayLink?
     private var start: CFTimeInterval?
     private var onStart: ((CFTimeInterval) -> Void)?
 
@@ -52,7 +52,7 @@ final class HomePowerUp {
         place(page: pageRect, bar: barRect)
         start = nil
         self.onStart = onStart
-        let l = view.compatDisplayLink(target: self, selector: #selector(frame(_:)))
+        let l = view.displayLink(target: self, selector: #selector(frame(_:)))
         l.add(to: .main, forMode: .common)
         link = l
         return true
@@ -73,7 +73,7 @@ final class HomePowerUp {
         waiting?(CACurrentMediaTime() - 60)
     }
 
-    @objc private func frame(_ link: CompatDisplayLink) {
+    @objc private func frame(_ link: CADisplayLink) {
         // Times are where the frame being drawn will be on screen; the first one is the light's time 0.
         let origin = start ?? link.targetTimestamp
         if start == nil {
