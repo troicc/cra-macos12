@@ -1,4 +1,5 @@
 import AppKit
+import CraEngine
 import ObjectiveC
 
 /// Chromium's two-finger history swipe over a page, and a Magic Mouse's (HistorySwiper, through
