@@ -707,7 +707,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func startNetworkPrivacy() {
         let privacy = NetworkPrivacy.shared
         privacy.frontProfile = { [unowned self] in self.frontProfilePath() }
-        privacy.openPrivacySettings = { [unowned self] in self.showSettingsWindow(on: .privacy) }
+        privacy.openPrivacySettings = { [unowned self] in self.showSettingsWindow(on: SettingsPlace(.privacy)) }
         privacy.start(clock: composition.clock)
         observeChanges(of: { [unowned self] in self.frontProfilePath() }) { _ in NetworkPrivacy.shared.frontChanged() }
     }

@@ -19,7 +19,7 @@ private func settle() async {
     for _ in 0..<10 { await Task.yield() }
 }
 
-@Observable @MainActor
+@Perceptible @MainActor
 private final class Counter {
     var value = 0
 }

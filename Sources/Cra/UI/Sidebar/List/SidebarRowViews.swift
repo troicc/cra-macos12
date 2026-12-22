@@ -4422,10 +4422,12 @@ struct ClipboardPaste: Equatable {
     @MainActor static func peek(isAddress: (String) -> Bool) async -> ClipboardPaste? {
         let board = NSPasteboard.general
         guard board.types?.contains(.string) == true else { return nil }
+        #if compiler(>=6.2)
         if #available(macOS 15.4, *), board.accessBehavior != .alwaysAllow {
             guard let found = try? await board.detectedPatterns(for: [\.probableWebURL, \.probableWebSearch]), !found.isEmpty else { return nil }
             return ClipboardPaste(isAddress: found.contains(\.probableWebURL), text: nil)
         }
+        #endif
         return read().map { ClipboardPaste(isAddress: isAddress($0), text: $0) }
     }
 

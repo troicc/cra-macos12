@@ -331,7 +331,7 @@ struct MemberCardFace: View {
         .padding(16)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Self.cream))
-        .coordinateSpace(.named(Self.space))
+        .coordinateSpace(name: Self.space)
         .accessibilityElement(children: .combine)
     } }
 

@@ -28,7 +28,64 @@ extension NSMenuItem {
             .foregroundColor: NSColor.tertiaryLabelColor,
         ])
         item.isEnabled = false
+        objc_setAssociatedObject(item, &sectionHeaderKey, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return item
+    }
+
+    var isSectionHeader: Bool { objc_getAssociatedObject(self, &sectionHeaderKey) != nil }
+}
+
+nonisolated(unsafe) private var sectionHeaderKey: UInt8 = 0
+
+extension NSBezierPath {
+    /// macOS 14's way from Core Graphics.
+    convenience init(cgPath: CGPath) {
+        self.init()
+        cgPath.applyWithBlock { element in
+            let p = element.pointee.points
+            switch element.pointee.type {
+            case .moveToPoint: self.move(to: p[0])
+            case .addLineToPoint: self.line(to: p[0])
+            case .addQuadCurveToPoint:
+                // The same curve as a cubic one.
+                let from = self.currentPoint
+                self.curve(to: p[1], controlPoint1: NSPoint(x: from.x + (p[0].x - from.x) * 2 / 3, y: from.y + (p[0].y - from.y) * 2 / 3),
+                           controlPoint2: NSPoint(x: p[1].x + (p[0].x - p[1].x) * 2 / 3, y: p[1].y + (p[0].y - p[1].y) * 2 / 3))
+            case .addCurveToPoint: self.curve(to: p[2], controlPoint1: p[0], controlPoint2: p[1])
+            case .closeSubpath: self.close()
+            @unknown default: break
+            }
+        }
+    }
+}
+
+/// The Share row of a menu: macOS 13 makes it itself, before that its submenu is filled from the services.
+@MainActor
+enum ShareMenu {
+    static func item(for items: [Any]) -> NSMenuItem {
+        if #available(macOS 13.0, *) { return NSSharingServicePicker(items: items).standardShareMenuItem }
+        let row = NSMenuItem(title: "Share", action: nil, keyEquivalent: "")
+        let menu = NSMenu()
+        for service in NSSharingService.sharingServices(forItems: items) {
+            let target = ShareAction(service: service, items: items)
+            let choice = NSMenuItem(title: service.menuItemTitle, action: #selector(ShareAction.share), keyEquivalent: "")
+            choice.target = target
+            // The menu keeps only a weak target.
+            choice.representedObject = target
+            choice.image = service.image
+            choice.image?.size = NSSize(width: 16, height: 16)
+            menu.addItem(choice)
+        }
+        row.submenu = menu
+        row.isEnabled = menu.numberOfItems > 0
+        return row
+    }
+
+    private final class ShareAction: NSObject {
+        let service: NSSharingService
+        let items: [Any]
+        init(service: NSSharingService, items: [Any]) { (self.service, self.items) = (service, items) }
+        @objc func share() { service.perform(withItems: items) }
     }
 }
 

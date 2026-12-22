@@ -157,6 +157,35 @@ extension Animation {
     }
 }
 
+/// macOS 14's Spring, as far as Cra samples one: from 0 to a target, at rest or thrown.
+struct Spring: Hashable, Sendable {
+    let omega: Double
+    let ratio: Double
+
+    init(response: Double, dampingRatio: Double) { (omega, ratio) = (2 * .pi / max(0.01, response), max(0.01, dampingRatio)) }
+    init(duration: Double = 0.5, bounce: Double = 0) { self.init(response: duration, dampingRatio: bounce >= 0 ? 1 - bounce : 1 / (1 + bounce)) }
+
+    func value(target: Double, initialVelocity: Double = 0, time t: Double) -> Double {
+        // How far from the target, and how fast, at the start.
+        let x = -target, v = initialVelocity
+        if ratio < 1 {
+            let damped = omega * (1 - ratio * ratio).squareRoot()
+            return target + exp(-ratio * omega * t) * (x * cos(damped * t) + (v + ratio * omega * x) / damped * sin(damped * t))
+        }
+        if ratio == 1 { return target + (x + (v + omega * x) * t) * exp(-omega * t) }
+        let s = omega * (ratio * ratio - 1).squareRoot()
+        let a = -ratio * omega + s, b = -ratio * omega - s
+        let c = (v - b * x) / (a - b)
+        return target + c * exp(a * t) + (x - c) * exp(b * t)
+    }
+
+    /// Until it stays within a thousandth of the target.
+    var settlingDuration: Double {
+        let slowest = ratio <= 1 ? ratio * omega : ratio * omega - omega * (ratio * ratio - 1).squareRoot()
+        return min(10, 6.9 / slowest)
+    }
+}
+
 // MARK: - The pointer's place over a view (macOS 13)
 
 enum HoverPhase: Equatable {
@@ -204,17 +233,34 @@ extension View {
 
 // MARK: - Shapes and layout (macOS 13)
 
-struct UnevenRoundedRectangle: Shape {
+struct UnevenRoundedRectangle: InsettableShape {
     var topLeadingRadius: CGFloat = 0
     var bottomLeadingRadius: CGFloat = 0
     var bottomTrailingRadius: CGFloat = 0
     var topTrailingRadius: CGFloat = 0
     var style: RoundedCornerStyle = .continuous
+    private var insetAmount: CGFloat = 0
 
-    func path(in r: CGRect) -> Path {
+    init(topLeadingRadius: CGFloat = 0, bottomLeadingRadius: CGFloat = 0, bottomTrailingRadius: CGFloat = 0, topTrailingRadius: CGFloat = 0,
+         style: RoundedCornerStyle = .continuous) {
+        (self.topLeadingRadius, self.bottomLeadingRadius) = (topLeadingRadius, bottomLeadingRadius)
+        (self.bottomTrailingRadius, self.topTrailingRadius) = (bottomTrailingRadius, topTrailingRadius)
+        self.style = style
+    }
+
+    func inset(by amount: CGFloat) -> UnevenRoundedRectangle {
+        var shape = self
+        shape.insetAmount += amount
+        return shape
+    }
+
+    func path(in whole: CGRect) -> Path {
+        let r = whole.insetBy(dx: insetAmount, dy: insetAmount)
+        guard r.width > 0, r.height > 0 else { return Path() }
         let most = min(r.width, r.height) / 2
-        let (tl, tr) = (min(topLeadingRadius, most), min(topTrailingRadius, most))
-        let (bl, br) = (min(bottomLeadingRadius, most), min(bottomTrailingRadius, most))
+        func corner(_ radius: CGFloat) -> CGFloat { max(0, min(radius - insetAmount, most)) }
+        let (tl, tr) = (corner(topLeadingRadius), corner(topTrailingRadius))
+        let (bl, br) = (corner(bottomLeadingRadius), corner(bottomTrailingRadius))
         var p = Path()
         p.move(to: CGPoint(x: r.minX + tl, y: r.minY))
         p.addLine(to: CGPoint(x: r.maxX - tr, y: r.minY))

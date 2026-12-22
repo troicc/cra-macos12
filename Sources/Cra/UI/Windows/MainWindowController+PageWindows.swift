@@ -121,10 +121,17 @@ extension MainWindowController {
         let editors = window.childWindows?.compactMap { $0 as? StyleEditorPanel }.filter(\.isVisible) ?? []
         // An overlay drawn in the window (#1927) has no window to order. The agent's glow and cursor mark the page, so
         // the hidden sidebar slid out over the page stays above them, as in Arc and Dia (#1719: the glow drew over it).
-        var wanted = panels.compactMap { $0 }.filter { ($0 as? InWindowPanel)?.hosted != true } + peeks.flatMap(\.peekWindows)
-            + AgentGlow.panels(over: window) + AgentCursor.panels(over: window)
-            + (floatingSidebar?.attachedPanels ?? []) + editors
-            + AgentPill.panels(over: window) + ChromiumDialogs.dialogs(over: window) + PermissionPopover.panels(over: window) + bar
+        // One by one: as a single sum the compiler gives up on it.
+        var wanted: [NSWindow] = panels.compactMap { $0 }.filter { ($0 as? InWindowPanel)?.hosted != true }
+        wanted += peeks.flatMap(\.peekWindows) as [NSWindow]
+        wanted += AgentGlow.panels(over: window) as [NSWindow]
+        wanted += AgentCursor.panels(over: window) as [NSWindow]
+        wanted += (floatingSidebar?.attachedPanels ?? []) as [NSWindow]
+        wanted += editors as [NSWindow]
+        wanted += AgentPill.panels(over: window) as [NSWindow]
+        wanted += ChromiumDialogs.dialogs(over: window) as [NSWindow]
+        wanted += PermissionPopover.panels(over: window) as [NSWindow]
+        wanted += bar
         // The launch shimmer (#2207) goes over the whole window, pages that come in under it too.
         wanted += LaunchShimmerPanel.panels(over: window) as [NSWindow]
         // Already the last children, in order, and showing: re-adding each one rebuilt the

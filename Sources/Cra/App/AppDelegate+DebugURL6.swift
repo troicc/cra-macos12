@@ -13,7 +13,7 @@ extension AppDelegate {
         if let label = dict["l10nMenus"] {
             // AppKit's own rows, in the Mac's language whatever Cra's is, and the engine's name and number.
             let notOurs: Set<String> = ["Services", "Writing Tools", "AutoFill", "Start Dictation…", "Emoji & Symbols",
-                                        EngineVersion.label(chromium: CraEngineRuntime.chromiumVersion())]
+                                        EngineVersion.label(chromium: CraEngineRuntime.chromiumVersion(), cef: CraEngineRuntime.cefVersion())]
             var titles: [String] = []
             func walk(_ menu: NSMenu, depth: Int) {
                 guard menu !== NSApp.servicesMenu else { return }

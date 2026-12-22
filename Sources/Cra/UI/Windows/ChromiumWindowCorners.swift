@@ -157,7 +157,7 @@ enum ChromiumWindowCorners {
 
     /// `when` picks the objects that get `squareValue` (default: anything in a squared window).
     private static func overrideObject(_ cls: AnyClass, _ name: String, squareValue: AnyObject?,
-                                       when test: @escaping @MainActor (AnyObject) -> Bool = isSquare) {
+                                       when test: @escaping @MainActor (AnyObject) -> Bool = { isSquare($0) }) {
         let sel = NSSelectorFromString(name)
         guard let method = class_getInstanceMethod(cls, sel), let types = method_getTypeEncoding(method) else { return }
         let original = unsafeBitCast(method_getImplementation(method), to: ObjectIMP.self)

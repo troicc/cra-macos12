@@ -60,7 +60,7 @@ final class PageWatchService {
          watchAdded: @escaping @MainActor () -> Void = {},
          modelAvailable: @escaping @MainActor () -> Bool, enabled: @escaping @MainActor () -> Bool,
          profilePath: @escaping @MainActor (UUID?) -> String?,
-         language: @escaping @MainActor () -> String = PageWatchService.preferredLanguage) {
+         language: @escaping @MainActor () -> String = { PageWatchService.preferredLanguage() }) {
         self.clock = clock
         self.file = file
         self.load = load

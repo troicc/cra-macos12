@@ -138,7 +138,10 @@ struct AppIconGridTests {
                 let a = (y * 512 + left) * 4, b = (y * 512 + right) * 4
                 for x in left...right {
                     let i = (y * 512 + x) * 4, k = Double(x - left) / Double(right - left)
-                    let off = (0..<3).map { c in abs(Double(pixels[i + c]) - (Double(pixels[a + c]) * (1 - k) + Double(pixels[b + c]) * k)) }
+                    let off: [Double] = (0..<3).map { c in
+                        let from = Double(pixels[a + c]) * (1 - k), to = Double(pixels[b + c]) * k
+                        return abs(Double(pixels[i + c]) - (from + to))
+                    }
                     if off.reduce(0, +) > 75 { from = min(from, x); to = max(to, x) }
                 }
             }

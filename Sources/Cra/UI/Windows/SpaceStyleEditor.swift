@@ -719,12 +719,12 @@ private struct GrainDial: View {
     /// Inside the dial's 41 pt centre.
     static func onCentre(_ p: CGPoint, _ c: CGPoint) -> Bool { hypot(p.x - c.x, p.y - c.y) <= 20.5 }
 
-    var body: some View {
-        GeometryReader { geo in
+    var body: some View { WithPerceptionTracking {
+        GeometryReader { geo in WithPerceptionTracking {
             let c = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
             let knob = value * 2 * .pi - .pi / 2
             ZStack {
-                ForEach(0..<count, id: \.self) { i in
+                ForEach(0..<count, id: \.self) { i in WithPerceptionTracking {
                     let a = Double(i) / Double(count) * 2 * .pi - .pi / 2
                     Circle()
                         .fill(ink.opacity(dotTone(i)))

@@ -445,7 +445,7 @@ private struct SettingsSelectedTab: ViewModifier {
             // Dark used to draw Arc's measured pill (pillFillDark/pillRimDark) instead of the real glass Light gets;
             // use the same system effect in both appearances (#2158).
             content
-                .glassEffect(.regular, in: shape)
+                .modifier(LiquidGlass(shape: shape))
                 .onAppear { SettingsTabLookSetting.shared.drawn = "glass" }
         } else {
             content
@@ -603,4 +603,17 @@ private struct SettingsSearchRow: View {
 extension SidebarStore {
     /// The member's name as Settings shows it: the card's chosen name, else macOS's (Discussion #1585).
     var memberFullName: String { settings.memberFullName(macName: NSFullUserName()) }
+}
+
+/// The system's glass, where this build's SDK knows it.
+@available(macOS 26, *)
+private struct LiquidGlass<S: Shape>: ViewModifier {
+    let shape: S
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        content.glassEffect(.regular, in: shape)
+        #else
+        content.background(.regularMaterial, in: shape)
+        #endif
+    }
 }

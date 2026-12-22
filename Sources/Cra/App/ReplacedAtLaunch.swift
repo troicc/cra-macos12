@@ -6,15 +6,16 @@ import CraEngine
 @MainActor
 enum ReplacedAtLaunch {
     static func check() {
-        guard let frameworks = Bundle.main.privateFrameworksPath else { return }
-        let own = AppReplacedAtLaunch.engineData(frameworks: frameworks, framework: EngineFramework.name,
+        // CEF's framework has no versioned folder of Chrome's files to look for.
+        guard EngineFramework.isChromiumEngine, let frameworks = Bundle.main.privateFrameworksPath else { return }
+        let own = AppReplacedAtLaunch.engineData(frameworks: frameworks, framework: EngineFramework.names[0],
                                                  version: CraEngineRuntime.chromiumVersion())
         let environment = ProcessInfo.processInfo.environment
         let reopened = environment[AppReplacedAtLaunch.reopenedKey] == "1"
         var step = AppReplacedAtLaunch.atLaunch(engineWhole: FileManager.default.fileExists(atPath: own), reopened: reopened)
         guard step != .start else { return }
         CraLog.note("the engine's files are gone (\(own)): Cra.app is being replaced, \(reopened ? "quits" : "waits for the new copy")")
-        let installed = AppReplacedAtLaunch.engineData(frameworks: frameworks, framework: EngineFramework.name, version: nil)
+        let installed = AppReplacedAtLaunch.engineData(frameworks: frameworks, framework: EngineFramework.names[0], version: nil)
         let began = Date()
         while step == .wait {
             Thread.sleep(forTimeInterval: AppReplacedAtLaunch.interval)

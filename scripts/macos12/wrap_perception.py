@@ -112,7 +112,7 @@ def code_mask(s):
 
 
 BODY = re.compile(r'(var body: some View|func body\(content: Content\) -> some View|func makeBody\(configuration: Configuration\) -> some View)\s*\{')
-LAZY = re.compile(r'(\bForEach\b|\bGeometryReader\b|\.popover\b|\.sheet\b)')
+LAZY = re.compile(r'(\bForEach\b|\bGeometryReader\b|\.popover\b(?=\()|\.sheet\b(?=\())')
 PARAMS = re.compile(r'^\s*(\[[^\]\n]*\]\s*)?(\(?\s*[A-Za-z_][\w]*(\s*:\s*[\w.<>?\[\]]+)?(\s*,\s*[A-Za-z_][\w]*(\s*:\s*[\w.<>?\[\]]+)?)*\s*\)?|_)\s+in\b')
 
 

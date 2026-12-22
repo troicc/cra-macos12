@@ -35,7 +35,7 @@ final class MCPCDP {
             throw Failure(message: MCPPage.dialogMessage(dialog), dialog: dialog, code: .tabBusy)
         }
         let data = try JSONSerialization.data(withJSONObject: params)
-        let result: [String: Any] = try await withCheckedThrowingContinuation { continuation in
+        let result: [String: Any] = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<[String: Any], any Error>) -> Void in
             let reply = Reply(continuation)
             if !passesDialog {
                 let browser = browser

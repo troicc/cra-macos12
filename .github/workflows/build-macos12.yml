@@ -11,12 +11,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # On an arm64 Mac and an Intel one at once, both making the arm64 app: when GitHub's arm64 Macs are all taken, a job
+  # is dropped after 15 minutes in the queue, and the Intel one still has the build.
   build:
-    name: Build Cra.app (arm64, macOS 12.6+, CEF 150)
-    runs-on: macos-15
-    timeout-minutes: 45
+    name: Build Cra.app on ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, cef: vendor/cef, app: build/Cra.app, artifact: Cra-macOS12-arm64 }
+          - { os: macos-15-intel, cef: vendor/cef-arm64, app: build/arm64/Cra.app, artifact: Cra-macOS12-arm64-from-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
     env:
       CRA_ENGINE: cef
+      CRA_ARCH: arm64
       CRA_ALLOW_STOCK_CEF: "1"
       # OBS Studio 33's own CEF 150 build (branch 7871): built with Chromium's proprietary codecs,
       # so H.264/AAC/HEVC play (Spotify's stock build has none), and still minos 12.0. Chromium 151+
@@ -25,11 +34,14 @@ jobs:
       CEF_URL: "https://cdn-fastly.obsproject.com/downloads/cef_binary_7871_macos_arm64.tar.xz"
       CEF_SHA256: "0343233fc462384c2f1f58a4222028bc6171f05948a822241f89df2faa7cee8d"
       MACOSX_DEPLOYMENT_TARGET: "12.6"
+      CEF_DIR: ${{ matrix.cef }}
+      CEF_ARCH: macosarm64
     steps:
       - uses: actions/checkout@v4
 
       - name: Check toolchain
         run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16.4*.app /Applications/Xcode_16*.app | head -1)"
           xcodebuild -version
           swift --version
           cmake --version || brew install cmake
@@ -38,20 +50,20 @@ jobs:
         id: cef-cache
         uses: actions/cache/restore@v4
         with:
-          path: vendor/cef
-          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6
+          path: ${{ matrix.cef }}
+          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6-${{ matrix.os }}
 
       - name: Fetch OBS's CEF 150 (with codecs)
         if: steps.cef-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
-          rm -rf vendor/cef && mkdir -p vendor/cef
+          rm -rf "$CEF_DIR" && mkdir -p "$CEF_DIR"
           curl -fsSL "$CEF_URL" -o cef.tar.xz
           echo "$CEF_SHA256  cef.tar.xz" | shasum -a 256 -c -
-          tar -xJf cef.tar.xz -C vendor/cef   # OBS's archive has no top-level folder
+          tar -xJf cef.tar.xz -C "$CEF_DIR"   # OBS's archive has no top-level folder
           rm cef.tar.xz
-          grep -q "\"$CEF_VERSION\"" vendor/cef/include/cef_version.h
-          echo "$CEF_URL" > vendor/cef/.cra-source   # fetch-cef.sh then keeps it and only builds the wrapper
+          grep -q "\"$CEF_VERSION\"" "$CEF_DIR/include/cef_version.h"
+          echo "$CEF_URL" > "$CEF_DIR/.cra-source"   # fetch-cef.sh then keeps it and only builds the wrapper
 
       - name: Build CEF 150 wrapper
         if: steps.cef-cache.outputs.cache-hit != 'true'
@@ -61,17 +73,17 @@ jobs:
         if: steps.cef-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: vendor/cef
-          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6
+          path: ${{ matrix.cef }}
+          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6-${{ matrix.os }}
 
       - name: Restore SwiftPM build cache
         uses: actions/cache/restore@v4
         with:
-          path: .build
-          key: swiftpm-macos12-${{ hashFiles('Package.swift', 'Packages/CraCore/Package.swift') }}-${{ github.run_id }}
-          restore-keys: |
-            swiftpm-macos12-${{ hashFiles('Package.swift', 'Packages/CraCore/Package.swift') }}-
-            swiftpm-macos12-
+          path: |
+            .build
+            build/swiftpm-arm64
+          key: swiftpm-macos12-${{ matrix.os }}-${{ github.run_id }}
+          restore-keys: swiftpm-macos12-${{ matrix.os }}-
 
       - name: Build Cra.app
         run: scripts/build.sh release
@@ -80,25 +92,27 @@ jobs:
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: .build
-          key: swiftpm-macos12-${{ hashFiles('Package.swift', 'Packages/CraCore/Package.swift') }}-${{ github.run_id }}
+          path: |
+            .build
+            build/swiftpm-arm64
+          key: swiftpm-macos12-${{ matrix.os }}-${{ github.run_id }}
 
       - name: Package Cra.app
         run: |
-          ditto -c -k --sequesterRsrc --keepParent build/Cra.app Cra-macOS12-arm64.zip
+          ditto -c -k --sequesterRsrc --keepParent ${{ matrix.app }} Cra-macOS12-arm64.zip
           ls -lh Cra-macOS12-arm64.zip
 
       - name: Upload Cra-macOS12-arm64.zip
         uses: actions/upload-artifact@v4
         with:
-          name: Cra-macOS12-arm64
+          name: ${{ matrix.artifact }}
           path: Cra-macOS12-arm64.zip
           retention-days: 14
 
   # CraCore's own tests (every decision that needs no window), beside the app's build: they share nothing.
   core:
     name: CraCore tests
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -121,7 +135,7 @@ jobs:
   scenarios:
     name: Scenarios ${{ matrix.shard }}/4
     needs: build
-    if: contains(github.event.head_commit.message, '[scenarios]')
+    if: "!cancelled() && contains(github.event.head_commit.message, '[scenarios]')"
     runs-on: macos-15
     timeout-minutes: 100
     strategy:
@@ -132,7 +146,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: Cra-macOS12-arm64
+          pattern: Cra-macOS12-arm64*
+          merge-multiple: true
       - run: mkdir -p build && ditto -x -k Cra-macOS12-arm64.zip build && ls build
       - name: Test display
         run: scripts/virtual-display.sh

@@ -521,7 +521,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         guard let window else { return }
         for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeMainNotification] {
             windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.catchUp() }
+                MainActor.assumeIsolated { _ = self?.catchUp() }
             })
         }
     }
@@ -3707,6 +3707,6 @@ extension NSDraggingItem {
 extension SpaceListView: NSPopoverDelegate {
     /// The ring's picker closed, by a click in the window, Esc or Back: it is no longer open.
     func popoverDidClose(_ notification: Notification) {
-        if (notification.object as? NSPopover) === colorPicker?.popover { WithPerceptionTracking { colorPicker = nil } }
+        if (notification.object as? NSPopover) === colorPicker?.popover { colorPicker = nil }
     }
 }

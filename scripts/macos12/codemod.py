@@ -9,7 +9,7 @@ SUBS=[
  (re.compile(r'\bwithObservationTracking\b'),'withPerceptionTracking'),
  (re.compile(r'(?<![.\w])@Bindable\b'),'@Perception.Bindable'),
 ]
-files=[p for d in ('Sources','Packages/CraCore/Sources') for p in (root/d).rglob('*.swift')]
+files=[p for d in ('Sources','Packages/CraCore/Sources','Packages/CraCore/Tests') for p in (root/d).rglob('*.swift')]
 for p in files:
     if p.name in ('MacOS12Compat.swift', 'LenientURLParsing.swift') or 'Monterey' in str(p): continue
     s=o=p.read_text()

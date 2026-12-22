@@ -244,7 +244,10 @@ struct BoostScriptSiteTests {
         #expect(tint.stylesheet(engineTints: false).contains("html { filter: sepia(0.6) hue-rotate(214deg) saturate(2.2) !important; }"))
         let m = tint.filterMatrix(engineTints: false)!
         let grey = 128.0 / 255
-        let shown = m.map { row in Int((max(0, min(1, row[0] * grey + row[1] * grey + row[2] * grey + row[3])) * 255).rounded()) }
+        let shown: [Int] = m.map { row in
+            let sum: Double = (row[0] + row[1] + row[2]) * grey + row[3]
+            return Int((max(0, min(1, sum)) * 255).rounded())
+        }
         #expect(shown == [152, 137, 196])
         // The engine draws the tint on Chromium: no filter to lay over anything.
         #expect(tint.filterMatrix(engineTints: true) == nil)

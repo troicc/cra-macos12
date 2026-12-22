@@ -398,7 +398,7 @@ struct SpaceBackground: View {
         guard let first = stops.first, let last = stops.last else { return 1 }
         // A page's colour fading into the glass (PageTint.glassFade): opaque at the top, the glass's at the bottom.
         if let fade = palette.glassFade { return 1 - (1 + fade) / 2 }
-        return 1 - (first.color.alphaComponent + last.color.alphaComponent) / 2
+        return 1 - Double(first.color.alphaComponent + last.color.alphaComponent) / 2
     }
 
     /// Approximate the material over a neutral dark surface when previewing a
