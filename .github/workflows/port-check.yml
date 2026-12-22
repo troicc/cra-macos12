@@ -46,7 +46,7 @@ jobs:
       - name: Compile
         run: |
           set +e
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_16.4*.app /Applications/Xcode_16*.app 2>/dev/null | head -1)"; swift --version 2>&1 | head -1
+          scripts/macos12/xcode.sh
           args=(-Xswiftc -suppress-warnings -Xswiftc -continue-building-after-errors)
           if [ "${{ matrix.part }}" = core ]; then swift build --package-path Packages/CraCore --build-tests "${args[@]}" > log.txt 2>&1
           else swift build --target Cra "${args[@]}" > log.txt 2>&1; fi

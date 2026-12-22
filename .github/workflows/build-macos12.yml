@@ -45,6 +45,7 @@ jobs:
           path: Packages/CraCore/.build
           key: core-tests-${{ github.run_id }}
           restore-keys: core-tests-
+      - run: scripts/macos12/xcode.sh
       - run: swift test --package-path Packages/CraCore --parallel -Xswiftc -suppress-warnings 2>&1 | tee core.log | tail -40; exit ${PIPESTATUS[0]}
       - if: failure()
         run: grep -E "✘|error:|failed" core.log | sort -u | cut -c1-300 | head -150

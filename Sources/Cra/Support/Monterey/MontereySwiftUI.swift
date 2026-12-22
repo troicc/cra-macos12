@@ -157,6 +157,18 @@ extension Animation {
     }
 }
 
+/// macOS 13.3's bounce of a scroll view that has nothing to scroll: before that it always gives a little.
+enum ScrollBounce { case automatic, always, basedOnSize }
+
+extension View {
+    func scrollBounceBehavior(_ behavior: ScrollBounce) -> some View { self }
+}
+
+extension Image {
+    /// macOS 13's weight of a symbol on its own: with a size where the symbol fills its frame anyway.
+    func fontWeight(_ weight: Font.Weight) -> some View { font(.body.weight(weight)) }
+}
+
 /// macOS 14's Spring, as far as Cra samples one: from 0 to a target, at rest or thrown.
 struct Spring: Hashable, Sendable {
     let omega: Double

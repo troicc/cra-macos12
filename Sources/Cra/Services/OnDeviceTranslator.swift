@@ -63,6 +63,8 @@ enum OnDeviceTranslator {
     private static func translate(_ texts: [String], from source: Locale.Language, to target: Locale.Language,
                                   availability: OnDeviceTranslation.Availability?, in view: NSView,
                                   progress: @escaping ([Int: String]) -> Void) async throws -> [String] {
+        // The session for an installed language is macOS 26's, and its SDK's: built with an older one, Cra goes by the hosted one.
+        #if compiler(>=6.2)
         let macOS = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         var ready = false
         if #available(macOS 26.0, *) { ready = await TranslationSession(installedSource: source, target: target).isReady }
@@ -85,6 +87,12 @@ enum OnDeviceTranslator {
                 return try await run(texts, with: session, progress: progress)
             }
         }
+        #else
+        return try await hosted(from: source, to: target, in: view) { session in
+            if availability != .installed { try await session.prepareTranslation() }
+            return try await run(texts, with: session, progress: progress)
+        }
+        #endif
     }
 
     /// translate(batch:) hands each text over as it is done; translations(from:) waited for the whole batch, a quarter

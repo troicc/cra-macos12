@@ -6,6 +6,9 @@ import Testing
 /// editor's one-colour default (#170), the tooltip tones on a reporter's space (#152) and the
 /// edge-to-edge setting (#24).
 struct ShippedThemesTests {
+    /// The swatches of one colour. Not worked out in the attribute below: a closure there crashes Swift 6.0's compiler.
+    static let singleColours: [[String]] = SpaceColorPresets.pages.flatMap(\.swatches).filter { $0.count == 1 }
+
     /// A new space starts on one of Arc's Brand colours, alone on the pad, on Auto (#170: Edit
     /// Space no longer starts every theme with two colours). Index 3 is the CloudDev red.
     @Test(.bug("https://github.com/crabrowser/cra/issues/170"), arguments: 0..<9)
@@ -20,7 +23,7 @@ struct ShippedThemesTests {
     /// One colour picked in Light is saved as a solid theme, the same shape an Arc `single`
     /// (`blendedSingleColor`) import has: the colour twice, flat, as its own accent (#170).
     @Test(.bug("https://github.com/crabrowser/cra/issues/170"),
-          arguments: SpaceColorPresets.pages.flatMap(\.swatches).filter { $0.count == 1 })
+          arguments: ShippedThemesTests.singleColours)
     func oneColourIsSavedLikeAnArcSingleImport(swatch: [String]) {
         let hex = swatch[0]
         // A colour too dark for a light theme is lifted to Arc's default light half (editorHalves).

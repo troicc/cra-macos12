@@ -499,7 +499,8 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             guard !answered else { return }
             answered = true
             let shown = self?.visibleTabIDs ?? []
-            done(canAsk.filter { !shown.contains($0) } + canAsk.filter(shown.contains))
+            let pages: [UUID] = Array(canAsk)
+            done(pages.filter { !shown.contains($0) } + pages.filter { shown.contains($0) })
         }
         for id in waiting {
             runtimes[id]?.browser.sendDevToolsMethod("Runtime.evaluate", params: Self.userActedProbe, completion: Self.replyOnMain { result, _ in
