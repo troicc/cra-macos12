@@ -5,7 +5,7 @@
 <h1 align="center">Cra for macOS 12</h1>
 
 <p align="center">
-  把 <a href="https://github.com/VictorKildahl/cra">Cra</a>（一个仿 Arc 的开源浏览器）移植到 macOS 12.6 Monterey，<br>
+  把 <a href="https://github.com/crabrowser/cra">Cra</a>（一个仿 Arc 的开源浏览器）移植到 macOS 12.6 Monterey，<br>
   并加上一组本地化、不经第三方的网络隐私功能：每个 profile 独立代理、WebRTC 防泄漏、出口 IP 显示、时区匹配。
 </p>
 
@@ -15,8 +15,8 @@
   <a href="LICENSE"><img alt="MIT licence" src="https://img.shields.io/badge/license-MIT-green"></a>
 </p>
 
-上游 Cra 只支持 macOS 14 及以上。这个分支（`macos12`）让它在 macOS 12.6 的 Apple silicon Mac 上运行，
-侧边栏、Space、固定标签、收藏、命令栏、分屏、Little Window、Arc 导入等功能照旧可用。
+上游 Cra 需要 macOS 14 和它自己编译的 Chromium。这个分支（`macos12`）让它在 macOS 12.6 的 Apple silicon Mac 上运行：
+侧边栏、Space、固定标签、收藏、命令栏、分屏、Peek、Little Window、开发者模式、Library、Arc 导入都可用。
 在此之上新增的网络隐私功能全部在本机完成，配置和密码不离开这台 Mac。
 
 ## 安装
@@ -26,54 +26,51 @@
 
 1. 打开仓库的 **Actions → Build Cra for macOS 12.6 (CEF 150)**，进入最新一次成功的运行，
    下载 `Cra-macOS12-arm64` 压缩包；或者用命令行：
-   `gh run download <run id> -n Cra-macOS12-arm64`
+   `gh run download <run id> -n Cra-macOS12-arm64`。
+   GitHub 的 Apple silicon 机器排不上队时，同一次运行里的 `Cra-macOS12-arm64-from-intel` 是在 Intel 机器上交叉编译的同一个 App。
 2. 解压得到 `Cra.app`，放到任意位置。
 3. 构建只做了 ad-hoc 签名，第一次打开要在 Finder 里右键 → 打开，或执行
    `xattr -dr com.apple.quarantine Cra.app`。
 
-只构建 Apple silicon（arm64）版本。
+只提供 Apple silicon（arm64）版本。
 
-## 针对 macOS 12 做了什么
+**换版本之前不用自己备份**：新版第一次打开你的数据时，会先把侧边栏、设置、窗口等文件复制到
+`~/Library/Application Support/Cra/Backups/`，保留最近五份。要退回旧版，把那一份里的文件放回去即可。
 
-### 引擎：CEF 150
+## 引擎：CEF 150
 
 Chromium 151 起最低要求 macOS 13，所以 150 是能在 macOS 12 上运行的最后一个版本。本分支用的是
 [OBS Studio 33](https://github.com/obsproject/obs-studio) 发布的 CEF 150.0.19 二进制（最低系统 12.0），
 它编进了专有解码器：**H.264、AAC、HEVC 视频可以播放**。普通的 CEF 150 构建没有这些解码器，
 X、Instagram、Reddit 上的 MP4 都放不了。
 
-上游 Cra 在 Chromium 上打了约 30 个补丁（`scripts/cef-patches`）。自己编译带补丁的 CEF 150 需要约 80 GB 空间和新版
-Xcode，GitHub 的构建机放不下，所以本分支用的是**未打补丁**的 CEF，和上游有这些差别：
+上游在 2026 年 12 月弃用 CEF，换成自己打了补丁的 Chromium 159。那个引擎在 macOS 12 上跑不了，所以本分支把 CEF 桥接层
+留了下来（`Sources/CraEngine/CraCEF.mm`），用的是**未打补丁**的 CEF。缺了哪些补丁、这里怎么处理，见
+[docs/macos12.md](docs/macos12.md) 最后一节。
 
-- 重启后，标签页本身会恢复，但每个标签页的前进 / 后退历史不会恢复（上游靠补丁里的 `Cra.getHistory`）。
-- 设置 → Privacy 里的 **Fingerprinting protection** 开关在这个版本上不起作用：它依赖补丁，canvas、WebGL、
-  音频指纹都是真实值。
-- 一部分扩展、翻译和预加载页面的细节行为与上游不同。
+## macOS 12 上专门修过的地方
 
-### 代码适配
+上游的代码假定系统是 macOS 14 以后。下面这些在 12 上能编译、运行起来却不对，都已逐个修正：
 
-都是"在 macOS 12 上能编译、运行起来却不对"的问题，逐个修正：
+- **点击位置与画面不符**：Peek、Little Window 和开发者工具里的网页，画面比点击位置高 18 pt；窗口顶部 28 pt 内的按钮，
+  按下去会连窗口一起拖动。
+- **网页右键菜单**：未打补丁的引擎在嵌入式页面里不弹菜单。现在弹的是 Chrome 自己的完整菜单，扩展项、查询、拼写、
+  朗读、服务都在，并多一项系统自带的“翻译”。
+- **红绿灯**：macOS 12 会裁掉伸出标题栏的部分。标题栏现在和标题行一样高，按钮完整、居中，悬停符号也不会半途消失。
+- **四角和阴影**：macOS 12 按方形裁掉视图的阴影，并把图层自带的阴影清零。浮动侧边栏、网页卡片、菜单、预览卡片的
+  圆角和阴影都恢复了；对话框的白边和缺失的文字也一并修好。
+- **Peek 和 Little Window**：网页直接画在卡片里，跟着卡片一起移动、缩放、淡入。
+- **开发者模式**：开发者工具不再错位或突然弹出成单独的窗口；窗口很窄时，工具栏按先后顺序让出位置，不再伸出边界。
+- **图标**：macOS 12 没有的 22 个系统图标换成了等价图形；View Library 的图标是逐帧绘制的矢量图，跟随屏幕刷新率。
+- **新接口**：macOS 13、14 才有的系统接口，用同名的替代实现补齐（`Sources/Cra/Support/Monterey`、
+  `Packages/CraCore/Sources/CraCore/Monterey`），上游的调用处不用改，以后跟进上游也就容易。
 
-- **系统 API 可用性**：把 macOS 13+ 才有的 API 换成 12 上可用的写法，包括 `Duration` 改为 `TimeInterval`，
-  以及 `Locale`、`URL` 的相关接口（CraCore 和 App 两层）。
-- **URL 解析**：macOS 14 的 `URL(string:)` 比 12 宽松，很多代码依赖这一点。
-  `LenientURLParsing` 让 macOS 12/13 按 14 的规则解析。
-- **SwiftUI 状态更新**：macOS 12/13 没有 Observation 框架，所有 SwiftUI 视图都改为通过 Perception 跟踪状态，
-  否则界面不会随数据刷新。
-- **窗口和绘制**：
-  - 设置窗口固定为 684 × 650，避免被内容撑大；
-  - 红绿灯按钮位置限制在合理范围；
-  - 修正零尺寸视图触发的 `setFrameOrigin` 断言；
-  - SwiftUI 渲染出的图片按 Retina 倍率绘制；
-  - 卡片阴影不再被裁成方角；
-  - 应用图标按 Apple 的网格重画。
-- **CEF 150 差异**：去掉 CEF 156 才有的权限类型，修正页面弹窗和嵌入页面绘制的检测。
-- **Library ▸ Media 已关闭**：入口改为打开 Downloads。
-- **构建**：拆分 `Package.swift` 里的大数组，避免 Swift 类型检查超时；CraCore 测试跟着改过的类型同步更新。
+原理、测试方法和跟进上游新版的步骤都在 [docs/macos12.md](docs/macos12.md)。
 
 ### macOS 12 上用不了的功能
 
 - **Arc Max 的本机 AI 功能**（Ask on Page、Tidy Tabs 等）：它们依赖 Apple Intelligence，需要 macOS 15.1 及以上。
+- **Library ▸ Media** 已关闭，入口改为打开 Downloads。
 
 ## 新增功能：网络隐私
 
@@ -141,7 +138,7 @@ Xcode，GitHub 的构建机放不下，所以本分支用的是**未打补丁**�
 
 ## 从源码构建
 
-本地需要较新的 Xcode / Swift 工具链（Package 使用 swift-tools 5.10）。macOS 12 上的 Xcode 13 编不了这个项目，
+本地需要 Xcode 16.4 或更新。macOS 12 上的 Xcode 13 编不了这个项目，
 所以本分支的构建都在 GitHub Actions 上完成：推送到 `macos12` 分支即可触发，产物和测试结果都在 Actions 页面。
 
 在较新的 Mac 上也可以本地构建：
@@ -160,8 +157,14 @@ Xcode，GitHub 的构建机放不下，所以本分支用的是**未打补丁**�
 
   `proxy-exit-ip` 把测试用的本地服务器当成 HTTP 代理，从头到尾验证一遍：WebRTC 策略切换、页面经过代理、
   通过代理查出口 IP、时区覆盖、代理密码登录，以及代理断开时页面失败而不是直连。
+- **macOS 12 专项检查**：GitHub 没有 macOS 12 的机器，只有在这个系统上才看得出来的问题用一条命令在本机检查，约一分钟：
+
+      scripts/macos12/check.sh /path/to/Cra.app
+
+  它启动一个一次性的副本（独立的数据目录，不抢键盘和前台），量真实像素和真实菜单：红绿灯、标题栏按钮、右键菜单、
+  窗口和对话框的四角、View Library 的动画帧数等。
 
 ## 致谢与许可
 
-基于 Victor Kildahl 的 [Cra](https://github.com/VictorKildahl/cra)，按 [MIT 许可](LICENSE)使用和修改。
+基于 Victor Kildahl 的 [Cra](https://github.com/crabrowser/cra)，按 [MIT 许可](LICENSE)使用和修改。
 本分支与上游作者无关，问题请在本仓库提出，不要报到上游。

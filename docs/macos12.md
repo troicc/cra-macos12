@@ -16,12 +16,19 @@ The port is made to be merged again and again, so it changes upstream's files as
    `ShareLink`, `sizingOptions` and the rest, under the names macOS 13 and 14 gave them. A module's own declaration wins
    over the SDK's, so the calls compile as they are written. A new one goes here, not into the caller.
 3. **What AppKit 12 does differently** (`Sources/CraEngine/CraMonterey.m`), put right once for every view:
-   - A press in the title bar's top 28 pt went to a window drag unless the view accepts first responder, so buttons there
-     had to be clicked on their lower half. AppKit 12 now goes by `mouseDownCanMoveWindow`, as 14 does.
-   - Every view masked what it holds, which cut shadows off square around rounded cards. Cra's views no longer do. Only
-     the layer's mask changes: AppKit 12's own flag also bounds `visibleRect`, and with it every hover area.
+   - A press in the title bar's top 28 pt moves the window, unless the view there accepts first responder. AppKit 12 now
+     goes by `mouseDownCanMoveWindow`, as 14 does.
+   - Every view masked what it holds, which cut shadows off square around rounded cards, and a shadow set on a view's own
+     layer was set back to nothing. Cra's views no longer do either. Only the layer's mask changes: AppKit 12's own flag
+     also bounds `visibleRect`, and with it every hover area.
    - An infinite frame (`insetBy` with nothing left) raised an exception.
-4. **Edits** where none of that will do. `git diff <upstream commit, rewritten> -- Sources Packages` shows them all.
+4. **What stock CEF does differently.** A page's Chrome window is made taller than a title bar, or Chromium draws the page
+   18 pt above the place that takes its clicks (`FirstWindowBounds` in `CraCEF.mm`, `ChromiumOwnWindow.swift`). Pages live
+   in the card that shows them, in tabs, Little Windows and Peeks alike (`EmbeddedPages.swift`), and Chrome's own page menu
+   opens there because the page's view names Chrome's window when Chrome looks for it (`CraLendHostWindow`).
+5. **Edits** where none of that will do: the title bar made as tall as the title row for whole traffic lights
+   (`TitleBarRoom.swift`), a developer bar for narrow windows (`DeveloperBarRoom.swift`), the sheet's backing behind a
+   dialog. `git diff <upstream commit, rewritten> -- Sources Packages` shows them all.
 
 ## A newer upstream
 

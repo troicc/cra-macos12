@@ -743,13 +743,13 @@ extension MainWindowController {
     /// DevTools meets it with a straight edge, like Arc).
     private func updatePageCorners(_ w: NSWindow, page: NSRect, body: NSRect) {
         guard let cv = w.contentView, let layer = cv.layer else { return }
-        fillContentView(w)
         // Chromium can restore its own style mask (fullscreen, display changes), which brings
         // back macOS's rounded window corners on all four sides: square the window again.
         if w.styleMask.contains(.titled) || w.styleMask.contains(.resizable) {
             w.styleMask.remove([.titled, .resizable])
             ChromiumWindowCorners.setSquare(true, for: w)
         }
+        fillContentView(w)
         // Chromium's content view is flipped, so its layer's MinY edge is the top.
         let bottomLeft: CACornerMask = cv.isFlipped ? .layerMinXMaxYCorner : .layerMinXMinYCorner
         let bottomRight: CACornerMask = cv.isFlipped ? .layerMaxXMaxYCorner : .layerMaxXMinYCorner

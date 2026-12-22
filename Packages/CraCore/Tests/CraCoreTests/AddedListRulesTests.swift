@@ -260,9 +260,11 @@ struct AddedListRulesTests {
             return try String(contentsOf: url, encoding: .utf8)
         }
         let kept = try #require(CachedBlocklist(text: try text("input", "blocklist-kept.txt")))
-        #expect(kept.text == (try text("recorded", "blocklist-kept.txt")))
+        let keptText = try text("recorded", "blocklist-kept.txt")
+        #expect(kept.text == keptText)
         let file = try #require(CachedBlocklistRules(text: try text("input", "blocklist-rules.txt")))
-        #expect(file.text == (try text("recorded", "blocklist-rules.txt")))
+        let rulesText = try text("recorded", "blocklist-rules.txt")
+        #expect(file.text == rulesText)
         let rules = BlocklistRules.loading(kept: kept, rulesFile: file)
         #expect(rules.hasFilterRules)
         #expect(rules.filters.blocks(url: "https://unlisted-570.example/banner/ad-loader.js", onPage: "site.example"))

@@ -164,7 +164,12 @@ extension MainWindowController {
                                                    windowHeight: window.frame.height, margin: inset.top)
             frame.origin.y -= top - inset.top
         }
-        let panel = StyleEditorPanel(contentRect: frame, opener: opener) {
+        // Its shadow reaches 24 pt out at the sides, 20 above and 28 below: cut at the window above, it ended in a faint edge.
+        // The window is larger by that much, with the card where it was.
+        let room = (top: CGFloat(8), bottom: CGFloat(9), side: CGFloat(10))
+        let panelFrame = NSRect(x: frame.minX - room.side, y: frame.minY - room.bottom,
+                                width: frame.width + 2 * room.side, height: frame.height + room.top + room.bottom)
+        let panel = StyleEditorPanel(contentRect: panelFrame, opener: opener) {
             store.endThemePreview(forSpace: id, keep: true)
         }
         panel.spaceID = id
@@ -177,10 +182,10 @@ extension MainWindowController {
                 card.frame(width: 355, height: 503).blendMode(.destinationOut)
             }.compositingGroup())
         let host = NSHostingView(rootView: editor.background(shadow)
-            .padding(.top, inset.top).padding(.horizontal, inset.side).padding(.bottom, inset.bottom))
+            .padding(.top, inset.top + room.top).padding(.horizontal, inset.side + room.side).padding(.bottom, inset.bottom + room.bottom))
         host.sizingOptions = []
         // The blur is AppKit's, under the SwiftUI card: clipped by SwiftUI it drew flat, with nothing of the page in it.
-        let content = StyleEditorRevealView(host: host, card: NSRect(x: inset.side, y: inset.bottom, width: size.width - 2 * inset.side,
+        let content = StyleEditorRevealView(host: host, card: NSRect(x: inset.side + room.side, y: inset.bottom + room.bottom, width: size.width - 2 * inset.side,
                                                                      height: size.height - inset.top - inset.bottom), corner: 22)
         lightCard = { [weak content] in content?.lightCard = $0 }
         panel.contentView = content
@@ -189,7 +194,7 @@ extension MainWindowController {
         var from = ThemeEditorReveal.anchor(click: origin.map { CGPoint(x: 0, y: frame.maxY - $0.y) },
                                             cardTop: inset.top, cardBottom: size.height - inset.bottom)
         if let brush { from.x = min(frame.width, max(0, brush.midX - frame.minX)) }
-        content.reveal(from: from, fromSpaceBrush: brush != nil)
+        content.reveal(from: CGPoint(x: from.x + room.side, y: from.y + room.top), fromSpaceBrush: brush != nil)
         CraLog.note(button != nil ? "theme editor over the home page's paintbrush: x=\(Int(frame.minX - window.frame.minX)) pt into the window"
                     : "theme editor beside the sidebar: x=\(Int(frame.minX - window.frame.minX)) pt into the window, sidebar "
                     + (floatingEdge != nil ? "out over the page" : shell.sidebarVisible ? "docked" : "hidden"))

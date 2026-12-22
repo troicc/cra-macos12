@@ -132,7 +132,9 @@ struct AgentMarksTests {
         // Blue at the left to orange at the right, no white or cream.
         #expect(G.colours.count == 4)
         #expect(G.colours.first! == (0x41 / 255.0, 0x60 / 255.0, 1))
-        #expect(G.colours.last! == (0xF0 / 255.0, 0xA7 / 255.0, 0x75 / 255.0))
+        let last = G.colours.last!
+        let amber: (Double, Double, Double) = (0xF0 / 255.0, 0xA7 / 255.0, 0x75 / 255.0)
+        #expect(last.0 == amber.0 && last.1 == amber.1 && last.2 == amber.2)
         #expect(!G.colours.contains { $0 == (1, 1, 1) })
         #expect(G.haloSource > G.edgeWidth)
     }

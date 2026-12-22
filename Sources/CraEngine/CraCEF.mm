@@ -6,6 +6,8 @@
 #include "include/views/cef_window.h"
 #include "include/views/cef_window_delegate.h"
 #include <crt_externs.h>
+#include <dlfcn.h>
+#import <objc/runtime.h>
 #include <atomic>
 #include <map>
 #include <set>
@@ -188,6 +190,158 @@ static void CraTidySeparators(CefRefPtr<CefMenuModel> model) {
     }
 }
 
+// MARK: - Chrome's page menu over an embedded page
+//
+// Chrome shows a page's right-click menu through the views widget that owns the page's view, and finds that widget by
+// the view's window (RenderViewContextMenuMacCocoa::Show, NativeWidgetMacNSWindowHost::GetFromNativeView). An embedded
+// page's view (EmbeddedPages.swift) is in Cra's window, which is no widget: stock CEF builds the menu and shows nothing.
+// Chrome's own window for the page is still there, empty, over the card, so the page's view answers that one lookup
+// with it. Chrome then shows its menu in the page's view as in Chrome and Arc: extension icons, Look Up, spelling,
+// Speech, Services. Upstream changed the engine instead (cef-patches/context-menu-embedded-view.patch).
+
+static __weak NSWindow* g_menuHostWindow = nil;      // lent to the next lookup, then nil
+static __weak NSView* g_menuPageView = nil;          // the page view that asked last (WebContentsViewCocoa)
+static __weak CraBrowser* g_chromeMenuPage = nil;    // whose menu is open, inside a message of that page
+static __weak NSMenu* g_chromeMenu = nil;
+static BOOL g_chromeMenuUp = NO;
+static NSMutableArray<void (^)(void)>* g_afterChromeMenu = nil;
+static IMP g_pageViewWindow = nullptr;               // -[NSView window], as WebContentsViewCocoa inherits it
+
+static NSWindow* CraPageViewWindow(NSView* self, SEL _cmd) {
+    if (NSWindow* host = g_menuHostWindow) {
+        g_menuHostWindow = nil;
+        g_menuPageView = self;
+        return host;
+    }
+    return ((NSWindow* (*)(id, SEL))g_pageViewWindow)(self, _cmd);
+}
+
+/// RunContextMenu is about to return false for `page`, whose Chrome window is `host`: Chrome looks its widget up next.
+static BOOL CraLendHostWindow(NSWindow* host) {
+    static BOOL tried = NO, installed = NO;
+    if (!tried) {
+        tried = YES;
+        Class page = NSClassFromString(@"WebContentsViewCocoa");
+        Method inherited = page ? class_getInstanceMethod(page, @selector(window)) : nullptr;
+        g_pageViewWindow = inherited ? method_getImplementation(inherited) : nullptr;
+        // Added, never replaced: a Chromium whose class has a -window of its own keeps it.
+        installed = g_pageViewWindow
+            && class_addMethod(page, @selector(window), (IMP)CraPageViewWindow, method_getTypeEncoding(inherited));
+    }
+    Class widgetWindow = NSClassFromString(@"NativeWidgetMacNSWindow");
+    if (!installed || !widgetWindow || ![host isKindOfClass:widgetWindow]) return NO;
+    g_menuHostWindow = host;
+    return YES;
+}
+
+/// Chrome opens `page`'s menu as RunContextMenu returns, from inside the page's own message
+/// (RenderFrameHost::ShowContextMenu), and the call comes back once the menu is gone.
+static void CraChromeMenuOpens(CraBrowser* page) {
+    g_chromeMenuPage = page;
+    if (g_chromeMenuUp) return;
+    g_chromeMenuUp = YES;
+    __block id began = [NSNotificationCenter.defaultCenter
+        addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
+                usingBlock:^(NSNotification* note) { if (!g_chromeMenu) g_chromeMenu = note.object; }];
+    // In the run loop's default mode alone: an open menu runs the loop in event tracking mode, so this comes once
+    // Chromium's call has returned, whether it showed a menu or not.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+        [NSNotificationCenter.defaultCenter removeObserver:began];
+        began = nil;
+        g_menuHostWindow = nil;
+        g_chromeMenu = nil;
+        g_chromeMenuPage = nil;
+        g_chromeMenuUp = NO;
+        NSArray<void (^)(void)>* waiting = g_afterChromeMenu;
+        g_afterChromeMenu = nil;
+        for (void (^work)(void) in waiting) work();
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+/// `page` is closing: its open menu goes.
+static void CraDismissChromeMenu(CraBrowser* page) {
+    if (g_chromeMenuPage == page) [g_chromeMenu cancelTrackingWithoutAnimation];
+}
+
+/// Runs `work`, which destroys `page`, now; while the page's menu is open, once Chromium's call has returned. A page
+/// destroyed under its menu takes the stack the menu runs on with it (EXC_BAD_ACCESS as the menu closes). A page that
+/// closes itself (window.close()) waits by itself: Chromium defers that while it tracks a menu.
+static void CraAfterChromeMenu(CraBrowser* page, void (^work)(void)) {
+    if (!g_chromeMenuUp || g_chromeMenuPage != page) { work(); return; }
+    if (!g_afterChromeMenu) g_afterChromeMenu = [NSMutableArray array];
+    [g_afterChromeMenu addObject:[work copy]];
+}
+
+// MARK: - Translate “…”, on selected text
+//
+// The popover Safari and every text view have from macOS 12 on: TranslationUIServices' view controller, as WebKit uses
+// it (WebViewImpl::handleContextMenuTranslation). Chromium's own translation needs a Google API key, and Apple's
+// public one macOS 15. The framework is private: without it, or on a Mac it says no on, the row isn't there.
+
+@interface NSObject (CraTranslationController)
++ (BOOL)isAvailable;
+- (void)setText:(NSAttributedString*)text;
+- (void)setIsSourceEditable:(BOOL)editable;
+- (void)setReplacementHandler:(void (^)(NSAttributedString*))handler;
+@end
+
+static NSView* FindRenderWidgetHostView(NSView* root);
+
+/// LTUITranslationViewController, nil where there is none. Under 1 ms the first time (macOS 12.6).
+static Class CraTranslationController() {
+    static Class controller = nil;
+    static BOOL looked = NO;
+    if (looked) return controller;
+    looked = YES;
+    dlopen("/System/Library/PrivateFrameworks/TranslationUIServices.framework/TranslationUIServices", RTLD_LAZY | RTLD_LOCAL);
+    Class c = NSClassFromString(@"LTUITranslationViewController");
+    if ([c isSubclassOfClass:[NSViewController class]] && [c respondsToSelector:@selector(isAvailable)] && [c isAvailable]
+        && [c instancesRespondToSelector:@selector(setText:)]) controller = c;
+    return controller;
+}
+
+/// The row's title in the system's words (WebCore's, which Safari shows), the text cut as Chromium cuts Look Up's.
+static NSString* CraTranslateTitle(NSString* selection) {
+    NSArray<NSString*>* words = [selection componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString* text = [[words filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]] componentsJoinedByString:@" "];
+    if (text.length > 50) {
+        NSRange whole = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 49)];
+        text = [[text substringWithRange:whole] stringByAppendingString:@"…"];
+    }
+    NSString* key = @"Translate “%@”";
+    NSString* format = [[NSBundle bundleWithIdentifier:@"com.apple.WebCore"] localizedStringForKey:key value:key table:nil] ?: key;
+    if ([format componentsSeparatedByString:@"%@"].count != 2) format = key;
+    return [[format stringByReplacingOccurrencesOfString:@"%@" withString:text] stringByReplacingOccurrencesOfString:@"&" withString:@"&&"];
+}
+
+/// The popover under `point` (from the top left of the page right-clicked last).
+static void CraShowTranslation(NSString* text, BOOL editable, NSPoint point) {
+    Class controllerClass = CraTranslationController();
+    NSView* page = FindRenderWidgetHostView(g_menuPageView);
+    if (!controllerClass || !page.window || !text.length) return;
+    NSViewController* controller = [[controllerClass alloc] init];
+    [controller setText:[[NSAttributedString alloc] initWithString:text]];
+    if (editable && [controller respondsToSelector:@selector(setReplacementHandler:)]
+        && [controller respondsToSelector:@selector(setIsSourceEditable:)]
+        && [page respondsToSelector:@selector(insertText:replacementRange:)]) {
+        __weak NSView* weakPage = page;
+        [controller setIsSourceEditable:YES];
+        [controller setReplacementHandler:^(NSAttributedString* translation) {   // over the selection, still in place
+            [(NSView<NSTextInputClient>*)weakPage insertText:translation.string replacementRange:NSMakeRange(NSNotFound, 0)];
+        }];
+    }
+    NSPopover* popover = [NSPopover new];
+    popover.behavior = NSPopoverBehaviorTransient;
+    popover.appearance = NSApp.effectiveAppearance;   // the menu's and Look Up's, not the space theme's
+    popover.contentViewController = controller;
+    popover.contentSize = controller.preferredContentSize;
+    CGFloat fromBottom = page.isFlipped ? point.y : NSHeight(page.bounds) - point.y;
+    NSRect anchor = NSIntersectionRect(NSMakeRect(point.x - 1, fromBottom - 8, 2, 16), page.bounds);
+    if (NSIsEmptyRect(anchor)) return;
+    [popover showRelativeToRect:anchor ofView:page preferredEdge:page.isFlipped ? NSRectEdgeMaxY : NSRectEdgeMinY];
+}
+
 enum CraMenuCommand {
     kMenuOpenLinkNewTab = MENU_ID_USER_FIRST + 1,
     kMenuOpenLinkLittleWindow,
@@ -198,6 +352,7 @@ enum CraMenuCommand {
     kMenuOpenImageInNewTab,
     kMenuCopyImageURL,
     kMenuPictureInPicture,
+    kMenuTranslateText,
 };
 
 // MARK: - Downloads
@@ -274,6 +429,8 @@ static CraClient* AsCraClient(CefClient* c) {
 @property (nonatomic, strong, nullable) NSWindow* hostWindow;
 /// The page's background as last reported by kBackgroundProbe (ARGB, 0 until then).
 @property (nonatomic) cef_color_t pageBackgroundColor;
+/// What the site's last page had (g_siteColors), until this one reports its own; 0 without one.
+@property (nonatomic) cef_color_t expectedColor;
 /// What the view shows under the page: its reported background, else the canvas.
 @property (nonatomic, readonly) cef_color_t pageFill;
 @end
@@ -895,7 +1052,10 @@ public:
             // (and some fetch from Google): optimization hints and the models they download, AI
             // history search, Gemini in Chrome, Lens. 11-12 MB less in the browser process at 20 tabs
             // (scripts/perf/bench.sh procs, two rounds), nothing else changed.
-            + "OptimizationHints,PreloadingHeuristicsMLModel,HistoryEmbeddings,Glic,LensOverlay");
+            + "OptimizationHints,PreloadingHeuristicsMLModel,HistoryEmbeddings,Glic,LensOverlay,"
+            // Chrome's "Image copied" and "Link copied" pills, after a row of the page's menu: they hang
+            // over the top edge of the page's hidden Chrome window, half out of Cra's. Arc has none (#2058).
+            + "ImageCopiedToast,LinkCopiedToast,VideoFrameCopiedToast,LinkToHighlightCopiedToast");
         // --load-extension loads after the restored tabs start loading. The first extension
         // with webRequest or declarativeNetRequest makes Chromium reset the profile's URL
         // loader factories (WebRequestAPI::UpdateMayHaveProxies), which strands a navigation
@@ -1366,6 +1526,32 @@ static cef_color_t CraCanvasColor() {
     return PagesAreDark() ? CefColorSetARGB(255, 0, 0, 0) : CefColorSetARGB(255, 255, 255, 255);
 }
 
+// The background each site's page last had ("#RRGGBB" by host), while Cra runs: the next page of the site has it from its
+// first moment. Until a page's first frame its area was the canvas, white in Light, so a dark site flashed white as it
+// opened. Nothing is written down, and incognito pages neither leave a colour nor find one.
+static NSMutableDictionary<NSString*, NSString*>* g_siteColors = [NSMutableDictionary dictionary];
+static NSString* SiteOf(const CefString& url) {
+    CefURLParts parts;
+    if (!CefParseURL(url, parts)) return nil;
+    std::string scheme = CefString(&parts.scheme).ToString();
+    if (scheme != "http" && scheme != "https") return nil;
+    NSString* host = [NSString stringWithUTF8String:CefString(&parts.host).ToString().c_str()];
+    return host.length ? host : nil;
+}
+static NSString* SiteColor(const CefString& url) {
+    NSString* site = SiteOf(url);
+    return site ? g_siteColors[site] : nil;
+}
+static void RememberSiteColor(const CefString& url, NSString* hex) {
+    NSString* site = SiteOf(url);
+    if (!site) return;
+    if (g_siteColors.count > 2000) [g_siteColors removeAllObjects];
+    g_siteColors[site] = hex;
+}
+static cef_color_t ColorFromHex(NSString* hex) {
+    return hex.length == 7 ? 0xFF000000 | (cef_color_t)strtoul(hex.UTF8String + 1, nullptr, 16) : 0;
+}
+
 // "rgb(r, g, b)" / "rgba(r, g, b, a)" from getComputedStyle as "#RRGGBB"; "" when
 // unparsable or mostly transparent.
 static NSString* HexFromCSSColor(const std::string& css) {
@@ -1743,9 +1929,13 @@ public:
         if (!o || !frame->IsMain()) return;
         favicon_->missing.clear();   // a new load asks for its icon again, as in Chrome
         o.pageBackgroundColor = 0;
+        NSString* known = o.isIncognito ? nil : SiteColor(frame->GetURL());
+        o.expectedColor = ColorFromHex(known);
         if (CefRefPtr<CefBrowserView> view = CefBrowserView::GetForBrowser(browser)) view->SetBackgroundColor(o.pageFill);
-        if ([o.delegate respondsToSelector:@selector(browser:didReportBackgroundColor:)])
+        if ([o.delegate respondsToSelector:@selector(browser:didReportBackgroundColor:)]) {
             [o.delegate browser:o didReportBackgroundColor:@""];
+            if (known) [o.delegate browser:o didReportBackgroundColor:known];
+        }
         RunPageScript(frame, "", kLoadingBackgroundProbe);
         SetCommittedLoad(o, YES);
         [o keepAudioMuted];
@@ -1831,7 +2021,8 @@ public:
             NSString* hex = HexFromCSSColor(m.substr(bgPrefix.size()));
             if (o && hex.length) {
                 // Under the page (CraChromeViewDelegate::OnThemeChanged).
-                o.pageBackgroundColor = 0xFF000000 | (cef_color_t)strtoul(hex.UTF8String + 1, nullptr, 16);
+                o.pageBackgroundColor = ColorFromHex(hex);
+                if (!o.isIncognito) RememberSiteColor(browser->GetMainFrame()->GetURL(), hex);
                 if (CefRefPtr<CefBrowserView> view = CefBrowserView::GetForBrowser(browser))
                     view->SetBackgroundColor(o.pageBackgroundColor);
             }
@@ -2185,9 +2376,10 @@ public:
 
     // Context menu --------------------------------------------------------
 
-    // Windowless agents must never open native menus; normal pages use Chromium's menu.
+    // Windowless agents must never open native menus; other pages get Chrome's own, shown by Chrome
+    // (CraLendHostWindow lets it, for a page embedded in a card).
     bool RunContextMenu(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>,
-                        CefRefPtr<CefContextMenuParams>, CefRefPtr<CefMenuModel>,
+                        CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model,
                         CefRefPtr<CefRunContextMenuCallback> callback) override {
         CraBrowser* o = owner_;
         if (g_nextPageMenuCommand >= 0 && !windowless_) {
@@ -2197,15 +2389,23 @@ public:
             callback->Continue(command, EVENTFLAG_NONE);
             return true;
         }
-        if (!windowless_ && !o.suppressesContextMenu) return false;
-        callback->Cancel();
-        return true;
+        if (windowless_ || o.suppressesContextMenu) {
+            callback->Cancel();
+            return true;
+        }
+        // Under Look Up, which Chromium adds after OnBeforeContextMenu: selected text outside links, not in a password.
+        int lookUp = model->GetIndexOf(IDC_CONTENT_CONTEXT_LOOK_UP);
+        if (lookUp >= 0 && o.hostWindow && CraTranslationController())
+            model->InsertItemAt(lookUp + 1, kMenuTranslateText, CefStringFromNS(CraTranslateTitle(NSStringFromCef(params->GetSelectionText()))));
+        CraChromeMenuOpens(o);
+        NSWindow* host = o.hostWindow;
+        if (host && !CraLendHostWindow(host)) NSLog(@"Cra: Chromium's page menu can't show in an embedded page");
+        return false;
     }
 
     // Chrome-style pages get Chrome's own context menu, shown by Chrome as in Chrome and Arc:
     // extension icons, Look Up, Speech, Services, Writing Tools and AutoFill come with it. A page
-    // embedded in Cra's window (EmbeddedPages.swift) got none until
-    // cef-patches/context-menu-embedded-view.patch, so Cra drew its own from the model then.
+    // embedded in Cra's window (EmbeddedPages.swift) gets it too: RunContextMenu, above.
     // Alloy-style pages (Chrome engine off) get CEF's short menu with Cra's few items added.
     void OnBeforeContextMenu(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
                              CefRefPtr<CefContextMenuParams> params, CefRefPtr<CefMenuModel> model) override {
@@ -2235,7 +2435,9 @@ public:
         if (newWindow >= 0 && !o.isIncognito) model->InsertItemAt(newWindow + 1, kMenuOpenLinkLittleWindow, "Open Link in Little Window");
         for (int id : {IDC_CONTENT_CONTEXT_GENERATE_QR_CODE, IDC_CONTENT_CONTEXT_OPENLINKINPROFILE,
                        IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW, IDC_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP,
-                       IDC_CONTENT_CONTEXT_SEARCHLENSFORVIDEOFRAME, IDC_CONTENT_CONTEXT_SEARCHWEBFORVIDEOFRAME}) {
+                       IDC_CONTENT_CONTEXT_SEARCHLENSFORVIDEOFRAME, IDC_CONTENT_CONTEXT_SEARCHWEBFORVIDEOFRAME,
+                       // Arc has no reading mode; Chrome's opens its side panel in the page's hidden window (#563).
+                       IDC_CONTENT_CONTEXT_OPEN_IN_READING_MODE, IDC_CONTENT_CONTEXT_LISTEN_TO_THIS_PAGE}) {
             while (model->Remove(id)) {}
         }
         CraTidySeparators(model);  // the QR code item's group is gone: one separator before Translate
@@ -2351,6 +2553,15 @@ public:
             case kMenuInspectElement:
                 [o showDevToolsInspectingPoint:NSMakePoint(params->GetXCoord(), params->GetYCoord())];
                 return true;
+            case kMenuTranslateText: {
+                NSString* text = NSStringFromCef(params->GetSelectionText());
+                BOOL editable = params->IsEditable();
+                NSPoint point = NSMakePoint(params->GetXCoord(), params->GetYCoord());
+                // Once Chrome's menu has gone (CraChromeMenuOpens): the popover opens on a stack of its own.
+                CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{ CraShowTranslation(text, editable, point); });
+                CFRunLoopWakeUp(CFRunLoopGetMain());
+                return true;
+            }
             case kMenuPictureInPicture:
                 [o requestPictureInPictureInFrame:frame automatic:NO x:params->GetXCoord() y:params->GetYCoord()];
                 return true;
@@ -2924,10 +3135,21 @@ static BOOL g_makingSpare = NO;
     if (g_chromeHosting) {
         CefBrowserSettings settings;
         CraPageSettings(settings);
+        NSString* known = _isIncognito ? nil : SiteColor(CefStringFromNS(_pendingURL ?: @""));
+        _expectedColor = ColorFromHex(known);
         CefRefPtr<CefBrowserView> view = CefBrowserView::CreateBrowserView(
             _client, CefStringFromNS([self initialURL]), settings, nullptr,
             [self requestContext], new CraChromeViewDelegate(self));
         CefWindow::CreateTopLevelWindow(new CraChromeWindowDelegate(self, view));
+        if (known) {
+            // The card under the page takes it too, once whoever made this page knows it.
+            __weak CraBrowser* weakSelf = self;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CraBrowser* me = weakSelf;
+                if (me && !me.pageBackgroundColor && [me.delegate respondsToSelector:@selector(browser:didReportBackgroundColor:)])
+                    [me.delegate browser:me didReportBackgroundColor:known];
+            });
+        }
         return;
     }
     CefWindowInfo windowInfo;
@@ -3539,7 +3761,7 @@ static NSView* FindRenderWidgetHostView(NSView* root) {
 - (void)executeJavaScript:(NSString*)script {
     if (_browser) _browser->GetMainFrame()->ExecuteJavaScript(CefStringFromNS(script), _browser->GetMainFrame()->GetURL(), 0);
 }
-- (cef_color_t)pageFill { return _pageBackgroundColor ?: CraCanvasColor(); }
+- (cef_color_t)pageFill { return _pageBackgroundColor ?: _expectedColor ?: ColorFromHex(_handoverColor) ?: CraCanvasColor(); }
 + (NSColor*)pageCanvasColor { return PagesAreDark() ? NSColor.blackColor : NSColor.whiteColor; }
 - (void)probeBackgroundColor {
     if (_browser) RunPageScript(_browser->GetMainFrame(), "bg", kBackgroundProbe);
@@ -3686,10 +3908,12 @@ static NSView* FindRenderWidgetHostView(NSView* root) {
     if (_isClosed || _parked) return;
     self.closeRequested = YES;
     if (CraClient* c = _browser ? AsCraClient(_browser->GetHost()->GetClient().get()) : nullptr) c->SetCloseRequested();
+    CraDismissChromeMenu(self);
     if (_browser && _activeDownloads.count && !g_quitting) {
         [self park];
     } else if (_browser) {
-        _browser->GetHost()->CloseBrowser(true);
+        CefRefPtr<CefBrowser> browser = _browser;
+        CraAfterChromeMenu(self, ^{ browser->GetHost()->CloseBrowser(true); });
     } else {
         // Never created; drop it from the pending list and report closed.
         [g_pendingCreation removeObject:self];

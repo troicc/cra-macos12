@@ -63,10 +63,7 @@ final class MCPCDP {
         }
         let browser = browser
         // One capture at a time on a page: the tab's thumbnail inside a full-page one left the page small (#1180).
-        let send: (String, @escaping @Sendable (String?, String?) -> Void) -> Void = method == "Page.captureScreenshot"
-            ? { browser.captureScreenshot(params: $0, completion: $1) }
-            : { browser.sendDevToolsMethod(method, params: $0, completion: $1) }
-        send(String(decoding: data, as: UTF8.self)) { value, error in
+        let answered: @Sendable (String?, String?) -> Void = { (value: String?, error: String?) in
             Task { @MainActor in
                 if let error { reply.finish(.failure(Failure(message: error))); return }
                 guard let data = value?.data(using: .utf8), let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
@@ -82,7 +79,11 @@ final class MCPCDP {
                 } else { reply.finish(.success(object)) }
             }
         }
+        let json = String(decoding: data, as: UTF8.self)
+        if method == "Page.captureScreenshot" { browser.captureScreenshot(params: json, completion: answered) }
+        else { browser.sendDevToolsMethod(method, params: json, completion: answered) }
     }
+
     /// A timed-out or cancelled print can still create a Chromium stream later.
     /// Release that orphan even though no caller remains to consume the response.
     private func discardResource(_ method: String, result: [String: Any]) {

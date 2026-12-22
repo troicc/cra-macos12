@@ -237,7 +237,9 @@ struct AppIconCatalogTests {
         let made = out.appendingPathComponent("AppIcon-original.icon")
         let source = Self.root.appendingPathComponent("resources/AppIcon-Original.icon")
         let files = try #require(FileManager.default.subpaths(atPath: source.path)).filter { $0.contains(".") }
-        #expect(Set(try #require(FileManager.default.subpaths(atPath: made.path))) == Set(try #require(FileManager.default.subpaths(atPath: source.path))))
+        let madeFiles = try #require(FileManager.default.subpaths(atPath: made.path))
+        let sourceFiles = try #require(FileManager.default.subpaths(atPath: source.path))
+        #expect(Set(madeFiles) == Set(sourceFiles))
         for file in files {
             #expect(try Data(contentsOf: made.appendingPathComponent(file)) == Data(contentsOf: source.appendingPathComponent(file)), "\(file)")
         }

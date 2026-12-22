@@ -25,13 +25,15 @@ final class CrashedPageView: NSView {
         shown(on: browser)?.removeFromSuperview()
         guard CrashedPage.shows(ended: ended) else { return }
         let view = CrashedPageView(browser: browser, code: code)
-        view.frame = browser.containerView.bounds
+        // On CEF the container is empty: the page's own view (EmbeddedPages) carries it into whatever card shows the page.
+        let page = browser.pageInputView
+        view.frame = page.bounds
         view.autoresizingMask = [.width, .height]
-        browser.containerView.addSubview(view, positioned: .above, relativeTo: nil)
+        page.addSubview(view, positioned: .above, relativeTo: nil)
     }
 
     static func shown(on browser: CraBrowser) -> CrashedPageView? {
-        browser.containerView.subviews.lazy.compactMap { $0 as? CrashedPageView }.first
+        browser.pageInputView.subviews.lazy.compactMap { $0 as? CrashedPageView }.first
     }
 
     private init(browser: CraBrowser, code: Int) {

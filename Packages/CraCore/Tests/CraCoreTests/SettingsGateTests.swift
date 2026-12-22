@@ -89,9 +89,18 @@ struct SettingsGateTests {
         #expect(SettingsSearch.results(for: "margin").first?.title == "Page edges")
     }
 
+    /// Every page, and every tab that has none.
+    static let places: [SettingsPlace] = {
+        var all: [SettingsPlace] = []
+        for tab in SettingsTab.allCases {
+            if tab.pages.isEmpty { all.append(SettingsPlace(tab)) } else { for page in tab.pages { all.append(SettingsPlace(page)) } }
+        }
+        return all
+    }()
+
     /// No page is a wall: General had about 50 rows on one page (10 Dec 2026). A page that grows past this splits
     /// in two, as Design's and Tabs & Links' did.
-    @Test(arguments: SettingsTab.allCases.flatMap { tab in tab.pages.isEmpty ? [SettingsPlace(tab)] : tab.pages.map(SettingsPlace.init) })
+    @Test(arguments: SettingsGateTests.places)
     func noPageIsAWall(place: SettingsPlace) {
         // Rows and section headers alike: both are lines a reader goes past.
         let rows = SettingsIndex.entries.filter { $0.place == place && $0.marked }
