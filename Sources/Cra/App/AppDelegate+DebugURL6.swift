@@ -9,18 +9,20 @@ extension AppDelegate {
     /// True when one of its commands took the URL, false to go on to the next part.
     func debugURL6(_ u: URL, _ dict: [String: String]) -> Bool {
         // l10nMenus=<label>: the menu bar's titles, two levels down, that aren't in the pseudo-language
-        // (CRA_PSEUDO_L10N=1, scenario l10n-pseudo, #240). AppKit's own (Services, the window list) are left out.
+        // (CRA_PSEUDO_L10N=1, scenario l10n-pseudo, #240), and how many items do nothing (dead: an item made for an
+        // action id Cra doesn't have). AppKit's own (Services, the window list) are left out.
         if let label = dict["l10nMenus"] {
             // AppKit's own rows, in the Mac's language whatever Cra's is, and the engine's name and number.
             let notOurs: Set<String> = ["Services", "Writing Tools", "AutoFill", "Start Dictation…", "Emoji & Symbols",
                                         EngineVersion.label(chromium: CraEngineRuntime.chromiumVersion(), cef: CraEngineRuntime.cefVersion())]
-            var titles: [String] = []
+            var titles: [String] = [], dead: [String] = []
             func walk(_ menu: NSMenu, depth: Int) {
                 guard menu !== NSApp.servicesMenu else { return }
                 menu.delegate?.menuNeedsUpdate?(menu)
                 for item in menu.items where !item.isSeparatorItem && !item.isHidden && !notOurs.contains(item.title) {
                     if menu === NSApp.windowsMenu, item.target is NSWindow { continue }
                     titles.append(item.title)
+                    if item.action == nil, item.submenu == nil, item.title != L10n.tr("Websites will use:") { dead.append(item.title) }
                     if depth < 2, let sub = item.submenu { walk(sub, depth: depth + 1) }
                 }
             }
@@ -29,7 +31,7 @@ extension AppDelegate {
                 if let sub = top.submenu { walk(sub, depth: 1) }
             }
             let left = L10nPseudo.untranslated(titles)
-            CraLog.note("l10n menus \(label): language=\(L10n.language) titles=\(titles.count) untranslated=\(left.count)"
+            CraLog.note("l10n menus \(label): language=\(L10n.language) titles=\(titles.count) dead=\(dead.count)\(dead.isEmpty ? "" : " " + dead.joined(separator: " | ")) untranslated=\(left.count)"
                         + (left.isEmpty ? "" : " " + left.prefix(60).joined(separator: " | ")))
             return true
         }
@@ -114,6 +116,15 @@ extension AppDelegate {
             return true
         }
         if let id = dict["extensionAction"] { main.runExtensionAction(id); return true }
+        // extensionsMenuPick=<id>: the extension's row in the menu bar's Extensions menu, picked (#2434).
+        if let id = dict["extensionsMenuPick"] {
+            let menu = NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.delegate is ExtensionsMenu }
+            menu.map { $0.delegate?.menuNeedsUpdate?($0) }
+            let row = menu?.items.firstIndex { $0.representedObject as? String == id }
+            if let row { menu?.performActionForItem(at: row) }
+            CraLog.note("extensions menu pick \(id.prefix(8)): \(row == nil ? "no such row" : "picked")")
+            return true
+        }
         // pinnedButtons=<label>: the focused bar's pinned extensions, on or dimmed (a WebKit page dims those without a popup).
         if let label = dict["pinnedButtons"] {
             let bar = main.shell.focusedCard?.toolbarHost as? PaneToolbarView
@@ -243,6 +254,22 @@ extension AppDelegate {
             return true
         }
         if dict["floatingSidebar"] == "release" { main.floatingSidebar?.heldOut = false; return true }
+        // floatingSidebarSwipe=<label> (#2277): the start of a sideways two-finger swipe over the middle of the floating
+        // sidebar, the events the space swipe's monitor lets by before it takes the gesture, handed to the browser window
+        // as AppKit hands them: "floating sidebar swipe <label>: sent=<n> page=<events the page's view got>". The page's
+        // history swipe starts on any of them.
+        if let label = dict["floatingSidebarSwipe"] {
+            guard let window = main.window, let root = main.floatingSidebar?.contentRoot, root.window === window else {
+                CraLog.note("floating sidebar swipe \(label): no floating sidebar in the window")
+                return true
+            }
+            let card = root.convert(root.bounds, to: nil)
+            let (sent, page) = PageScrollCount.counting {
+                SyntheticScroll.sideways(at: NSPoint(x: card.midX, y: card.midY), in: window)
+            }
+            CraLog.note("floating sidebar swipe \(label): sent=\(sent) page=\(page)")
+            return true
+        }
         // floatingPanels=<label>: the floating sidebar panels (sidebar and shadow) Cra still holds, in every window,
         // hidden or not: "floating panels <label>: live=<n> visible=<n>" (#1927: a closed window's stayed alive).
         if let label = dict["floatingPanels"] {
@@ -384,6 +411,27 @@ extension AppDelegate {
                 else { CraLog.note("Cra page pixel \(label): none \(error ?? "")"); return }
                 func byte(_ v: CGFloat) -> Int { Int((v * 255).rounded()) }
                 CraLog.note("Cra page pixel \(label): \(byte(pixel.redComponent))/\(byte(pixel.greenComponent))/\(byte(pixel.blueComponent))")
+            }
+            return true
+        }
+        // pictureCopy=<label> (#2230): the toolbar colour of the current page from the engine's copy of its corner and from
+        // a screenshot of the page, and the size of the thumbnail the engine copies. The two colours are the same.
+        if let label = dict["pictureCopy"] {
+            guard let browser = main.currentBrowser else { CraLog.note("Cra picture copy \(label): no page"); return true }
+            let bar = ToolbarSampler.scrollbarWidth, canvas = ToolbarSampler.canvasHex, page = browser.copyablePictureSize
+            let limit = CGSize(width: TabSwitcherMetrics.thumbnail.width * 2, height: TabSwitcherMetrics.thumbnail.height * 2)
+            ToolbarSampler.copied(from: browser, scrollbarWidth: bar, canvas: canvas) { copied in
+                ToolbarSampler.screenshot(of: browser, scrollbarWidth: bar, canvas: canvas) { shot in
+                    func log(_ thumb: CGImage?) {
+                        CraLog.note("Cra picture copy \(label): copied=\(copied?.hex ?? "none") screenshot=\(shot?.hex ?? "none") "
+                            + "same=\(copied != nil && copied?.hex == shot?.hex ? 1 : 0) thumbnail=\(thumb.map { "\($0.width)x\($0.height)" } ?? "none")")
+                    }
+                    guard let copy = PagePicture.thumbnail(page: page, scale: 2, aspect: Double(limit.width / limit.height), limit: limit) else {
+                        log(nil)
+                        return
+                    }
+                    browser.copyPicture(copy) { log($0) }
+                }
             }
             return true
         }
@@ -1234,7 +1282,33 @@ extension AppDelegate {
             let browsers = Set(mainWindows.compactMap { $0.window?.windowNumber })
             let app = listed.firstIndex { ($0[kCGWindowOwnerName as String] as? String) == name }
             let browser = listed.firstIndex { ($0[kCGWindowNumber as String] as? Int).map(browsers.contains) ?? false }
-            CraLog.note("web app \(name): window=\(app == nil ? 0 : 1) inFront=\(app.map { a in browser.map { a < $0 } ?? true } == true ? 1 : 0)")
+            // over=<pid>: and in front of that other app's windows (#2334).
+            let other = dict["over"].flatMap(Int.init).map { pid in listed.firstIndex { ($0[kCGWindowOwnerPID as String] as? Int) == pid } }
+            let over = other.map { o in " over=\(app.map { a in o.map { a < $0 } ?? false } == true ? 1 : 0)\(o == nil ? " (no window of the other app)" : "")" } ?? ""
+            CraLog.note("web app \(name): window=\(app == nil ? 0 : 1) inFront=\(app.map { a in browser.map { a < $0 } ?? true } == true ? 1 : 0)\(over)")
+            return true
+        }
+        // clickNextDialog=<button>: the next modal question (a quit's, which holds the commands while it is up) gets a click
+        // on that button, the way a person's click arrives; "next dialog <title>: <button> answered" once it closed (#2334).
+        if let button = dict["clickNextDialog"] { Self.clickNextDialog(button); return true }
+        // appsAloneCheck=1: what a launcher's start does after WebAppLaunch.waitForItsApp: Cra quits when no app opened (#2334).
+        if dict["appsAloneCheck"] != nil { quitIfOnlyForApps("no app opened after its launcher started Cra"); return true }
+        // appsAloneUnhide=1: Cra unhidden from outside, as Show All in another app's menu does (#2334); =regular: with macOS
+        // calling Cra a regular app then, as it can while Cra launches.
+        if let how = dict["appsAloneUnhide"] {
+            if how == "regular" { NSApp.setActivationPolicy(.regular) }
+            NSApp.unhide(nil)
+            return true
+        }
+        // appsAlone=<label>: the installed sites' apps open (their launchers running), whether a quit left Cra running
+        // for them, whether Cra is in the Dock, the browser windows on screen and the Little Windows (#2334).
+        if let label = dict["appsAlone"] {
+            let onScreen = Set((CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+                .compactMap { $0[kCGWindowNumber as String] as? Int })
+            let shown = mainWindows.filter { $0.window.map { onScreen.contains($0.windowNumber) } ?? false }.count
+            let dock = NSApp.activationPolicy() == .regular ? "regular" : NSApp.activationPolicy() == .accessory ? "accessory" : "prohibited"
+            CraLog.note("apps alone \(label): launchers=\(InstalledAppLaunchers.shared.count) staying=\(stayingForApps ? 1 : 0) "
+                + "away=\(inMenuBar ? 1 : 0) heldBack=\(windowsHeldBack ? 1 : 0) dock=\(dock) browser shown=\(shown) of \(mainWindows.count) little=\(littleWindows.count)")
             return true
         }
         if dict["windows"] != nil {
@@ -1258,5 +1332,111 @@ extension AppDelegate {
                   (main.shell.layer?.isOpaque ?? false) ? 1 : 0, (w.contentView === main.shell) ? 1 : 0)
         }
         return false
+    }
+
+    /// Waits up to 30 s for a dialog to show, then clicks `button` in it. Timers in the common modes run inside a modal
+    /// question's loop too. First "next dialog <title>: dock=<policy> front=<no other app's window over it> key=<0|1>".
+    private static func clickNextDialog(_ button: String) {
+        let started = Date()
+        let poll = Timer(timeInterval: 0.25, repeats: true) { timer in
+            MainActor.assumeIsolated {
+                guard let dialog = AppDialog.presented, dialog.isShowing, let panel = dialog.window else {
+                    if Date().timeIntervalSince(started) > 30 { timer.invalidate(); CraLog.note("next dialog: none to click \(button) in") }
+                    return
+                }
+                timer.invalidate()
+                // Laid out and in place before the click.
+                later(0.5) {
+                    CraLog.note("next dialog \(dialog.title): dock=\(NSApp.activationPolicy() == .regular ? "regular" : "accessory") "
+                        + "front=\(isInFront(panel) ? 1 : 0) key=\(panel.isKeyWindow ? 1 : 0)")
+                    click(button, in: dialog, panel, triesLeft: 5)
+                }
+            }
+        }
+        RunLoop.main.add(poll, forMode: .common)
+    }
+
+    /// A button takes a click only in the window with the keyboard. A scenario's copy starts behind the other apps, so it
+    /// is clicked again while the scenario brings Cra forward (`app front`, a click on its Dock icon).
+    private static func click(_ button: String, in dialog: AppDialog, _ panel: NSWindow, triesLeft: Int) {
+        let clicked = DialogClick.post(button, in: panel)
+        later(1.5) {
+            if dialog.isShowing, clicked, triesLeft > 0 { return click(button, in: dialog, panel, triesLeft: triesLeft - 1) }
+            let answered = !dialog.isShowing
+            CraLog.note("next dialog \(dialog.title): \(button) \(answered ? "answered" : clicked ? "not answered" : "not found")")
+            if !answered, let cancel = dialog.actions.cancelIndex { dialog.select(cancel) }
+        }
+    }
+
+    private static func later(_ seconds: TimeInterval, _ run: @escaping @MainActor () -> Void) {
+        RunLoop.main.add(Timer(timeInterval: seconds, repeats: false) { _ in MainActor.assumeIsolated { run() } }, forMode: .common)
+    }
+
+    /// No other app's ordinary window lies over `window`.
+    private static func isInFront(_ window: NSWindow) -> Bool {
+        let above = CGWindowListCopyWindowInfo([.optionOnScreenAboveWindow], CGWindowID(window.windowNumber)) as? [[String: Any]] ?? []
+        return window.isVisible && !above.contains {
+            let bounds = ($0[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) } ?? .zero
+            let mine = CGRect(x: window.frame.minX, y: (NSScreen.screens.first?.frame.maxY ?? 0) - window.frame.maxY, width: window.frame.width, height: window.frame.height)
+            return $0[kCGWindowLayer as String] as? Int == 0 && $0[kCGWindowOwnerPID as String] as? pid_t != getpid() && bounds.intersects(mine)
+        }
+    }
+}
+
+/// For cra://debug?floatingSidebarSwipe (#2277): the scroll events Chromium's page views get while `body` runs. Their
+/// scrollWheel: is wrapped once, on the first count, and counts only while one runs.
+@MainActor
+enum PageScrollCount {
+    private typealias ScrollIMP = @convention(c) (AnyObject, Selector, NSEvent) -> Void
+    private static var installed = false
+    private static var counting = false
+    private static var count = 0
+
+    static func counting(_ body: () -> Int) -> (sent: Int, page: Int) {
+        install()
+        count = 0
+        counting = true
+        let sent = body()
+        counting = false
+        return (sent, count)
+    }
+
+    private static func install() {
+        guard !installed, let cls = NSClassFromString("RenderWidgetHostViewCocoa") else { return }
+        installed = true
+        let sel = #selector(NSView.scrollWheel(with:))
+        guard let method = class_getInstanceMethod(cls, sel) else { return }
+        let original = unsafeBitCast(method_getImplementation(method), to: ScrollIMP.self)
+        let block: @convention(block) (AnyObject, NSEvent) -> Void = { view, event in
+            MainActor.assumeIsolated { if counting { count += 1 } }
+            original(view, sel, event)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(block))
+    }
+}
+
+/// Trackpad scroll events made for a readout, at a point of a window.
+@MainActor
+enum SyntheticScroll {
+    /// A sideways two-finger swipe's first events at `point` (window coordinates), each handed to `window`: may begin,
+    /// began and the changes under the 6 pt the space swipe's monitor waits for before it takes the gesture. The events
+    /// have no window of their own, so their location in the window is the one given here. Returns how many were sent.
+    static func sideways(at point: NSPoint, in window: NSWindow) -> Int {
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
+        // CG's phases: may begin 128, began 1, changed 2.
+        let steps: [(dx: Int32, phase: Int64)] = [(0, 128), (-1, 1), (-2, 2), (-2, 2)]
+        var sent = 0
+        for s in steps {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: s.dx, wheel3: 0)
+            else { continue }
+            cg.location = CGPoint(x: point.x, y: primaryTop - point.y)
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+            cg.setIntegerValueField(CGEventField(rawValue: 99)!, value: s.phase)
+            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(s.dx))
+            guard let event = NSEvent(cgEvent: cg) else { continue }
+            window.sendEvent(event)
+            sent += 1
+        }
+        return sent
     }
 }

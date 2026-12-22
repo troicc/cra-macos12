@@ -73,6 +73,11 @@ MainActor.assumeIsolated {
     let app = CraBrowserApplication.shared
     // Another build of Cra than the one that opened this data last: its files are copied first (DataBackup).
     DataBackup.takeIfNewBuild(isFree: DataBackup.folderIsFree)
+    // An installed site's app opened on its own: Cra runs it with no Dock icon, as Safari's web apps run with no browser
+    // in the Dock (#2334). Before AppKit finishes launching, so the icon never appears.
+    if !MenuBarMode.showsInDockAtLaunch(startedByAppLauncher: WebAppLaunch.startedByLauncher(arguments: CommandLine.arguments)) {
+        app.setActivationPolicy(.accessory)
+    }
     let delegate = AppDelegate()
     app.delegate = delegate
     // And stays Cra's: Chrome's AppController, made on first use, would take it (#2069).
@@ -175,7 +180,6 @@ MainActor.assumeIsolated {
         ready = true
         ChromiumFilterLists.finishStartupProfileInstall()
         ChromiumBluetoothCache.install()
-        ChromiumDockTile.install()
         ChromiumHistorySwipe.install()
         ChromiumQuitCancel.install { delegate.quitWasCancelled() }
 

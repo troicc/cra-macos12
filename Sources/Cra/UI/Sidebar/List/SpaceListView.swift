@@ -219,9 +219,10 @@ final class SpaceListView: NSView, NSDraggingSource {
     private(set) var pagerVisible = true
 
     @discardableResult
-    func setPagerVisible(_ visible: Bool) -> Bool {
+    func setPagerVisible(_ visible: Bool, catchUpNow: Bool = true) -> Bool {
         pagerVisible = visible
-        return visible ? catchUp() : false
+        guard visible else { return false }
+        return catchUpNow ? catchUp() : stale
     }
 
     /// True once this list is synced, not stale, and laid out at a non-zero width.
@@ -229,6 +230,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         synced && !stale && laidOutWidth > 0 && bounds.width > 0
     }
     private var laidOutWidth: CGFloat = -1
+    private var inLayout = false
     private weak var hovered: SidebarRowView?
     private weak var tipTarget: (any ArcTooltipTarget)?
     /// While the list scrolls, rows slide under the pointer: no tips until it has rested.
@@ -313,12 +315,14 @@ final class SpaceListView: NSView, NSDraggingSource {
     /// Arc's Spaces page lists a space's tabs without the New Tab row.
     var showsNewTab = true { didSet { if showsNewTab != oldValue { scheduleSync() } } }
 
-    init(spaceID: UUID, store: SidebarStore, ui: SidebarUIState, actions: SidebarActions, favicons: FaviconCache) {
+    init(spaceID: UUID, store: SidebarStore, ui: SidebarUIState, actions: SidebarActions, favicons: FaviconCache,
+         pagerVisible: Bool = true, deferInitialSync: Bool = false) {
         self.spaceID = spaceID
         self.store = store
         self.ui = ui
         self.actions = actions
         self.favicons = favicons
+        self.pagerVisible = pagerVisible
         palette = ui.shownPalette(of: store.space(spaceID) ?? store.focusedSpace(window: ui.windowID))
         super.init(frame: .zero)
         wantsLayer = true
@@ -366,8 +370,13 @@ final class SpaceListView: NSView, NSDraggingSource {
         autoscroller.anchor = document
         edgePager.anchor = self
         edgePager.onPage = { [weak self] in self?.pageSpace($0) }
+        NotificationCenter.default.addObserver(self, selector: #selector(faviconsChanged(_:)), name: FaviconCache.keysDidChange, object: favicons)
         Self.all.add(self)
-        sync()
+        if deferInitialSync {
+            stale = true
+        } else {
+            sync()
+        }
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -376,8 +385,12 @@ final class SpaceListView: NSView, NSDraggingSource {
 
     override func layout() {
         super.layout()
+        if scrollView.frame != bounds {
+            inLayout = true
+            scrollView.frame = bounds
+            inLayout = false
+        }
         catchUp()
-        scrollView.frame = bounds
         topHairline.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 1)
         bottomHairline.frame = NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1)
         relayoutIfResized()
@@ -396,6 +409,7 @@ final class SpaceListView: NSView, NSDraggingSource {
     private var rowsWidth: CGFloat { legacyScrollerShown ? bounds.width - 8 : bounds.width }
 
     @objc private func relayoutIfResized() {
+        guard !inLayout, synced else { return }
         guard rowsWidth != laidOutWidth else { return fitDocumentHeight() }
         laidOutWidth = rowsWidth
         layoutRows()
@@ -646,8 +660,8 @@ final class SpaceListView: NSView, NSDraggingSource {
         let tidyEffects = TidyTitlesService.shared.effects
         let incognito = store.isIncognito(space: spaceID)
         // What the models read, read here so a change still rebuilds the list: the models themselves are built
-        // only for rows that get a view, outside this observation (#618).
-        _ = favicons.images
+        // only for rows that get a view, outside this observation (#618). Favicon updates refresh matching
+        // materialized rows directly via FaviconCache.keysDidChange instead of rebuilding every mounted list.
         _ = store.settings
         let cards = store.settings.folderCards
         let peekBadges = ui.peekBadges
@@ -1000,6 +1014,7 @@ final class SpaceListView: NSView, NSDraggingSource {
         dropLineSpec = b.line
         folderCards = b.folderCards
         keyRing = b.keyRing
+        laidOutWidth = rowsWidth
         layoutRows()
         let wasLifted = liftedKeys, hadGap = restRows != nil
         restRows = nil
@@ -1209,6 +1224,42 @@ final class SpaceListView: NSView, NSDraggingSource {
         if hovered === v { hovered = nil }
         TabHoverCardController.shared.cancel(v)
         v.removeFromSuperview()
+    }
+
+    @objc private func faviconsChanged(_ note: Notification) {
+        guard synced else { return }
+        let changed = note.userInfo?[FaviconCache.changedKeysUserInfoKey] as? Set<String>
+        guard shouldSyncNow else {
+            if changed == nil || materializedRowsMatch(changed!) { stale = true }
+            return
+        }
+        let range = nearRows.clamped(to: rows.indices)
+        for row in rows[range] {
+            guard let v = views[row.key] else { continue }
+            if let changed, !rowUsesFaviconKeys(row, changed) { continue }
+            if let content = model(row) { configure(v, content) }
+        }
+    }
+
+    private func materializedRowsMatch(_ changed: Set<String>) -> Bool {
+        for row in rows[nearRows.clamped(to: rows.indices)] where views[row.key] != nil {
+            if rowUsesFaviconKeys(row, changed) { return true }
+        }
+        return false
+    }
+
+    private func rowUsesFaviconKeys(_ row: Row, _ changed: Set<String>) -> Bool {
+        guard let id = row.itemID, let item = store.item(id) else { return false }
+        return SidebarFaviconMatch.rowMatches(
+            item: item,
+            pinned: row.pinned,
+            peekBadgeIconKey: ui.peekBadges[id]?.iconKey,
+            folderCards: folderCards,
+            siteIconsOnFolders: store.settings.siteIconsOnFolders,
+            changed: changed,
+            lookup: store.item,
+            children: store.children(of:)
+        )
     }
 
     func depth(of key: RowKey) -> Int { rows.first { $0.key == key }?.depth ?? 0 }
@@ -2249,6 +2300,13 @@ final class SpaceListView: NSView, NSDraggingSource {
         for l in all.allObjects where l.ui === ui {
             guard let row = l.views[.item(folderID)] else { continue }
             FolderPreviewController.shared.debugOpen(folderID, row: row, list: l)
+        }
+    }
+
+    /// Scenarios (cra://debug?folderPreviewRest=<id>): the pointer coming to rest on the folder's row.
+    static func debugRest(on folderID: UUID, ui: SidebarUIState) {
+        for l in all.allObjects where l.ui === ui {
+            if let row = l.views[.item(folderID)] { l.debugHover(row, restForCard: true) }
         }
     }
 
