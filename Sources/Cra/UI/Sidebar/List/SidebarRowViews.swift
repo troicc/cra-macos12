@@ -1311,7 +1311,7 @@ class SidebarRowView: NSView {
         layer?.cornerCurve = .continuous
         // The open row's shadow spills past the row (#831): clipped, it showed only in the 2 pt between the row's edge
         // and its fill, cut flat, and the row read as inset. What the row draws inside rounds its own corners.
-        compatClipsToBounds = false
+        clipsToBounds = false
         fillLayer.cornerRadius = fillCorner
         fillLayer.cornerCurve = .continuous
         // Changes show at once, as the view's own layer background did.

@@ -102,26 +102,6 @@ extension CGRect {
     }
 }
 
-extension NSView {
-    /// macOS 12-compatible wrapper around macOS 14+ `NSView.clipsToBounds`.
-    var compatClipsToBounds: Bool {
-        get {
-            if #available(macOS 14.0, *) {
-                return clipsToBounds
-            }
-            return layer?.masksToBounds ?? false
-        }
-        set {
-            if #available(macOS 14.0, *) {
-                clipsToBounds = newValue
-            } else {
-                wantsLayer = true
-                layer?.masksToBounds = newValue
-            }
-        }
-    }
-}
-
 /// macOS 12-compatible SwiftUI-to-NSImage renderer (uses `ImageRenderer` on macOS 13+).
 @MainActor
 func compatRenderSwiftUIImage<V: View>(_ view: V, scale: CGFloat = 2) -> NSImage? {

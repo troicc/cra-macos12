@@ -2,6 +2,7 @@
 
 look.py lights <png> [<centre pt>]   each traffic light a whole disc, on one line (at that height from the top)
 look.py corners <png> [<radius pt>]  nothing square past the window's rounded corners
+look.py dialog <png> [<radius pt>]   a dialog's card: text over its buttons, round corners, no light rim in them
 Prints what it found; exits 1 when something is wrong."""
 import sys
 from PIL import Image
@@ -67,8 +68,24 @@ def corners(path, radius=10.0):
     return ok
 
 
+def dialog(path, radius=16.0):
+    im, (x0, y0, x1, y1) = window(path)
+    px = im.load()
+    base = px[(x0 + x1) // 2, y0 + 12][:3]
+    ok = corners(path, radius)
+    rim = 0
+    for cx, cy, dx, dy in ((x0, y0, 1, 1), (x1 - 1, y0, -1, 1), (x0, y1 - 1, 1, -1), (x1 - 1, y1 - 1, -1, -1)):
+        rim += sum(1 for j in range(40) for i in range(40)
+                   if px[cx + dx * i, cy + dy * j][3] > 200 and sum(abs(px[cx + dx * i, cy + dy * j][k] - base[k]) for k in range(3)) > 150)
+    # Rows with ink, above the buttons (the card's last 75 pt).
+    rows = sum(1 for y in range(y0 + 20, y1 - 150)
+               if any(sum(abs(px[x, y][k] - base[k]) for k in range(3)) > 150 for x in range(x0 + 60, x1 - 60, 2)))
+    print(f"  {(x1 - x0) / 2:.0f}x{(y1 - y0) / 2:.0f} pt, {rows / 2:.0f} pt of icon and text, {rim} light pixels in the corners")
+    return ok and rim == 0 and rows > 60
+
+
 if __name__ == "__main__":
     what, path = sys.argv[1], sys.argv[2]
     extra = float(sys.argv[3]) if len(sys.argv) > 3 else None
-    good = lights(path, extra) if what == "lights" else corners(path, extra or 10.0)
+    good = lights(path, extra) if what == "lights" else dialog(path, extra or 16.0) if what == "dialog" else corners(path, extra or 10.0)
     sys.exit(0 if good else 1)

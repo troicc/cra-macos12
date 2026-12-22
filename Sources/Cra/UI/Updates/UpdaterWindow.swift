@@ -17,9 +17,9 @@ final class UpdaterWindowController: NSWindowController, NSWindowDelegate {
     init(updater: SoftwareUpdater) {
         self.updater = updater
         let host = NSHostingController(rootView: UpdaterWindowView(updater: updater))
-        if #available(macOS 13.0, *) { host.sizingOptions = [.preferredContentSize] }
+        host.sizingOptions = [.preferredContentSize]
         // Content runs under the transparent title bar, as in Arc.
-        if #available(macOS 13.3, *) { host.safeAreaRegions = [] }
+        host.safeAreaRegions = []
         let w = NSWindow(contentViewController: host)
         w.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
         w.titlebarAppearsTransparent = true

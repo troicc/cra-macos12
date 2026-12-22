@@ -83,7 +83,7 @@ struct KeepActiveSitesView: View {
         } label: {
             Text(L10n.tr("Add Site"))
         }
-        .compatMenuButtonStyle()
+        .menuStyle(.button)
         .fixedSize()
         .controlSize(.large)
     }

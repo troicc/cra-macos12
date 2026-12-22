@@ -481,7 +481,7 @@ final class SidebarView: NSView {
         if on, creationHost == nil {
             let v = SpaceCreationView(store: store, ui: ui, actions: actions, palette: palette)
             let clip = FlippedView(frame: creationFrame)
-            clip.compatClipsToBounds = true
+            clip.clipsToBounds = true
             tabs.addSubview(clip)
             clip.addSubview(v)
             creationClip = clip

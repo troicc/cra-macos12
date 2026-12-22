@@ -254,7 +254,7 @@ private final class SpaceManagerCard: NSView, NSTextFieldDelegate {
         background.layer?.cornerRadius = Self.corner
         background.layer?.cornerCurve = .continuous
         background.layer?.masksToBounds = true
-        compatClipsToBounds = false
+        clipsToBounds = false
         layer?.shadowOpacity = 0.15
         layer?.shadowRadius = 12
         layer?.shadowOffset = CGSize(width: 0, height: 1)

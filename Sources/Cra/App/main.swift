@@ -71,6 +71,8 @@ MainActor.assumeIsolated {
     // Order matters: the bridge's NSApplication (CraApplication) must exist before Chromium
     // initializes, and Chromium must be initialized before any browser is made.
     let app = CraBrowserApplication.shared
+    // Another build of Cra than the one that opened this data last: its files are copied first (DataBackup).
+    DataBackup.takeIfNewBuild(isFree: DataBackup.folderIsFree)
     let delegate = AppDelegate()
     app.delegate = delegate
     // And stays Cra's: Chrome's AppController, made on first use, would take it (#2069).

@@ -193,7 +193,7 @@ final class SettingsWindowController: NSWindowController {
         }
             .environment(store).environment(bindings).environment(sync)
         let host = NSHostingController(rootView: root)
-        if #available(macOS 13.0, *) { host.sizingOptions = [] }
+        host.sizingOptions = []
         window.contentViewController = host
         window.setContentSize(SettingsMetrics.windowSize)
         window.centerOnTestScreen()
@@ -395,16 +395,14 @@ extension SettingsRoot {
 struct SettingsTabBar: View {
     let nav: SettingsNavigation
 
-    var body: some View {
-        WithPerceptionTracking {
-            HStack(spacing: 1) {
-                ForEach(SettingsTab.allCases) { tab in WithPerceptionTracking {
-                    SettingsTabButton(tab: tab, selected: nav.tab == tab) { nav.show(tab) }
-                } }
-            }
-            .frame(maxWidth: .infinity)
+    var body: some View { WithPerceptionTracking {
+        HStack(spacing: 1) {
+            ForEach(SettingsTab.allCases) { tab in WithPerceptionTracking {
+                SettingsTabButton(tab: tab, selected: nav.tab == tab) { nav.show(tab) }
+            } }
         }
-    }
+        .frame(maxWidth: .infinity)
+    } }
 }
 
 private struct SettingsTabButton: View {

@@ -244,7 +244,7 @@ final class SpaceHeaderView: NSView, NSTextFieldDelegate {
         dropBand.isHidden = true
         layer?.insertSublayer(dropBand, at: 0)
         // The band reaches past the header's 8 pt insets to the column's edges.
-        compatClipsToBounds = false
+        clipsToBounds = false
         layer?.masksToBounds = false
         registerForDraggedTypes([.craSidebarItem])
         Self.all.add(self)
@@ -2111,7 +2111,7 @@ final class FavoritePeekBadge: NSView {
         layer?.cornerRadius = 6
         layer?.cornerCurve = .continuous
         // Not clipped, so the shadow shows (a layer corner radius turns clipping on, macOS 26).
-        compatClipsToBounds = false
+        clipsToBounds = false
         layer?.shadowColor = NSColor.black.cgColor
         layer?.shadowOpacity = 0.25
         layer?.shadowRadius = 4
@@ -2318,7 +2318,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
 
     /// Scenarios (cra://debug?favoriteAgentFaces=): the tile's mark besides the face, " mark=glow", " mark=rim" or "".
     var agentMarkReadout: String {
-        if agentGlow != nil { return " mark=glow" + (compatClipsToBounds ? " clipped" : "") }
+        if agentGlow != nil { return " mark=glow" + (clipsToBounds ? " clipped" : "") }
         if model?.agent == true, model?.agentMark == .tint, !rim.isHidden { return " mark=rim" }
         return ""
     }
@@ -2379,11 +2379,11 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         guard tileCasts || (!shadowCaster.isHidden && shadowCaster.shadowOpacity > 0) else { return "none" }
         let l = tileCasts ? layer! : shadowCaster
         let down = l.contentsAreFlipped() ? l.shadowOffset.height : -l.shadowOffset.height
-        var clipped = compatClipsToBounds || layer?.masksToBounds == true
+        var clipped = clipsToBounds || layer?.masksToBounds == true
         var v: NSView? = superview
         let reach = bounds.insetBy(dx: -4, dy: -4)
         while let cur = v, cur !== window?.contentView, !clipped {
-            if cur.compatClipsToBounds || cur.layer?.masksToBounds == true, !cur.bounds.contains(cur.convert(reach, from: self)) { clipped = true }
+            if cur.clipsToBounds || cur.layer?.masksToBounds == true, !cur.bounds.contains(cur.convert(reach, from: self)) { clipped = true }
             v = cur.superview
         }
         let centre = CGPoint(x: bounds.midX, y: bounds.midY)
@@ -2397,8 +2397,8 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         guard let b = peekBadge else { return nil }
         let f = b.frame
         // Anything clipping the tile or the badge cuts the badge (or its shadow) at the tile's edge.
-        let clipped = compatClipsToBounds || layer?.masksToBounds == true || (layer?.mask != nil && badgeRoom.isHidden)
-            || b.compatClipsToBounds || b.layer?.masksToBounds == true
+        let clipped = clipsToBounds || layer?.masksToBounds == true || (layer?.mask != nil && badgeRoom.isHidden)
+            || b.clipsToBounds || b.layer?.masksToBounds == true
         return String(format: "frame=%.0f,%.0f,%.0fx%.0f inset=%.0f icon=%d clipped=%d", f.minX, f.minY, f.width, f.height,
                       f.maxX - bounds.maxX, b.hasIcon ? 1 : 0, clipped ? 1 : 0)
             + (b.showsPlaceholder ? " placeholder=1" : "") + (FavoritePeekBadge.debugSlow > 1 ? " " + b.motionReadout : "")
@@ -2709,7 +2709,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         // their clipping. While a Peek badge is on (or leaving), the badge puts this back when it goes.
         // The glow falls past the tile's edges too (Discussion #1227).
         let glows = m.agent && m.agentMark == .glow
-        if peekBadge != nil || clipsWithoutBadge != nil { clipsWithoutBadge = shadow == nil && !glows } else { compatClipsToBounds = shadow == nil && !glows }
+        if peekBadge != nil || clipsWithoutBadge != nil { clipsWithoutBadge = shadow == nil && !glows } else { clipsToBounds = shadow == nil && !glows }
         syncAgentGlow(glows)
         var faviconColors = colors
         faviconColors.isDark = dark
@@ -2989,7 +2989,7 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
             badgeRoom.isHidden = true
             b.leave { [weak self] in
                 guard let self, self.peekBadge == nil, let clips = self.clipsWithoutBadge else { return }
-                self.compatClipsToBounds = clips
+                self.clipsToBounds = clips
                 self.clipsWithoutBadge = nil
             }
             return
@@ -2997,8 +2997,8 @@ final class FavoriteTileView: NSView, ArcTooltipTarget, NSDraggingSource {
         let b = peekBadge ?? {
             let b = FavoritePeekBadge()
             peekBadge = b
-            if clipsWithoutBadge == nil { clipsWithoutBadge = compatClipsToBounds }
-            compatClipsToBounds = false
+            if clipsWithoutBadge == nil { clipsWithoutBadge = clipsToBounds }
+            clipsToBounds = false
             addSubview(b)
             b.frame = FavoritePeekBadge.frame(inTile: bounds)
             badgeRoom.frame = b.frame.insetBy(dx: -8, dy: -8)

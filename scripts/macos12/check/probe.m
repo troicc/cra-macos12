@@ -167,10 +167,22 @@ static void tick(void) {
             if (r.location != NSNotFound) { gRead += r.location + 1; for (NSString *l in [[n substringToIndex:r.location] componentsSeparatedByString:@"\n"]) if (l.length) { @try { run(l); } @catch (id x) { say([NSString stringWithFormat:@"threw %@", x]); } } } }
     }
 }
+// A test copy must never take the user's keyboard or come forward. Cra's command bar, find bar and Little Window are
+// non-activating panels: made key, they get what the user is typing in another app, without Cra coming to the front.
+static void neverKey(void) {
+    Class w = NSWindow.class;
+    class_replaceMethod(w, @selector(makeKeyWindow), imp_implementationWithBlock(^(NSWindow *_) {}), "v@:");
+    class_replaceMethod(w, @selector(makeKeyAndOrderFront:), imp_implementationWithBlock(^(NSWindow *me, id s) { [me orderFront:s]; }), "v@:@");
+    class_replaceMethod(w, @selector(orderFrontRegardless), imp_implementationWithBlock(^(NSWindow *me) { [me orderFront:nil]; }), "v@:");
+    class_replaceMethod(w, @selector(canBecomeKeyWindow), imp_implementationWithBlock(^BOOL(NSWindow *_) { return NO; }), "B@:");
+    for (NSString *n in @[@"Cra.CraWindow", @"Cra.LittleWindow", @"NSPanel"]) { Class c = NSClassFromString(n); if (c) class_replaceMethod(c, @selector(canBecomeKeyWindow), imp_implementationWithBlock(^BOOL(NSWindow *_) { return NO; }), "B@:"); }
+    class_replaceMethod(NSApplication.class, @selector(activateIgnoringOtherApps:), imp_implementationWithBlock(^(NSApplication *_, BOOL f) {}), "v@:B");
+    class_replaceMethod(NSRunningApplication.class, @selector(activateWithOptions:), imp_implementationWithBlock(^BOOL(NSRunningApplication *_, NSUInteger o) { return NO; }), "B@:Q");
+}
 __attribute__((constructor)) static void start(void) {
     const char *c = getenv("CRA_PROBE_CMD"), *o = getenv("CRA_PROBE_OUT");
     if (!c || !o || ![NSProcessInfo.processInfo.arguments.firstObject hasSuffix:@"/MacOS/Cra"]) return;
-    gCmd = @(c); gOut = @(o); unsetenv("DYLD_INSERT_LIBRARIES");
+    gCmd = @(c); gOut = @(o); unsetenv("DYLD_INSERT_LIBRARIES"); neverKey();
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { gMenu = n.object; }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *n) { if (gMenu == n.object) gMenu = nil; }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{

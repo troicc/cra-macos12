@@ -31,7 +31,7 @@ extension MainWindowController {
         // A fixed size: NSPopover placed itself for the hosting view's first, larger size and then
         // shrank toward its bottom-left corner, which left it 52 pt low with the arrow off-centre.
         let host = NSHostingController(rootView: picker)
-        if #available(macOS 13.0, *) { host.sizingOptions = [] }
+        host.sizingOptions = []
         host.preferredContentSize = NSSize(width: 272, height: 272)
         popover.contentViewController = host
         popover.contentSize = NSSize(width: 272, height: 272)

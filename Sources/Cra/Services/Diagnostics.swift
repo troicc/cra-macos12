@@ -138,7 +138,7 @@ enum Diagnostics {
         panel.nameFieldStringValue = fileName
         panel.allowedContentTypes = [.zip]
         panel.directoryURL = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         return panel.runModal() == .OK ? panel.url : nil
     }
 

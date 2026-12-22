@@ -14,7 +14,7 @@ RUN="${CRA_CHECK_DIR:-$ROOT/build/macos12-check}"; rm -rf "$RUN"; mkdir -p "$RUN
 clang -fobjc-arc -dynamiclib -arch arm64 -mmacosx-version-min=12.0 -framework Cocoa -framework QuartzCore \
   -Wno-deprecated-declarations -o "$RUN/probe.dylib" "$ROOT/scripts/macos12/check/probe.m" || exit 2
 : > "$RUN/cmd"; : > "$RUN/probe.cmd"
-echo '{"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "disabledDefaultDeveloperHosts": ["127.0.0.1"]}' > "$RUN/data/settings.json"
+echo '{"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "warnBeforeQuitting": true, "disabledDefaultDeveloperHosts": ["127.0.0.1"]}' > "$RUN/data/settings.json"
 python3 -I -u -m http.server 0 --bind 127.0.0.1 --directory "$ROOT/Tests/Fixtures/Pages" > "$RUN/server.log" 2>&1 & SERVER=$!
 env CRA_DATA_DIR="$RUN/data" CRA_COMMAND_FILE="$RUN/cmd" CRA_TEST_BACKGROUND=1 CRA_ARC_DIR="$ROOT/Tests/Fixtures/Arc" \
   CFFIXED_USER_HOME="$RUN/home" CRA_PROBE_CMD="$RUN/probe.cmd" CRA_PROBE_OUT="$RUN/out" DYLD_INSERT_LIBRARIES="$RUN/probe.dylib" \
@@ -47,15 +47,26 @@ sleep 1; probe "menu"; menu="$(until_line 3 "^menu [^n]" "$LOG")"
 [ -n "$menu" ] && pass "a right click in a page opens its menu ($(grep -cE '^menu ' "$LOG") rows)" || fail "a right click in a page opens its menu"
 probe "menuclose"
 
+# A pointer in the page is on nothing in the sidebar: AppKit 12's visible rects, and hover areas with them, must stay cut.
+probe "hover 700 500 main"; sleep .4; probe "unhover 700 500 main"; sleep .2
+stray="$(grep -E '^entered Cra\.(Sidebar|Tab|New|Favorite|Library|Space[A-Z])' "$LOG" | sed -E 's/^entered (Cra\.[A-Za-z]+).*/\1/' | sort -u | tr '\n' ' ')"
+[ -z "$stray" ] && pass "hovering the page lights nothing in the sidebar" || fail "hovering the page lights $stray"
+
 # The Library button: the frames its glyph drew while the pointer was on it, at this screen's rate.
 probe "film library main 0 820 60 60 12 40"; probe "hover 24 856 main"; sleep 1.4; probe "unhover 24 856 main"
-glyph="$(app "cra://debug?libraryGlyph=check"; until_line 3 "library glyph check" "$RUN"/data/cra*.log)"
-[ -n "$glyph" ] && pass "the Library button moves (${glyph##*check: })" || fail "the Library button moves"
+app "cra://debug?libraryHover=1"; glyph="$(until_line 4 "library glyph: hover=on" "$RUN"/data/cra*.log)"
+frames="$(sed -E 's/.*frames=([0-9]+).*/\1/' <<< "$glyph")"
+[ "${frames:-0}" -ge 40 ] && pass "the Library button turns, over $frames frames" || fail "the Library button turns (${glyph:-no answer})"
+app "cra://debug?libraryHover=0"
 
 app "cra://open?url=http://127.0.0.1:$PORT/page.html&little=1"; sleep 2.5
 picture little LittleWindow
 python3 -I "$ROOT/scripts/macos12/check/look.py" lights "$RUN/out/little.png" 23 && pass "the Little Window's traffic lights" || fail "the Little Window's traffic lights"
 python3 -I "$ROOT/scripts/macos12/check/look.py" corners "$RUN/out/little.png" > "$RUN/corners-little.txt" && pass "round Little Window corners" || { fail "round Little Window corners"; cat "$RUN/corners-little.txt"; }
+# Last, since it is modal: a dialog's icon, title and message, and its card's own corners with nothing white in them.
+app "cra://action/quit"; sleep 1.2
+picture dialog DialogPanel
+python3 -I "$ROOT/scripts/macos12/check/look.py" dialog "$RUN/out/dialog.png" 16 && pass "a dialog shows its text, with clean corners" || fail "a dialog shows its text, with clean corners"
 grep -h " fault: " "$RUN"/data/cra*.log && fail "no faults in cra.log" || pass "no faults in cra.log"
 kill -0 "$PID" 2>/dev/null && pass "still running" || fail "still running"
 exit "$FAILED"

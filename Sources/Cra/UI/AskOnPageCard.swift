@@ -95,7 +95,7 @@ final class AskOnPageController {
 
     func ask(_ raw: String) {
         guard state.enabled, state.canAsk else { return }
-        let code = Locale.preferredLanguages.first.flatMap { Locale(identifier: $0).languageCode } ?? "en"
+        let code = Locale.preferredLanguages.first.flatMap { Locale(identifier: $0).language.languageCode?.identifier } ?? "en"
         let language = Locale(identifier: "en_US").localizedString(forLanguageCode: code) ?? "English"
         guard service.ask(raw.trimmingCharacters(in: .whitespacesAndNewlines), language: language) else { return }
         overlay.findQuery = ""
@@ -310,7 +310,7 @@ struct AskOnPageView: View {
         }
         .animation(reduceMotion ? nil : .easeInOut, value: state.inConversation)
         .transaction { if reduceMotion { $0.disablesAnimations = true } }
-        .onChange(of: state.service.phase) { _ in controller?.restoreFailedQuestion() }
+        .onChange(of: state.service.phase) { controller?.restoreFailedQuestion() }
         .onExitCommand { controller?.onClose() }
     } }
 
@@ -484,7 +484,7 @@ private struct AskOnPageMessageView: View {
                     .opacity(reduceMotion ? 1 : (pulse ? 0.4 : 1))
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: pulse)
                     .onAppear { pulse = !reduceMotion }
-                    .onChange(of: reduceMotion) { newValue in pulse = !newValue }
+                    .onChange(of: reduceMotion) { pulse = !reduceMotion }
             }
             if state.service.current?.id == message.id, let failure = state.service.failureText {
                 Text(failure).font(.body).foregroundStyle(.secondary).textSelection(.enabled)

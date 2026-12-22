@@ -49,7 +49,7 @@ final class BoostEditorController {
         p.isOpaque = false
         p.becomesKeyOnlyIfNeeded = true
         let host = FirstClickHostingView(rootView: BoostEditorView(model: m))
-        if #available(macOS 13.0, *) { host.sizingOptions = [] }
+        host.sizingOptions = []
         p.contentView = host
         let f = window.frame
         var x = f.maxX - 10 - 183
@@ -599,7 +599,7 @@ private struct BoostEditorView: View {
         .frame(width: 224)
         .environment(\.colorScheme, .light)
         .preferredColorScheme(.light)
-        .compatPresentationBackgroundRegularMaterial()
+        .presentationBackground(.regularMaterial)
     }
 
     private func slider(_ title: String, _ key: WritableKeyPath<Boost, Double>) -> some View {

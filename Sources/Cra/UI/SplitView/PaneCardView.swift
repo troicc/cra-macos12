@@ -426,7 +426,7 @@ final class PaneCardView: NSView {
     private var shadowIsClipped: Bool {
         var view = shadowView.superview
         while let v = view, v !== window?.contentView {
-            if v.compatClipsToBounds || v.layer?.masksToBounds == true,
+            if v.clipsToBounds || v.layer?.masksToBounds == true,
                !v.bounds.contains(v.convert(shadowView.bounds, from: shadowView)) { return true }
             view = v.superview
         }

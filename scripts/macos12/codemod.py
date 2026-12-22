@@ -11,7 +11,6 @@ SUBS=[
  (re.compile(r'\bTask\.sleep\(for: \.seconds\('),'Task.compatSleep(seconds: ('),
  (re.compile(r'\bTask\.sleep\(for: \.milliseconds\('),'Task.compatSleep(milliseconds: ('),
  (re.compile(r'\.scrollIndicators\(\.(automatic|visible|hidden|never)\)'),r'.compatScrollIndicators(.\1)'),
- (re.compile(r'(?<![\w])clipsToBounds\b(?!:)'),'compatClipsToBounds'),
  (re.compile(r'\bdisplayLink\(target:'),'compatDisplayLink(target:'),
  (re.compile(r'\bCADisplayLink\b'),'CompatDisplayLink'),
  (re.compile(r'\.onGeometryChange\(for:'),'.compatOnGeometryChange(for:'),

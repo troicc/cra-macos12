@@ -1,7 +1,9 @@
 #import "CraMonterey.h"
 #import <CoreServices/CoreServices.h>
+#import <mach-o/dyld.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import <os/lock.h>
 
 static char kIgnoresSafeArea;
 
@@ -30,6 +32,49 @@ static void CraSetSize(NSView *self, SEL _cmd, NSSize s) {
     gSetSize(self, _cmd, s);
 }
 
+/// Since macOS 14 a view lets what it holds reach past its bounds unless it says clipsToBounds. On 12 and 13 every view
+/// clips, which cut a card's shadow off at the square of the view around it (dark wedges at the four rounded corners), and
+/// took the edges off badges, glows and whatever grows under the pointer. For Cra's own views, plain containers and
+/// SwiftUI's hosts the layer no longer masks. AppKit's controls and Chromium's views keep their default, and a view that
+/// sets clipsToBounds or masksToBounds itself is as it says.
+///
+/// Only the picture changes. AppKit 12 keeps a flag of its own for clipsToBounds and cuts visibleRect with it: with the
+/// flag off a 30 pt button's visible rect is the whole window, and so is its hover area (.inVisibleRect). So the flag
+/// stays on, and what the view says is kept beside it.
+static char kClips;
+static BOOL (*gClips)(NSView *, SEL);
+static void (*gSetClips)(NSView *, SEL, BOOL);
+static BOOL CraHasNewDefault(Class cls) {
+    static CFMutableDictionaryRef known;
+    static os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    os_unfair_lock_lock(&lock);
+    if (!known) known = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    const void *hit = NULL;
+    if (!CFDictionaryGetValueIfPresent(known, (__bridge const void *)cls, &hit)) {
+        BOOL own = cls == NSView.class;
+        for (Class c = cls; !own && c && c != NSView.class; c = class_getSuperclass(c)) {
+            if (strstr(class_getName(c), "NSHostingView")) { own = YES; break; }
+            // A class made at run time (a Swift generic, KVO's) has no image: its superclass says.
+            const char *image = class_getImageName(c);
+            if (image) { own = strcmp(image, _dyld_get_image_name(0)) == 0; break; }
+        }
+        hit = (const void *)(uintptr_t)(own ? 1 : 0);
+        CFDictionarySetValue(known, (__bridge const void *)cls, hit);
+    }
+    os_unfair_lock_unlock(&lock);
+    return hit != NULL;
+}
+/// Asked as a view gets its layer (-_updateLayerMasksToBoundsFromView), which takes the answer as its mask.
+static BOOL CraClips(NSView *self, SEL _cmd) {
+    if (!CraHasNewDefault(object_getClass(self))) return gClips(self, _cmd);
+    return [objc_getAssociatedObject(self, &kClips) boolValue];
+}
+static void CraSetClips(NSView *self, SEL _cmd, BOOL clips) {
+    if (!CraHasNewDefault(object_getClass(self))) return gSetClips(self, _cmd, clips);
+    objc_setAssociatedObject(self, &kClips, @(clips), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    self.layer.masksToBounds = clips;
+}
+
 static IMP Replace(Class cls, SEL sel, IMP with) {
     Method m = class_getInstanceMethod(cls, sel);
     return m ? method_setImplementation(m, with) : NULL;
@@ -43,6 +88,11 @@ static IMP Replace(Class cls, SEL sel, IMP with) {
     dispatch_once(&once, ^{
         SEL opaque = NSSelectorFromString(@"_opaqueRectForWindowMoveWhenInTitlebar");
         if (class_getInstanceMethod(NSView.class, opaque)) gOpaqueRect = (void *)Replace(NSView.class, opaque, (IMP)CraOpaqueRect);
+        SEL clips = NSSelectorFromString(@"clipsToBounds"), setClips = NSSelectorFromString(@"setClipsToBounds:");
+        if ([NSView instancesRespondToSelector:clips] && [NSView instancesRespondToSelector:setClips]) {
+            gClips = (void *)Replace(NSView.class, clips, (IMP)CraClips);
+            gSetClips = (void *)Replace(NSView.class, setClips, (IMP)CraSetClips);
+        }
         gSetOrigin = (void *)Replace(NSView.class, @selector(setFrameOrigin:), (IMP)CraSetOrigin);
         gSetSize = (void *)Replace(NSView.class, @selector(setFrameSize:), (IMP)CraSetSize);
     });

@@ -37,6 +37,19 @@ extension URL {
     }
 }
 
+/// Locale's language by its parts, as macOS 13 has it: only what Cra reads.
+struct LocaleLanguage {
+    struct Code { let identifier: String }
+    let languageCode: Code?
+}
+
+extension Locale {
+    var language: LocaleLanguage {
+        let code: String? = self.languageCode
+        return LocaleLanguage(languageCode: code.map(LocaleLanguage.Code.init))
+    }
+}
+
 extension URLComponents {
     init?(string: String, encodingInvalidCharacters: Bool) {
         if !encodingInvalidCharacters, CFURLCreateWithString(nil, string as CFString, nil) == nil { return nil }

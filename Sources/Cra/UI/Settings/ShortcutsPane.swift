@@ -32,7 +32,7 @@ struct ShortcutsPane: View {
         .padding(.bottom, SettingsMetrics.paneBottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear(perform: openRequested)
-        .onChange(of: nav.shortcut) { _ in openRequested() }
+        .onChange(of: nav.shortcut) { _, _ in openRequested() }
     } }
 
     /// Use Both's "Edit the shortcut" opens the pane on its action.
@@ -198,7 +198,7 @@ struct ShortcutsPane: View {
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.primary.opacity(0.14)))
                 }
-                .compatMenuButtonStyle().buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

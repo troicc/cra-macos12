@@ -152,20 +152,7 @@ final class PageSplitDrop: PageDropTarget {
             insert = .init(index: s.index + (s.after ? 1 : 0), orientation: splitOrientation)
             stackWith = s
         }
-        if case .tab(let id) = payload, panes.contains(id) || store.item(id)?.isTab != true { return nil }
-        let splitID = store.splitContaining(anchor)?.id
-        let before = splitID.flatMap { store.item($0) }
-            .map { SplitPaneLayout.normalizedFactors(ids: $0.children, stored: $0.split?.widthFactors ?? [:]) } ?? [:]
-        // A full split takes no page, so a replaced pane makes room first; afterwards it would be too late
-        // (the dropped tab was lost, and the pane that came from it opened instead).
-        var remaining = panes
-        var madeRoom = false
-        if let r = replaced, splitID != nil, panes.count >= store.splitPaneLimit {
-            store.separateFromSplit(r)
-            remaining.removeAll { $0 == r }
-            madeRoom = true
-        }
-        let index = min(max(0, insert.index), remaining.count)
+        let index = min(max(0, insert.index), panes.count)
         let pane: UUID
         switch payload {
         case .tab(let id):
@@ -179,7 +166,7 @@ final class PageSplitDrop: PageDropTarget {
                 guard let s = store.splitContaining(anchor), let p = store.paneID(for: id, in: s), !before.contains(p) else { return nil }
                 pane = p
             } else {
-                var order = remaining
+                var order = panes
                 order.insert(id, at: index)
                 guard let s = store.createSplit(with: order, at: anchor), let p = store.paneID(for: id, in: s) else { return nil }
                 pane = p
@@ -193,15 +180,9 @@ final class PageSplitDrop: PageDropTarget {
         let others = (store.item(split.id)?.children ?? []).filter { $0 != pane }
         var factors = SplitPaneLayout.normalizedFactors(ids: others, stored: split.split?.widthFactors ?? [:])
         if let replaced {
-            if madeRoom {
-                // The others keep the shares they had with the replaced pane still there.
-                factors = Dictionary(uniqueKeysWithValues: others.map { ($0, before[$0] ?? 0) })
-                factors[pane] = before[replaced]
-            } else {
-                store.separateFromSplit(replaced)
-                factors[pane] = factors.removeValue(forKey: replaced)
-            }
+            store.separateFromSplit(replaced)
             // The page takes the replaced pane's share.
+            factors[pane] = factors.removeValue(forKey: replaced)
             store.setSplitWidthFactors(split.id, factors.mapValues(Double.init))
         } else {
             if split.split?.orientation != insert.orientation { store.flipSplitOrientation(split.id) }

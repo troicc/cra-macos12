@@ -854,7 +854,7 @@ final class ImportWindowController: NSWindowController, NSWindowDelegate {
         closeWindow = { [weak window] in window?.close() }
         window.delegate = self
         let host = NSHostingView(rootView: ImportFlowView(model: model))
-        if #available(macOS 13.0, *) { host.sizingOptions = [] }
+        host.sizingOptions = []
         window.contentView = host
         // A titled window adds the title bar to the content rect; Dia's is 544 pt overall.
         window.setFrame(NSRect(origin: .zero, size: Self.size), display: false)

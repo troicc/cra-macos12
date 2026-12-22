@@ -70,7 +70,7 @@ struct AirTrafficControlView: View {
                         .frame(maxWidth: 300)
                 }
             }
-            .onChange(of: store.settings.linkRoutes.last?.id) { id in
+            .onChange(of: store.settings.linkRoutes.last?.id) { _, id in
                 guard let id, focusedRoute == id else { return }
                 withAnimation { proxy.scrollTo(id, anchor: .bottom) }
             }

@@ -1,6 +1,6 @@
 name: Port check (compile errors only)
-# Every compile error of the macOS 12 port at once, for the merge of a new upstream: the package, the bridge and the
-# app side by side. No app is made.
+# Every compile error of the macOS 12 port at once, for the merge of a new upstream. No app is made, so any Mac will do:
+# Intel ones too, which are free when GitHub's arm64 Macs are all taken (a job not picked up in 15 minutes is dropped).
 on:
   workflow_dispatch:
   push:
@@ -10,8 +10,6 @@ concurrency:
   cancel-in-progress: true
 env:
   CRA_ENGINE: cef
-  CRA_ALLOW_STOCK_CEF: "1"
-  CEF_VERSION: "150.0.19+gcf60f42+chromium-150.0.7871.252"
   CEF_URL: "https://cdn-fastly.obsproject.com/downloads/cef_binary_7871_macos_arm64.tar.xz"
   CEF_SHA256: "0343233fc462384c2f1f58a4222028bc6171f05948a822241f89df2faa7cee8d"
   MACOSX_DEPLOYMENT_TARGET: "12.6"
@@ -21,61 +19,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: core
-            command: swift build --package-path Packages/CraCore --build-tests -Xswiftc -suppress-warnings -Xswiftc -continue-building-after-errors
-          - part: bridge
-            command: swift build --target CraEngine
-          - part: app
-            command: swift build --product Cra -Xswiftc -suppress-warnings -Xswiftc -continue-building-after-errors
-    name: ${{ matrix.part }}
-    runs-on: macos-15
-    timeout-minutes: 30
+          - { part: app, os: macos-15-intel }
+          - { part: app, os: macos-15 }
+          - { part: core, os: macos-15-intel }
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Restore CEF 150 cache
-        id: cef-cache
-        if: matrix.part != 'core'
-        uses: actions/cache/restore@v4
-        with:
-          path: vendor/cef
-          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6
-      - name: Fetch OBS's CEF 150 (with codecs)
-        if: matrix.part != 'core' && steps.cef-cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          rm -rf vendor/cef && mkdir -p vendor/cef
-          curl -fsSL "$CEF_URL" -o cef.tar.xz
-          echo "$CEF_SHA256  cef.tar.xz" | shasum -a 256 -c -
-          tar -xJf cef.tar.xz -C vendor/cef   # OBS's archive has no top-level folder
-          rm cef.tar.xz
-          grep -q "\"$CEF_VERSION\"" vendor/cef/include/cef_version.h
-          echo "$CEF_URL" > vendor/cef/.cra-source   # fetch-cef.sh then keeps it and only builds the wrapper
-
-      - name: Build CEF 150 wrapper
-        if: matrix.part != 'core' && steps.cef-cache.outputs.cache-hit != 'true'
-        run: scripts/fetch-cef.sh
-
-      - name: Save CEF 150 cache
-        if: matrix.part != 'core' && steps.cef-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: vendor/cef
-          key: cef-obs-7871-${{ env.CEF_SHA256 }}-macosarm64-12.6
-
       - name: Restore SwiftPM build cache
         uses: actions/cache/restore@v4
         with:
           path: |
             .build
             Packages/CraCore/.build
-          key: check-${{ matrix.part }}-${{ github.run_id }}
-          restore-keys: check-${{ matrix.part }}-
-      - if: matrix.part != 'core'
-        run: scripts/fetch-sparkle.sh
+          key: check-${{ matrix.part }}-${{ matrix.os }}-${{ github.run_id }}
+          restore-keys: check-${{ matrix.part }}-${{ matrix.os }}-
+      # Headers are all the compiler wants of CEF.
+      - name: CEF's headers and Sparkle
+        if: matrix.part == 'app'
+        run: |
+          set -euo pipefail
+          curl -fsSL "$CEF_URL" -o cef.tar.xz && echo "$CEF_SHA256  cef.tar.xz" | shasum -a 256 -c -
+          mkdir -p vendor/cef && tar -xJf cef.tar.xz -C vendor/cef include && rm cef.tar.xz
+          scripts/fetch-sparkle.sh
       - name: Compile
         run: |
           set +e
-          ${{ matrix.command }} > log.txt 2>&1
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16.4*.app /Applications/Xcode_16*.app 2>/dev/null | head -1)"; swift --version 2>&1 | head -1
+          args=(-Xswiftc -suppress-warnings -Xswiftc -continue-building-after-errors)
+          if [ "${{ matrix.part }}" = core ]; then swift build --package-path Packages/CraCore --build-tests "${args[@]}" > log.txt 2>&1
+          else swift build --target Cra "${args[@]}" > log.txt 2>&1; fi
           status=$?
           grep -E "error:|warning: (method definition|incomplete implementation)" log.txt | sort -u > ${{ matrix.part }}-errors.txt
           wc -l ${{ matrix.part }}-errors.txt; cut -c1-240 ${{ matrix.part }}-errors.txt | head -300; tail -3 log.txt
@@ -86,10 +60,10 @@ jobs:
           path: |
             .build
             Packages/CraCore/.build
-          key: check-${{ matrix.part }}-${{ github.run_id }}
+          key: check-${{ matrix.part }}-${{ matrix.os }}-${{ github.run_id }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: errors-${{ matrix.part }}
+          name: errors-${{ matrix.part }}-${{ matrix.os }}
           path: "*-errors.txt"
           retention-days: 3

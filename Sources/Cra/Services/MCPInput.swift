@@ -74,7 +74,7 @@ final class MCPInput {
 
     func run(name: String, arguments: [String: Any]) async -> [String: Any] {
         let deadline = Task { @MainActor in
-            do { try await Task.compatSleep(seconds: MCPInputPlan.durationBudget(text: arguments["text"] as? String ?? "")); expired = true } catch {}
+            do { try await Task.compatSleep(seconds: (MCPInputPlan.durationBudget(text: arguments["text"] as? String ?? ""))); expired = true } catch {}
         }
         defer { deadline.cancel() }
         humanize = arguments["humanize"] as? Bool == true

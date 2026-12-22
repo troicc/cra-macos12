@@ -25,7 +25,8 @@ struct DialogSurface: ViewModifier {
         content
             // No rounder than the sheet it covers: macOS 15's 10 pt sheet showed white in a 16 pt card's corners (#753).
             .background(Color(palette.card), in: RoundedRectangle(
-                cornerRadius: DialogCorner.radius(cornerRadius, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion),
+                cornerRadius: DialogPanel.clearsSheetBacking ? cornerRadius
+                    : DialogCorner.radius(cornerRadius, macOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion),
                 style: .continuous))
             .environment(\.colorScheme, palette.isDark ? .dark : .light)
     } }
@@ -213,6 +214,16 @@ struct DialogListBox: View {
     } }
 }
 
+/// Says how tall its content came out. macOS 13 asks the representable (sizeThatFits); macOS 12 asks the view itself, and
+/// a plain scroll view has no answer: every dialog's icon, title and message got no height there, and only its buttons
+/// showed.
+private final class DialogScrollView: NSScrollView {
+    var fitted = NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric) {
+        didSet { if fitted != oldValue { invalidateIntrinsicContentSize() } }
+    }
+    override var intrinsicContentSize: NSSize { fitted }
+}
+
 struct DialogScrollContent<Content: View>: NSViewRepresentable {
     let width: CGFloat
     let maximumHeight: CGFloat
@@ -225,13 +236,18 @@ struct DialogScrollContent<Content: View>: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSScrollView()
+        let scroll = DialogScrollView()
+        for axis in [NSLayoutConstraint.Orientation.horizontal, .vertical] {
+            scroll.setContentHuggingPriority(.required, for: axis)
+            scroll.setContentCompressionResistancePriority(.required, for: axis)
+        }
         scroll.drawsBackground = false
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.borderType = .noBorder
         scroll.horizontalScrollElasticity = .none
         scroll.documentView = NSHostingView(rootView: AnyView(content().frame(width: width, alignment: .leading)))
+        resize(scroll)
         return scroll
     }
 
@@ -253,7 +269,9 @@ struct DialogScrollContent<Content: View>: NSViewRepresentable {
         host.setFrameSize(NSSize(width: width, height: height))
         scroll.hasVerticalScroller = height > maximumHeight
         scroll.contentView.scroll(to: NSPoint(x: 0, y: host.isFlipped ? 0 : max(0, height - maximumHeight)))
-        return CGSize(width: width, height: min(height, maximumHeight))
+        let size = CGSize(width: width, height: min(height, maximumHeight))
+        (scroll as? DialogScrollView)?.fitted = size
+        return size
     }
 }
 
@@ -301,10 +319,31 @@ final class DialogPanel: NSPanel, SidebarAskedSheet {
         return parent
     }
 
+    /// Whether the light material macOS lays behind a sheet's content is taken out. It is rounded at 10 pt, so it showed
+    /// white in the corners of Cra's rounder cards; without it the card's own corners are the sheet's, at Arc's 16–24 pt.
+    /// On macOS 14 and 15 upstream rounds the card down to the sheet instead (DialogCorner, #753).
+    static let clearsSheetBacking: Bool = { if #available(macOS 14.0, *) { return false } else { return true } }()
+
+    private func clearSheetBacking() {
+        guard Self.clearsSheetBacking, let frameView = contentView?.superview else { return }
+        var cleared = false
+        for view in frameView.subviews where view is NSVisualEffectView && !view.isHidden && view.frame == frameView.bounds {
+            view.isHidden = true
+            cleared = true
+        }
+        if cleared { invalidateShadow() }
+    }
+
+    override func layoutIfNeeded() {
+        super.layoutIfNeeded()
+        clearSheetBacking()
+    }
+
     func show() {
         if let owner {
             // The floating sidebar reads at willBeginSheet which sheet is coming (#1841).
             SheetBeginning.hanging(self) { owner.beginSheet(self) { [weak self] _ in self?.finishClose() } }
+            clearSheetBacking()
         } else {
             makeKeyAndOrderFront(nil)
         }

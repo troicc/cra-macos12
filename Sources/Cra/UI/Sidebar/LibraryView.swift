@@ -668,7 +668,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         table.intercellSpacing = .zero
         // An easel's tile grows past its row under the pointer (EaselTileHover); the list's own
         // edge still clips what scrolls out.
-        table.compatClipsToBounds = false
+        table.clipsToBounds = false
         table.selectionHighlightStyle = .none
         table.style = .plain
         table.usesAutomaticRowHeights = false
@@ -1053,7 +1053,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
         if filtering, hasFilter {
             let host = filterHost ?? NSHostingView(rootView: filterPanel())
             // The window's title bar is no inset here: the panel takes the search row's place.
-            if #available(macOS 13.3, *) { host.safeAreaRegions = [] }
+            host.safeAreaRegions = []
             host.rootView = filterPanel()
             if filterHost == nil { addSubview(host); filterHost = host }
         } else {
@@ -1078,7 +1078,7 @@ private final class LibraryListView: NSView, NSTextFieldDelegate, NSTableViewDat
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
-        rowView.compatClipsToBounds = false
+        rowView.clipsToBounds = false
         // A reused row keeps the shade it had where it was: it takes the pointer's word where it is now (#1546).
         PointerHover.sweep(rowView)
     }
