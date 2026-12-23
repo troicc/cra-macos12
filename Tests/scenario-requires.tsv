@@ -58,6 +58,11 @@ secure-input-behind	engine chromium	whether a password field holds the keyboard 
 secure-input-field-blur	engine chromium	whether a password field holds the keyboard is told by the engine only
 copy-image-no-toast	engine chromium	Copy Image would go to this Mac's real clipboard: only the engine can be given a test one (cra-test-pasteboard.patch)
 incognito-space-profile	engine chromium	CEF has one incognito, Default's; the engine gives each profile its own
+password-dead-keys	engine chromium	Chromium keeps dead keys from a password field; cra-password-dead-keys.patch lets a plain keyboard layout in
+page-picture-copy	engine chromium	the picture on screen is copied by the engine only (pictureSize); on CEF Cra takes a screenshot
+translate-selection	engine chromium	Translate in the menu on selected text is the engine's row, and Apple's translation starts with macOS 15
+remote-debugging-asks	engine chromium	a developer's tool gets in, and is asked about, through cra-remote-debugging.patch
+sw-postmessage-bfcache	engine chromium	a worker's answer to a page in the back/forward cache ends Chromium 150 itself; cra-service-worker-bfcache-evict.patch puts it right
 # Links, history and web apps
 agent-page-app-links	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
 app-link-always-allow	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
@@ -81,12 +86,22 @@ web-app-notification-icon	engine chromium	web apps are Chrome's own, and CEF giv
 web-app-pip-focuses-window	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
 web-app-window	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
 web-apps	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-focus-after-quit	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-focus-started-alone	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-launch-app-closes	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-menu-bar-mode	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-notification-launcher-no-app	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-outlives-quit	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-quit-download	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-quit-leave-site	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
+web-app-relaunch	engine chromium	web apps are Chrome's own, and CEF gives no way into its web app code
 # Sleep, spare pages and duplicates
 freezing-live-connection	engine chromium	whether a page is frozen, and what keeps it from it, comes from Cra.getFreezingState
 keep-active-sites	engine chromium	whether a page is frozen, and what keeps it from it, comes from Cra.getFreezingState
 perf-runaway-sleeps	engine chromium	which process a page runs in comes from Cra.getProcessInfo
 spare-pages	engine chromium	spare pages are the engine's (Cra.setSpare)
 duplicate-session-storage	engine chromium	a duplicate takes the page's session storage along only when the engine makes it
+peek-tab-session	engine chromium	a Peek takes the tab's session storage along only when the engine makes it (copy-session-storage.patch)
 # Blocking, dark websites, Boosts and fingerprinting
 block-list-counts	engine chromium	lists' network rules run in Cra's own extension, which cra-hidden-filter-helper.patch hides; on CEF Cra blocks by domain
 blocked-request-fails	engine chromium	lists' network rules run in Cra's own extension, which cra-hidden-filter-helper.patch hides; on CEF Cra blocks by domain
@@ -100,6 +115,7 @@ dark-websites-chrome-flag	engine chromium	the engine darkens a page by its own r
 dark-websites-mid-bright	engine chromium	which backgrounds are darkened is set by cra-dark-websites-background-threshold.patch
 dark-websites-undeclared-dark	engine chromium	a site dark by its own theme is left alone through cra-dark-site-own-theme.patch
 boost-tint	engine chromium	a Boost's tint is drawn by the engine (cra-boost-tint.patch); on CEF by the page's own style
+boost-sliders	engine chromium	a Boost's tint is drawn by the engine (cra-boost-tint.patch); on CEF by the page's own style
 # Chrome's windows and DevTools
 clear-browsing-data-cancel	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
 engine-host-closes-page-added	engine chromium	the engine keeps a profile's pages in one hidden Chrome window; on CEF each page has a window of its own
@@ -120,6 +136,7 @@ devtools-picker-keys	engine chromium	docked DevTools are a window of their own o
 devtools-docked-clicks	engine chromium	its clicks go to Cra's window, where the engine draws page and DevTools; on CEF both are windows hung on it (devtools-docked)
 devtools-undocked-cmd-w	engine chromium	undocked DevTools are in a window of Cra's own; on CEF in Chrome's
 devtools-hidden-window-ax	engine chromium	looks at the window Chrome keeps once Cra has the DevTools view; on CEF the view stays in its window
+devtools-own-shortcut-use-both	engine chromium	docked DevTools are a window of their own on CEF, which takes the keys only in the app in front; a test copy isn't
 # Extensions
 extension-link-context	engine chromium	to an extension each page on CEF is a pop-up window of its own, on the engine a tab of one normal window
 extension-little-window-context	engine chromium	to an extension each page on CEF is a pop-up window of its own, on the engine a tab of one normal window
@@ -165,6 +182,7 @@ extension-side-panel-active-tab	engine chromium	to its extension a side panel is
 extension-side-panel-tab-switch	engine chromium	which panel belongs to which tab is told by extension-side-panels.patch
 extension-store-copy-install-type	engine chromium	a copied Web Store extension counts as a normal install through extension-store-copies-install-type.patch
 extensions-renderer-reused-on-exit	engine chromium	the renderer is taken again by a hook of the engine's (renderer-startup-reused-process.patch)
+extension-state-kept	engine chromium	Chromium counts an extension loaded from a folder as installed anew at each start (extension-loaded-again.patch)
 # Chrome's own pages, the engine's files and hooks
 about-chromium-no-update-check	engine chromium	Chrome's own page is changed by the engine's patches (settings-like-arc.patch and its neighbours)
 chromium-about-cra-danish	engine chromium	Chrome's own page is changed by the engine's patches (settings-like-arc.patch and its neighbours)
@@ -186,6 +204,7 @@ page-session-host-disconnected	engine chromium	sets its case up with a debug hoo
 permission-element-system-denied	engine chromium	sets its case up with a debug hook of the engine's own
 quit-file-stream-guard	engine chromium	sets its case up with a debug hook of the engine's own
 system-profile-downloads	engine chromium	sets its case up with a debug hook of the engine's own
+command-bar-search-shortcut	engine chromium	the scenario saves the shortcut as Chromium 159's settings page does (null for a new one); 150's page sends a number, and null ends it
 # A newer macOS
 window-drawn-shadow	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
 window-drawn-shadow-menu-bar	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
@@ -213,3 +232,5 @@ page-corners-one-radius	macos 26	windowRound=16 is macOS 26's window corner
 settings-tab-look-macos27	macos 26	one of the two looks is NSGlassEffectView's
 app-icon-composer	macos 26	macOS 26 draws an Icon Composer icon; older ones show its picture
 app-icon-layered	macos 26	macOS 26 draws an Icon Composer icon; older ones show its picture
+library-media-welcome	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)
+library-media-welcome-escape	macos 13	opens Library > Media, which this build leaves out on macOS 12 (library-no-media)

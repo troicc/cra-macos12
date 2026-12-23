@@ -105,6 +105,14 @@ static void CraShadowColorFromView(NSView *self, SEL _cmd) {
     gShadowColorFromView(self, _cmd);
 }
 
+/// makeMain() on a window that can't be the main one (minimized, closed into the menu bar, held back while Cra comes
+/// forward): AppKit 12 raises, and Cra ended as a page behind a minimized window opened a Peek. Later systems leave the main
+/// window as it is.
+static void (*gMakeMain)(NSWindow *, SEL);
+static void CraMakeMain(NSWindow *self, SEL _cmd) {
+    if (self.canBecomeMainWindow) gMakeMain(self, _cmd);
+}
+
 static IMP Replace(Class cls, SEL sel, IMP with) {
     Method m = class_getInstanceMethod(cls, sel);
     return m ? method_setImplementation(m, with) : NULL;
@@ -130,6 +138,7 @@ static IMP Replace(Class cls, SEL sel, IMP with) {
         }
         gSetOrigin = (void *)Replace(NSView.class, @selector(setFrameOrigin:), (IMP)CraSetOrigin);
         gSetSize = (void *)Replace(NSView.class, @selector(setFrameSize:), (IMP)CraSetSize);
+        gMakeMain = (void *)Replace(NSWindow.class, @selector(makeMainWindow), (IMP)CraMakeMain);
     });
 }
 

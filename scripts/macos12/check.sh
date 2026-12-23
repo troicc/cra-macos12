@@ -15,6 +15,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 APP="${1:-$ROOT/build/Cra.app}"; EXE="$APP/Contents/MacOS/Cra"
 [ -x "$EXE" ] || { echo "No Cra at $APP"; exit 2; }
 python3 -I -c 'import PIL' 2>/dev/null || { echo "check.sh reads its pictures with Pillow: python3 -m pip install pillow"; exit 2; }
+ioreg -n Root -d1 | grep -q '"IOConsoleLocked" = Yes' && { echo "The screen is locked, and a locked screen draws no windows: unlock it first"; exit 2; }
 RUN="${CRA_CHECK_DIR:-$ROOT/build/macos12-check}"; rm -rf "$RUN"; mkdir -p "$RUN/data" "$RUN/out" "$RUN/home/Downloads"; RUN="$(cd "$RUN" && pwd -P)"
 clang -fobjc-arc -dynamiclib -arch arm64 -mmacosx-version-min=12.0 -framework Cocoa -framework QuartzCore \
   -Wno-deprecated-declarations -o "$RUN/probe.dylib" "$ROOT/scripts/macos12/check/probe.m" || exit 2
@@ -47,8 +48,6 @@ look() { [ -s "$2" ] || { echo "  no picture ${2##*/}"; return 1; }; python3 -I 
 until_line 30 "pid $PID reads commands" "$CRALOG" > /dev/null && until_line 5 "probe ready" "$LOG" > /dev/null || { fail "Cra starts"; tail -5 "$RUN/stdout.log"; exit 1; }
 pass "Cra starts"
 PORT="$(until_line 10 "port [0-9]+" "$RUN/server.log" | sed -E 's/.* port ([0-9]+).*/\1/')"
-# The points below are for a window of this size.
-app "cra://debug?windowSize=1400x900"
 app "cra://open?url=http://127.0.0.1:$PORT/page.html"; sleep 2.5
 picture() { probe "shot $1 $2"; until_line 5 "shot .*/$1.png" "$LOG" > /dev/null; }
 
@@ -69,7 +68,8 @@ stray="$(grep -E '^entered Cra\.(Sidebar|Tab|New|Favorite|Library|Space[A-Z])' "
 [ -z "$stray" ] && pass "hovering the page lights nothing in the sidebar" || fail "hovering the page lights $stray"
 
 # The Library button: the frames its glyph drew while the pointer was on it, at this screen's rate, and a film to look at.
-probe "film library main 0 820 60 60 12 40"; probe "hover 24 856 main"; sleep 1.4; probe "unhover 24 856 main"
+probe "windows"; high="$(until_line 3 '^win .*Cra\.CraWindow' "$LOG" | sed -E 's/.* [0-9.]+x([0-9]+)[0-9.]*\).*/\1/')"; high="${high:-880}"
+probe "film library main 0 $((high - 60)) 60 60 12 40"; probe "hover 24 $((high - 24)) main"; sleep 1.4; probe "unhover 24 $((high - 24)) main"
 app "cra://debug?libraryHover=1"; glyph="$(until_line 4 "library glyph: hover=on" "$CRALOG")"
 frames="$(sed -E 's/.*frames=([0-9]+).*/\1/' <<< "$glyph")"
 [ "${frames:-0}" -ge 40 ] && pass "the Library button turns, over $frames frames" || fail "the Library button turns (${glyph:-no answer})"
@@ -79,7 +79,7 @@ app "cra://debug?libraryHover=0"
 app "cra://action/devTools"; until_line 10 "tab [0-9A-F]+ DevTools docked$" "$CRALOG" > /dev/null; sleep 1.2
 says chromiumFits=docked "chromium fits docked:" "windows=[2-9] off=0$" "docked DevTools and their page are drawn where their clicks land"
 says devToolsShown=docked "tab devtools docked:" "docked=1 .*hits=1,1,1 " "docked DevTools take their clicks"
-app "cra://action/devTools"
+app "cra://action/devTools"; sleep 1
 
 # The sidebar out over a white, empty page: its lights, and its shadow on the page. Then the Library, whose row is taller.
 app "cra://open?url=http://127.0.0.1:$PORT/untitled.html"; app "cra://action/toggleSidebar"; sleep 1.5
@@ -100,8 +100,8 @@ says pressArea=little "press area little:" "pill=whole open=whole back=(-|whole)
 look lights "$RUN/out/little.png" 23 && pass "the Little Window's traffic lights" || fail "the Little Window's traffic lights"
 look corners "$RUN/out/little.png" > "$RUN/corners-little.txt" && pass "round Little Window corners" || { fail "round Little Window corners"; cat "$RUN/corners-little.txt"; }
 # Settings keeps its own size: a hosting controller on macOS 12 stretched the window to its longest pane.
-app "cra://action/settings"; sleep 1.5; probe "windows"; sleep .3
-size="$(grep -E '^win .*SettingsWindow' "$LOG" | tail -1 | sed -E 's/.* ([0-9.]+)x([0-9.]+)\).*/\1 \2/')"
+app "cra://action/settings"; sleep 1.5; probe "windows"
+size="$(until_line 6 '^win .*SettingsWindow' "$LOG" | sed -E 's/.* ([0-9.]+)x([0-9.]+)\).*/\1 \2/')"
 read -r w h <<< "${size:-0 0}"
 [ "${w%.*}" -ge 600 ] && [ "${h%.*}" -ge 500 ] && [ "${h%.*}" -le 760 ] && pass "Settings is ${w%.*}x${h%.*} pt" || fail "Settings is ${w:-?}x${h:-?} pt"
 picture settings SettingsWindow

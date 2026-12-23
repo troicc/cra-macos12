@@ -11,6 +11,8 @@ from PIL import Image
 def window(path):
     im = Image.open(path).convert("RGBA")
     box = im.split()[-1].point(lambda v: 255 if v > 250 else 0).getbbox()
+    if box is None:
+        sys.exit("nothing in the picture: a locked or sleeping screen draws no windows")
     return im, box
 
 
@@ -18,9 +20,12 @@ def lights(path, centre=None):
     im, (x0, y0, _, _) = window(path)
     c = im.crop((x0, y0, x0 + 200, y0 + 130)).convert("RGB")
     px = c.load()
-    row = sorted(px[x, 8] for x in range(6, 190))
+    # The ground just over the lights: a floating sidebar has a darker strip above it. An inactive window's grey discs, as a
+    # test copy's are, differ from it by 39 at the least (the Library's).
+    above = 8 if centre is None else round(centre * 2) - 16
+    row = sorted(px[x, above] for x in range(6, 190))
     base = row[len(row) // 2]
-    ink = lambda p: sum(abs(p[i] - base[i]) for i in range(3)) > 40
+    ink = lambda p: sum(abs(p[i] - base[i]) for i in range(3)) > 24
     seen, found = set(), []
     for y in range(4, 126):
         for x in range(8, 190):

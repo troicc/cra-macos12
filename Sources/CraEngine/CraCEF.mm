@@ -3450,7 +3450,10 @@ class CraDevToolsObserver : public CefDevToolsMessageObserver {
 
 - (instancetype)initWithFrame:(NSRect)frame url:(NSString*)url delegate:(id<CraBrowserDelegate>)delegate
                     incognito:(BOOL)incognito profilePath:(NSString*)profilePath {
-    return [self initWithFrame:frame url:url delegate:delegate incognito:incognito profilePath:profilePath history:nil];
+    // Not by way of -…history:, whose address is never nil: StockPage, written in Swift, has an override of every initializer
+    // in the header, which made "" of the nil that says a pop-up's page is still to come. Every page opened by another then
+    // came with an empty one nobody saw or closed, and Cra never quit.
+    return [self initWithFrame:frame url:url sidePanelURL:nil history:nil delegate:delegate incognito:incognito profilePath:profilePath agent:NO];
 }
 
 - (instancetype)initAgentWithURL:(NSString*)url profilePath:(NSString*)profilePath {

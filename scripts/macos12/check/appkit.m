@@ -146,6 +146,14 @@ int main(void) {
         card.frame = CGRectNull;
         check(isfinite(NSMinX(card.frame)) && isfinite(NSMinY(card.frame)), @"an infinite frame raises nothing");
 
+        // The browser window minimized or closed into the menu bar, as a page in it opens a Peek (LittleWindowController.showAsPeek).
+        NSWindow *hidden = [[NSWindow alloc] initWithContentRect:NSMakeRect(-9000, -9000, 300, 200) styleMask:NSWindowStyleMaskTitled
+                                                         backing:NSBackingStoreBuffered defer:NO];
+        hidden.releasedWhenClosed = NO;
+        BOOL raised = NO;
+        @try { [hidden makeMainWindow]; } @catch (NSException *) { raised = YES; }
+        check(!raised && !hidden.mainWindow, @"a window that can't be the main one is left as it is");
+
         NSView *host = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 200)];
         [content addSubview:host];
         [window layoutIfNeeded];

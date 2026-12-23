@@ -201,6 +201,27 @@ extension MainWindowController {
     }
 
     /// Attaches the visible tabs' Chrome windows over their pane areas, hides the others.
+    /// The page window of a tab that isn't shown, out of sight.
+    /// Chromium never learns that an ordered-out window is hidden (it checks for a hidden
+    /// NSView ancestor), so hidden tabs stayed "visible": background tabs autoplayed video
+    /// and ran at full speed. A hidden content view makes the tab hidden like Chrome's
+    /// background tabs: media waits until the tab is first shown.
+    private func putAwayPageWindow(_ w: NSWindow, over window: NSWindow) {
+        w.contentView?.isHidden = true
+        // An embedded page leaves the window with its card, so Chromium sees it hidden.
+        if EmbeddedPages.isHost(w), let views = EmbeddedPages.pageViews(of: w) {
+            for v in views where v.superview !== w.contentView { v.removeFromSuperview() }
+        }
+        guard w.isVisible else { return }
+        w.orderOut(nil)
+        // On CEF a new background page started in a 10 pt window. Let it lay out at
+        // the pane size before autofocus can scroll its player off the top.
+        let pane = shell.webContainer
+        if w.parent == nil, !pane.bounds.isEmpty {
+            w.setFrame(window.convertToScreen(pane.convert(pane.bounds, to: nil)), display: false)
+        }
+    }
+
     func browserManagerPageWindowsChanged(focus requested: Bool) {
         askOnPage.service.refresh()
         LinkSummaryPreviewController.shared.validate(windowID: windowID)
@@ -225,25 +246,8 @@ extension MainWindowController {
                 if visibleIDs.contains(id) { updatePageTopGrabber(id, from: nil) }
                 continue
             }
-            // Chromium never learns that an ordered-out window is hidden (it checks for a hidden
-            // NSView ancestor), so hidden tabs stayed "visible": background tabs autoplayed video
-            // and ran at full speed. A hidden content view makes the tab hidden like Chrome's
-            // background tabs: media waits until the tab is first shown.
             if !visibleIDs.contains(id) {
-                w.contentView?.isHidden = true
-                // An embedded page leaves the window with its card, so Chromium sees it hidden.
-                if EmbeddedPages.isHost(w), let views = EmbeddedPages.pageViews(of: w) {
-                    for v in views where v.superview !== w.contentView { v.removeFromSuperview() }
-                }
-                if w.isVisible {
-                    w.orderOut(nil)
-                    // On CEF a new background page started in a 10 pt window. Let it lay out at
-                    // the pane size before autofocus can scroll its player off the top.
-                    let pane = shell.webContainer
-                    if w.parent == nil, !pane.bounds.isEmpty {
-                        w.setFrame(window.convertToScreen(pane.convert(pane.bounds, to: nil)), display: false)
-                    }
-                }
+                putAwayPageWindow(w, over: window)
                 continue
             }
             // Shown while drawing for releaseHiddenFrames: a child below this window until now,
@@ -1080,6 +1084,11 @@ extension MainWindowController {
                 w.orderOut(nil)
                 EmbeddedDevTools.park(w)
             }
+        }
+        // A tab left in the moment its docked DevTools closed: on stock CEF its page window came back on screen by itself, empty,
+        // over the card, and took the presses meant for the page shown.
+        for id in browsers.runtimes.keys where !browsers.visibleTabIDs.contains(id) {
+            if let w = browsers.runtime(for: id)?.hostWindow, w.isVisible { putAwayPageWindow(w, over: window) }
         }
         // The engine's frontend docks over its pane's body too, in the card (EmbeddedDevTools).
         let selfDock = visible != nil && (browsers.visibleRuntime?.hostWindow != nil || EmbeddedDevTools.applies(to: browsers.visibleRuntime?.browser))
