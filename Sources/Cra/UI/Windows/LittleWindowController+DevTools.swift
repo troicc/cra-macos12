@@ -305,7 +305,11 @@ extension LittleWindowController {
         if let window, window.isVisible {
             // The page closed itself (window.close()); the window goes with it.
             archivePage()
+            let parent = isPeek && !isParked ? peekParent : nil
             window.close()
+            // Its view had the keys and is gone, so nobody in the browser window has them: a sign-in's Peek closed as it was done,
+            // and the page under it took no key until a click.
+            if let parent, let under = parent.window, under.firstResponder === under { parent.takeKeysBack() }
         }
         app.removeLittleWindow(self)
     }

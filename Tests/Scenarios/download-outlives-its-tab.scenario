@@ -19,6 +19,9 @@ expect-log download guards done: quit=none autoUpdate=none installAndRelaunch=no
 reject-log fault:
 
 # A page that starts a download and closes itself, as many sites' download windows do: the same.
+cra://open?url=${PAGE}?n=opener
+expect-log GET /page\.html\?n=opener
+wait 1
 cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"expression":"(w=>{setTimeout(()=>w.close(),2000);return 'opened '+!!w})(window.open('${TRICKLE}/ends.bin?n=self'))"}
 expect-log "value":"opened true"
 wait 10
