@@ -5,7 +5,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cra-stock-page.XXXXXX")"
 trap 'rm -rf "$TEST_DIR"' EXIT
-source scripts/harness-cracore.sh
+# CraCore from its package's own build (`swift test` leaves it): the port's CraCore has the Perception package under it, which
+# upstream's harness-cracore.sh doesn't know.
+BUILT=Packages/CraCore/.build/debug
+[ -e "$BUILT/CraCore.build" ] || swift build --package-path Packages/CraCore -Xswiftc -suppress-warnings >/dev/null
+MODULES="$BUILT/Modules"; [ -d "$MODULES" ] || MODULES="$BUILT"
+OBJECTS=()
+while IFS= read -r o; do OBJECTS+=("$o"); done < <(find -L "$BUILT"/{CraCore,Perception,PerceptionCore,IssueReporting,IssueReportingPackageSupport}.build -name '*.o' 2>/dev/null)
+CRACORE=(-I "$MODULES" Sources/Cra/App/CraCoreExports.swift "${OBJECTS[@]}")
 cat > "$TEST_DIR/module.modulemap" <<MAP
 module CraEngine {
   header "$PWD/Sources/CraEngine/include/CraEngine.h"
