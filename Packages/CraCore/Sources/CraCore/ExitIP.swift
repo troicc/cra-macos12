@@ -130,6 +130,8 @@ public enum ExitIPLookup {
     /// A check a minute while the menu shows the address; one at once when the proxy or the
     /// network changes.
     public static let interval: TimeInterval = 60
+    /// How long an answer is waited for. A distant proxy takes a few seconds.
+    public static let patience: TimeInterval = 30
     /// Failures in a row before the menu says the profile is offline rather than just slow.
     public static let failuresBeforeOffline = 2
 

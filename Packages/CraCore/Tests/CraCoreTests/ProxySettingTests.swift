@@ -86,6 +86,17 @@ struct ProxySettingTests {
         #expect(saved(#"{"extensions":{"settings":{"abc":{"preferences":{"proxy":{"mode":"pac_script"}}}}}}"#).isProxied == true)
         #expect(saved(#"{"extensions":{"settings":{"abc":{"regular_only_preferences":{"proxy":{"mode":"direct"}}}}}}"#).isProxied == true)
         #expect(saved(#"{"extensions":{"settings":{"abc":{"preferences":{}}}}}"#) == .system)
+        // A permission of that name is no setting.
+        #expect(saved(#"{"extensions":{"settings":{"abc":{"active_permissions":{"api":["proxy"]}}}}}"#) == .system)
+        // Extensions' settings are in a file of their own on a Mac, beside the profile's.
+        func both(_ files: String...) -> ProxySetting { ProxySetting(preferencesFiles: files.map { Data($0.utf8) }) }
+        let byExtension = #"{"extensions":{"settings":{"abc":{"preferences":{"proxy":{"mode":"pac_script"}}}}}}"#
+        #expect(both(#"{"browser":{}}"#, byExtension).isProxied == true)
+        #expect(both(#"{"proxy":{"mode":"system"}}"#, byExtension).isProxied == true)
+        #expect(both(#"{"proxy":{"mode":"fixed_servers","server":"http://203.0.113.7:8080"}}"#, #"{"extensions":{}}"#)
+            == .server(ProxyServer(scheme: .http, host: "203.0.113.7", port: 8080)))
+        #expect(both(#"{"browser":{}}"#, #"{"extensions":{}}"#) == .system)
+        #expect(ProxySetting(preferencesFiles: []) == .system)
     }
 
     @Test func namesTheSitesSentAroundTheServer() {

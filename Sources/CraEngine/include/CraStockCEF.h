@@ -40,6 +40,8 @@ NS_ASSUME_NONNULL_BEGIN
 /// Runs first in every page made by -initWithFrame:extensionSidePanelURL:delegate:profilePath: (CraCore's ExtensionPanelPage).
 /// Before any is made.
 + (void)setPanelPageStartScript:(NSString *)script;
+/// Has Chromium load the profile in that folder, as a page in it would. Once it has, loadStateOfProfile: is 2.
++ (void)loadProfile:(NSString *)profilePath;
 @end
 
 NS_ASSUME_NONNULL_END

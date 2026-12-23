@@ -1,0 +1,38 @@
+# Back after a relaunch to another part of the same page, as a mailbox's list and its mails are (#inbox, #inbox/1). On stock
+# CEF the pages from before the relaunch wait in Cra (KeptHistory), and Chromium only moves within the page to such a one: no
+# navigation told that it had come. From the next mail Back then did nothing, or went to the page before the list.
+budget rss=900 stalls50=40
+pace 0.5
+
+cra://open?url=${PAGE}?n=box
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.hash='list'","userGesture":true}
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.hash='mail1'","userGesture":true}
+wait 1.5
+cra://debug?back=before
+expect-log back before: selected=\S+#mail1 back=1 today=1$
+
+relaunch
+expect-log opens with 3 pages of history
+cra://action/goBack
+wait 1.5
+cra://debug?back=list
+expect-log back list: selected=\S+#list back=1 today=1$
+
+# Another mail, opened from there, goes back to the list.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.hash='mail2'","userGesture":true}
+wait 1.5
+cra://debug?back=mail
+expect-log back mail: selected=\S+#mail2 back=1 today=1$
+cra://action/goBack
+wait 1.5
+cra://debug?back=again
+expect-log back again: selected=\S+#list back=1 today=1$
+
+# And the list to the page before it.
+cra://action/goBack
+wait 1.5
+cra://debug?back=first
+expect-log back first: selected=\S+n=box back=0 today=1$

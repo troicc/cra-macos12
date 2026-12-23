@@ -1267,6 +1267,9 @@ extension MainWindowController {
         guard !isStandalone, window != nil else { return showSpaceEditor(created: created) }
         if sidebarUI.libraryPage != nil { closeLibrary() }
         commandBar.close()
+        // An open theme editor ends first, with what was chosen in it: closed later, it kept the new space's theme, previewed
+        // on this space meanwhile, as this space's own, also after Cancel.
+        closeCreationPanels()
         let origin = focusedSpaceID
         // Arc starts the page on the profile of the space it was opened from.
         let draft = SpaceCreationDraft(theme: SpaceColorPresets.newSpaceTheme(),

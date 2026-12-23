@@ -47,6 +47,8 @@ jobs:
           restore-keys: core-tests-
       - run: scripts/macos12/xcode.sh
       - run: swift test --package-path Packages/CraCore --parallel -Xswiftc -suppress-warnings 2>&1 | tee core.log | tail -40; exit ${PIPESTATUS[0]}
+      # The page class of a stock CEF against a stand-in for the bridge: its Back and Forward list, sound and scrolling.
+      - run: scripts/test-stock-page.sh
       - if: failure()
         run: grep -E "✘|error:|failed" core.log | sort -u | cut -c1-300 | head -150
       - uses: actions/cache/save@v4

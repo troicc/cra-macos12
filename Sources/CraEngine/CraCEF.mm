@@ -673,12 +673,16 @@ static void JoinFullScreenSpace(NSWindow* window) {
     window.collectionBehavior = behavior;
 }
 
-// The Chromium profile folder a browser's pages use: "Default", "Profile <id>", nil off the record.
+// The Chromium profile folder a browser's pages use: "Default", "Profile <id>", a tab container's "Container <id>", nil off the
+// record. A container's extensions counted as Default's: their welcome pages came up with the first tab of a container in every
+// launch (ExtensionStartUpPages), in a space of Default and by its way out, not the container's proxy.
 static NSString* ProfileFolderName(CefRefPtr<CefBrowser> browser) {
     CefRefPtr<CefRequestContext> context = browser->GetHost()->GetRequestContext();
     NSString* cache = context ? NSStringFromCef(context->GetCachePath()) : @"";
+    if (!cache.length) return nil;
+    NSString* folder = cache.lastPathComponent;
     // The global context's path is the root folder: that is Default.
-    return !cache.length ? nil : [cache.lastPathComponent hasPrefix:@"Profile "] ? cache.lastPathComponent : @"Default";
+    return [folder hasPrefix:@"Profile "] || [folder hasPrefix:@"Container "] ? folder : @"Default";
 }
 
 class StrayBrowserClient : public CefClient, public CefLifeSpanHandler, public CefRequestHandler {
@@ -921,22 +925,26 @@ static bool g_proxyChangePending = false;
 
 /// Signs a loaded profile in to its proxy when a password is saved for it. `holdsPages`: its new pages wait for that.
 static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, NSString* profilePath, bool holdsPages = true);
-static void SignInToProxiesEverywhere(bool holdsPages);
+/// Every loaded profile and the incognito session, or `only` the one.
+static void SignInToProxiesEverywhere(bool holdsPages, NSString* only = nil);
 static NSString* const kIncognitoKey = @"incognito";
 
 /// The `proxy` a folder takes over from the profile it belongs to, as JSON (CraCore's ProxyOwner: a tab container, an
-/// agent's clean profile), nil for a profile, which has its own.
+/// agent's clean profile), nil for a profile, which has its own, and "" while that profile has to load before it can be told.
 static NSString* (^g_followedProxy)(NSString* path) = nil;
 
-/// As such a folder loads, before its WebRTC policy and its first page, and whenever a proxy changes.
-static void FollowProxy(NSString* path, CefRefPtr<CefRequestContext> context) {
+/// As such a folder loads, before its WebRTC policy and its first page, and whenever a proxy changes. False when it isn't
+/// known yet.
+static bool FollowProxy(NSString* path, CefRefPtr<CefRequestContext> context) {
     NSString* json = g_followedProxy ? g_followedProxy(path) : nil;
+    if (json && !json.length) return false;
     CefRefPtr<CefValue> wanted = json ? CefParseJSON(CefStringFromNS(json), JSON_PARSER_RFC) : nullptr;
-    if (!wanted) return;
+    if (!wanted) return true;
     CefRefPtr<CefValue> now = context->GetPreference("proxy");
-    if (now && now->IsEqual(wanted)) return;
+    if (now && now->IsEqual(wanted)) return true;
     CefString error;
     if (!context->SetPreference("proxy", wanted, error)) NSLog(@"CraCEF: proxy of %@: %s", path.lastPathComponent, error.ToString().c_str());
+    return true;
 }
 static void FollowProxiesEverywhere() {
     for (auto& [path, context] : g_profileContexts) {
@@ -1101,7 +1109,14 @@ class ProfileContextHandler : public CefRequestContextHandler {
 public:
     explicit ProfileContextHandler(NSString* path = nil) : path_([path copy]) {}
     void OnRequestContextInitialized(CefRefPtr<CefRequestContext> context) override {
-        if (path_) FollowProxy(path_, context);
+        if (path_ && !FollowProxy(path_, context)) {
+            // Its pages wait as for its own loading (g_waitingForProfile).
+            CefRefPtr<ProfileContextHandler> me(this);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                if (!g_quitting) me->OnRequestContextInitialized(context);
+            });
+            return;
+        }
         ApplyProfilePreferences(context);
         if (!path_) { g_incognitoReady = true; return; }
         ClearSilentNotificationBlocks(context);
@@ -1424,11 +1439,23 @@ static void ProxySignInEnded(NSString* key) {
     for (CraBrowser* b in waiting) [b proxySignInEnded];
 }
 
+/// The proxy wasn't there: one that starts after Cra, on this Mac or behind a tunnel, say. Asked again until it is, or its first
+/// page would show Chrome's prompt.
+static void SignInOnceItIsThere(NSString* key) {
+    static NSMutableSet<NSString*>* waiting = [NSMutableSet set];
+    if ([waiting containsObject:key]) return;
+    [waiting addObject:key];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [waiting removeObject:key];
+        SignInToProxiesEverywhere(false, key);
+    });
+}
+
 /// The sign-in request: to a name that never exists, so the proxy asks for the password and no site hears of it.
 class SignInClient : public CefURLRequestClient {
 public:
     SignInClient(NSString* key, NSString* profilePath, bool holdsPages)
-        : key_([key copy]), profile_path_([profilePath copy]), holds_pages_(holdsPages) {}
+        : key_([key copy]), profile_key_(key_), profile_path_([profilePath copy]), holds_pages_(holdsPages) {}
     /// `forgetFirst`: Chromium was given another user name or password, and would go on with those until Cra quits.
     void Begin(CefRefPtr<CefRequestContext> context, bool forgetFirst) {
         // A proxy that is slow or gone holds the pages no longer than this. The request itself goes on: a late answer still
@@ -1449,7 +1476,11 @@ public:
     }
     void OnRequestComplete(CefRefPtr<CefURLRequest> request) override {
         CefRefPtr<SignInClient> me(this);
-        dispatch_async(dispatch_get_main_queue(), ^{ me->End(me->answered_ ? "password given" : "not asked"); });
+        const bool gone = request->GetRequestError() == ERR_PROXY_CONNECTION_FAILED;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            me->End(me->answered_ ? "password given" : gone ? "not there" : "not asked");
+            if (gone) SignInOnceItIsThere(me->profile_key_);
+        });
     }
     void OnUploadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
     void OnDownloadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
@@ -1473,10 +1504,12 @@ private:
         if (!key_) return;
         NSString* key = key_;
         key_ = nil;
-        NSLog(@"CraCEF: proxy of %@: %s", key.length ? key.lastPathComponent : @"Default", how);
+        // A proxy that stays away is a line once, not one every ten seconds.
+        if (holds_pages_ || strcmp(how, "not there")) NSLog(@"CraCEF: proxy of %@: %s", key.length ? key.lastPathComponent : @"Default", how);
         if (holds_pages_) ProxySignInEnded(key);
     }
-    NSString* key_;
+    NSString* key_;   // nil once the pages have been let go
+    NSString* const profile_key_;
     NSString* profile_path_;
     const bool holds_pages_;
     CefRefPtr<CefURLRequest> request_;
@@ -1485,10 +1518,12 @@ private:
 };
 
 static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, NSString* profilePath, bool holdsPages) {
-    if (!context || !g_proxySignIn || g_signingIn[key] || g_quitting) return;
+    if (!context || !g_proxySignIn || g_quitting) return;
     CefRefPtr<CefValue> proxy = context->GetPreference("proxy");
     NSString* wanted = proxy ? g_proxySignIn(NSStringFromCef(CefWriteJSON(proxy, JSON_WRITER_DEFAULT)), profilePath) : nil;
     static NSMutableDictionary<NSString*, NSString*>* given = [NSMutableDictionary dictionary];
+    // One under way is enough, unless the proxy or its password has changed since: the first try's proxy was a typing error.
+    if (g_signingIn[key] && [given[key] isEqualToString:wanted]) return;
     bool another = given[key] && ![given[key] isEqualToString:wanted];
     given[key] = wanted;
     if (!wanted) {
@@ -1496,19 +1531,20 @@ static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, N
         return;
     }
     if (!g_signingIn) g_signingIn = [NSMutableDictionary dictionary];
-    if (holdsPages) g_signingIn[key] = [NSMutableArray array];
+    if (holdsPages && !g_signingIn[key]) g_signingIn[key] = [NSMutableArray array];
     CefRefPtr<SignInClient> client = new SignInClient(key, profilePath, holdsPages);
     client->Begin(context, another);
 }
 
-static void SignInToProxiesEverywhere(bool holdsPages) {
+static void SignInToProxiesEverywhere(bool holdsPages, NSString* only) {
     if (!g_contextInitialized || g_quitting) return;
-    SignInToProxy(@"", CefRequestContext::GetGlobalContext(), nil, holdsPages);
+    auto meant = [&](NSString* key) { return !only || [only isEqualToString:key]; };
+    if (meant(@"")) SignInToProxy(@"", CefRequestContext::GetGlobalContext(), nil, holdsPages);
     for (auto& [path, context] : g_profileContexts) {
         NSString* profile = @(path.c_str());
-        if ([g_readyProfiles containsObject:profile]) SignInToProxy(profile, context, profile, holdsPages);
+        if (meant(profile) && [g_readyProfiles containsObject:profile]) SignInToProxy(profile, context, profile, holdsPages);
     }
-    if (g_incognitoContext) SignInToProxy(kIncognitoKey, g_incognitoContext, nil, holdsPages);
+    if (g_incognitoContext && meant(kIncognitoKey)) SignInToProxy(kIncognitoKey, g_incognitoContext, nil, holdsPages);
 }
 
 /// Whether `browser` waits for its profile's sign-in; -proxySignInEnded comes once that ends.
@@ -4996,6 +5032,7 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
 + (BOOL)deleteHistoryURL:(NSString*)url profilePath:(NSString*)profilePath {
     return NO;
 }
++ (void)loadProfile:(NSString*)profilePath { if (g_contextInitialized && !g_quitting) ProfileContext(profilePath); }
 + (NSInteger)loadStateOfProfile:(NSString*)profilePath {
     if (!profilePath.length) return g_contextInitialized ? 2 : 1;
     if ([g_readyProfiles containsObject:profilePath]) return 2;

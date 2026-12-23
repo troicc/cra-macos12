@@ -622,8 +622,8 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
 /// any thread, Chromium's IO thread included: it must not touch the main thread's state.
 + (void)setProxyCredentialsHandler:(nullable NSArray<NSString *> * _Nullable (^)(NSString * _Nullable profilePath, NSString *host, NSInteger port))handler;
 /// The `proxy` pref, as JSON, that a Chromium folder takes over from the profile it belongs to (a tab container, an agent's
-/// clean profile), nil for a profile. Asked on the main thread as a folder loads, before its first page, and for every
-/// loaded one whenever a proxy changes.
+/// clean profile), nil for a profile, and "" when that profile has to load first: the folder's pages wait, and it is asked
+/// again. Asked on the main thread as a folder loads, before its first page, and for every loaded one whenever a proxy changes.
 + (void)setFollowedProxyResolver:(nullable NSString * _Nullable (^)(NSString *path))resolver;
 /// The user name and password saved for the profile's proxy (its `proxy` pref as JSON), as one text that is another when they
 /// are, or nil. A profile that has them signs in to its proxy as it loads and when the proxy changes, on the main thread, and

@@ -93,6 +93,7 @@ if [ "${1:-}" != core ]; then
   suite "Shiny toast" scripts/test-shiny-toast.sh
   suite "Docked window accessibility" scripts/test-docked-window-accessibility.sh
   suite "Page host strip (crash-page-host-layout-loop)" scripts/test-page-host-windows.sh
+  suite "Page of a stock CEF (docs/macos12.md)" scripts/test-stock-page.sh
   suite "Exception diagnostics" scripts/test-exception-diagnostics.sh
   suite "Window content grabber" scripts/test-window-content-grabber.sh
   suite "5-Second Previews copy" scripts/test-link-summary-share.sh

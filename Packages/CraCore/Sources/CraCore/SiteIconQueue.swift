@@ -75,6 +75,13 @@ public struct SiteIconQueue {
     /// A fetch ended, stored or not: its site is not asked again this launch.
     public mutating func finished(_ host: String) { inFlight.remove(host) }
 
+    /// A site that can't be asked yet (its profile's own proxy, and Chromium hasn't loaded that profile): the next row to want
+    /// it asks again.
+    public mutating func putOff(_ host: String) {
+        inFlight.remove(host)
+        asked.remove(host)
+    }
+
     /// The key the row's icon is fetched for: what its key falls back to short of a tab's own (the host,
     /// or the section the row reads, #909), when that is a key of the row's host; nil otherwise.
     public static func key(for row: Row) -> String? {

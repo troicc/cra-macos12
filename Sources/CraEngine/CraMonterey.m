@@ -1,6 +1,7 @@
 #import "CraMonterey.h"
 #import <CoreServices/CoreServices.h>
 #import <mach-o/dyld.h>
+#import <mach-o/loader.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <os/lock.h>
@@ -50,6 +51,16 @@ static void CraSetSize(NSView *self, SEL _cmd, NSSize s) {
 /// Only the picture changes. AppKit 12 keeps a flag of its own for clipsToBounds and cuts visibleRect with it: with the
 /// flag off a 30 pt button's visible rect is the whole window, and so is its hover area (.inVisibleRect). So the flag
 /// stays on, and what the view says is kept beside it.
+/// The app's own program file. Not simply the first image: a library put in at launch (check/probe.m) comes before it.
+static const char *CraProgram(void) {
+    static const char *path;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (uint32_t i = 0; i < _dyld_image_count() && !path; i++)
+            if (_dyld_get_image_header(i)->filetype == MH_EXECUTE) path = _dyld_get_image_name(i);
+    });
+    return path ?: "";
+}
 static char kClips;
 static BOOL (*gClips)(NSView *, SEL);
 static void (*gSetClips)(NSView *, SEL, BOOL);
@@ -68,7 +79,7 @@ static BOOL CraHasNewDefault(Class cls) {
             if (strstr(class_getName(c), "NSHostingView")) { own = YES; break; }
             // A class made at run time (a Swift generic, KVO's) has no image: its superclass says.
             const char *image = class_getImageName(c);
-            if (image) { own = strcmp(image, _dyld_get_image_name(0)) == 0; break; }
+            if (image) { own = strcmp(image, CraProgram()) == 0; break; }
         }
         hit = (const void *)(uintptr_t)(own ? 1 : 0);
         CFDictionarySetValue(known, (__bridge const void *)cls, hit);

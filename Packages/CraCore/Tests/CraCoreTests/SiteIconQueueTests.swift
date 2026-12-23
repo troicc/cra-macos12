@@ -57,6 +57,21 @@ struct SiteIconQueueTests {
         #expect(q.next() == nil)
     }
 
+    /// Its profile has a proxy of its own and hasn't loaded: the site is asked the next time a row wants it, not at Cra's next launch.
+    @Test func aSitePutOffIsAskedAgain() {
+        var q = SiteIconQueue(cap: 1)
+        q.want(tab("https://a.com/"))
+        q.want(tab("https://b.com/"))
+        #expect(q.next()?.host == "a.com")
+        q.putOff("a.com")
+        #expect(q.next()?.host == "b.com")
+        q.finished("b.com")
+        #expect(q.next() == nil)
+        let again = q.want(tab("https://a.com/"))
+        #expect(again)
+        #expect(q.next()?.host == "a.com")
+    }
+
     @Test func wantSaysWhetherTheSiteIsStillComing() {
         var q = SiteIconQueue()
         let first = q.want(tab("https://a.com/"))

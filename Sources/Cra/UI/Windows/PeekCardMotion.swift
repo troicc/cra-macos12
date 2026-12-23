@@ -48,7 +48,8 @@ final class PeekCardMotion: PeekMotion {
 
     /// The page is there while the card still opens. It is in the card, so the card shows it as it is.
     func pageShows() {
-        CraLog.note("peek opening card shows the page after \(Int((CACurrentMediaTime() - opened) * 1000)) ms")
+        // 0: it was there before the card began to move.
+        CraLog.note("peek opening card shows the page after \(opened > 0 ? Int((CACurrentMediaTime() - opened) * 1000) : 0) ms")
     }
 
     @discardableResult

@@ -84,6 +84,11 @@ final class StockPage: CraBrowser {
         place = HistoryPlace(index: index, count: count, before: before)
         guard !newDocument else { return }
         delegate?.browser?(self, didNavigateWithinPageToURL: url, replaced: place.renames(last, at: currentURL))
+        // The kept page is another part of the document on screen (#inbox from #inbox/1): Chromium only moves there, and no
+        // navigation starts or commits. Still taken for on its way, it left Back dead or a page too far for the rest of the tab.
+        guard arrival?.url == url else { return }
+        arrival = nil
+        DispatchQueue.main.async { [weak self] in self?.settleHistory() }
     }
 
     override func mainFrameChanged() {
@@ -134,20 +139,20 @@ final class StockPage: CraBrowser {
     }
 
     /// The same with how far down the page on screen is scrolled, which only the page knows: one that hangs doesn't hold up a
-    /// tab's close or Cra's quit.
+    /// tab's close or Cra's quit. The list comes last, so it is the one `kept` stands beside.
     private func here(_ done: @escaping (KeptHistory.Own?, String?) -> Void) {
-        ownHistory { [weak self] own, error in
-            guard let self, var own else { return done(nil, error) }
-            var answered = false
-            func answer(_ down: Double?) {
-                guard !answered else { return }
-                answered = true
+        var answered = false
+        func answer(_ down: Double?) {
+            guard !answered else { return }
+            answered = true
+            ownHistory { own, error in
+                guard var own else { return done(nil, error) }
                 own.entries[own.current].page.scrolled = down
                 done(own, nil)
             }
-            self.ask("Page.getLayoutMetrics", [:]) { answer(($0?["cssLayoutViewport"] as? [String: Any])?["pageY"] as? Double) }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { answer(nil) }
         }
+        ask("Page.getLayoutMetrics", [:]) { answer(($0?["cssLayoutViewport"] as? [String: Any])?["pageY"] as? Double) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { answer(nil) }
     }
 
     // MARK: Links

@@ -100,9 +100,20 @@ public enum ProxySetting: Equatable, Sendable {
         }
     }
 
-    /// The setting in a profile's saved Preferences file, for a profile Chromium hasn't loaded in this session. An extension
-    /// keeps the proxy it sets among its own settings: whether it is on now isn't read, so it counts.
+    /// The files of a profile's folder that say which proxy it has. On a Mac Chromium keeps the extensions' settings, a proxy
+    /// that one sets among them, in the second.
+    public static let preferencesFiles = ["Preferences", "Secure Preferences"]
+
+    /// The setting those say, for a profile Chromium hasn't loaded in this session.
+    public init(preferencesFiles files: [Data]) {
+        self = files.lazy.map { ProxySetting(preferencesFile: $0) }.first { $0 != .system } ?? .system
+    }
+
+    /// What one of the files says. An extension keeps the proxy it sets among its own settings: whether it is on now isn't
+    /// read, so it counts.
     public init(preferencesFile data: Data) {
+        // Most have none, and the file can be megabytes: it is read as JSON only when the word is in it.
+        guard data.range(of: Data(#""proxy""#.utf8)) != nil else { self = .system; return }
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { self = .system; return }
         if let proxy = root["proxy"] as? [String: Any], let json = try? JSONSerialization.data(withJSONObject: proxy) {
             self.init(prefJSON: String(data: json, encoding: .utf8))

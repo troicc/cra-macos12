@@ -470,6 +470,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 case .tab(let profile):
                     // The window in use, and a space on the profile whose extension asked (#107).
                     let window = self.useNormalWindow()
+                    // An extension running in a container's own folder: its page stays in the container, as from the handler below.
+                    if let container = TabContainerRule.forExtensionTab(extensionProfile: profile, inUse: nil, in: self.store.tabContainers) {
+                        _ = self.store.createTab(url: url, window: window.windowID, container: container)
+                        window.showWindow(nil)
+                        return
+                    }
                     let opened = self.openExtensionPage(url, window: window.windowID, profile: profile, askedByCra: false)
                     if opened?.forward != false { window.showWindow(nil) }
                     // Behind, in another space, it loads all the same, as in Chrome.

@@ -1,0 +1,24 @@
+# New Space while a space's theme editor is open: the editor ends first and keeps what was chosen in it. It stayed open, and
+# as it closed later it kept the new space's own theme, shown on the space meanwhile: Cancel left the space in the colours of
+# a space that was never made, and they were saved.
+budget rss=800 stalls50=20
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true}
+wait 2
+cra://debug?activate=1
+wait 1
+cra://debug?themeEditor=1
+wait 1.5
+cra://debug?themeEditor=hex:3b5ba5
+expect-log theme editor hex 3b5ba5: entered key=#3B5BA5,#[0-9A-F]{6}$
+cra://action/newSpace
+expect-log space creation opens
+wait 1
+cra://debug?spaceCreation=cancel
+expect-log space creation cancelled
+wait 1
+cra://debug?themeEditor=1
+wait 1.5
+cra://debug?themeEditor=hexField:after
+expect-log theme editor hex field after: #3B5BA5$
+reject-log fault:

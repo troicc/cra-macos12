@@ -18,6 +18,8 @@ final class SiteIconLoader {
     private let deadline: Duration
     /// The session a profile's requests go by: this one, or one through its proxy (NetworkPrivacy.install, ProfileRoute).
     static var route: (URLSession, _ profilePath: String?) -> URLSession = { session, _ in session }
+    /// Whether that session gets an answer. With a proxy of its own a profile answers only once something has it loaded.
+    static var isUp: (_ profilePath: String?) -> Bool = { _ in true }
 
     /// What one response may download: a home page's head is near its top, and an icon is small.
     nonisolated static let pageLimit = 512 * 1024, iconLimit = 1024 * 1024
@@ -52,6 +54,12 @@ final class SiteIconLoader {
     private func pump() {
         pumpQueued = false
         while let fetch = queue.next() {
+            // Asked now, its rows kept their globe until Cra's next launch. The rows ask again as they are drawn again.
+            guard Self.isUp(fetch.profilePath) else {
+                queue.putOff(fetch.host)
+                waiting[fetch.host] = nil
+                continue
+            }
             let session = Self.route(self.session, fetch.profilePath)
             // Through a proxy the proxy looks names up: asked here, this network's DNS would hear of every site.
             let way = Way(session: session, looksNamesUp: session === self.session)
