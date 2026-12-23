@@ -11,7 +11,9 @@ BUILT=Packages/CraCore/.build/debug
 [ -e "$BUILT/CraCore.build" ] || swift build --package-path Packages/CraCore -Xswiftc -suppress-warnings >/dev/null
 MODULES="$BUILT/Modules"; [ -d "$MODULES" ] || MODULES="$BUILT"
 OBJECTS=()
-while IFS= read -r o; do OBJECTS+=("$o"); done < <(find -L "$BUILT"/{CraCore,Perception,PerceptionCore,IssueReporting,IssueReportingPackageSupport}.build -name '*.o' 2>/dev/null)
+for t in CraCore Perception PerceptionCore IssueReporting IssueReportingPackageSupport; do
+  while IFS= read -r o; do OBJECTS+=("$o"); done < <(find -L "$BUILT/$t.build" -name '*.o' 2>/dev/null)
+done
 CRACORE=(-I "$MODULES" Sources/Cra/App/CraCoreExports.swift "${OBJECTS[@]}")
 cat > "$TEST_DIR/module.modulemap" <<MAP
 module CraEngine {
