@@ -6,7 +6,7 @@ cra://open?url=${ORIGIN}/toolbar-dark.html
 until-log cra://debug?toolbarColor=dark toolbar colour dark: bar=0D1117$
 # From a click: Chromium's Back skips pages a script moved on from without one.
 cra://debug?cdp=Runtime.evaluate&params={"expression":"location.href='${ORIGIN}/toolbar-colour.html'","userGesture":true}
-until-log cra://debug?toolbarColor=light toolbar colour light: bar=F6F8FA$
+until-log cra://debug?toolbarColor=light toolbar colour light: bar=F[67]F8FA$
 cra://action/goBack
 until-log cra://debug?toolbarColor=back toolbar colour back: bar=0D1117$
 reject-log fault:

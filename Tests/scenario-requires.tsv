@@ -207,6 +207,7 @@ extension-store-copy-install-type	engine chromium	a copied Web Store extension c
 extensions-renderer-reused-on-exit	engine chromium	the renderer is taken again by a hook of the engine's (renderer-startup-reused-process.patch)
 extension-state-kept	engine chromium	Chromium counts an extension loaded from a folder as installed anew at each start (extension-loaded-again.patch)
 extension-remove	engine chromium	on CEF the prompt to remove an extension is a bubble on the page, not a dialog (cra-extension-dialogs-parent.patch)
+extension-remove-stays-removed	engine chromium	on CEF the prompt to remove an extension is a bubble on the page, not a dialog (cra-extension-dialogs-parent.patch)
 extension-side-panel-focus	engine chromium	ends with a panel its extension opens itself, which Chrome does in a normal window only; on CEF a page's is a pop-up (extension-side-panel-keys)
 extension-window-tab-chooser	engine chromium	the tab chrome.tabs.create gives an extension is Cra's only on the engine; on CEF Cra opens the address in another
 extension-window-focus	engine chromium	on CEF a window an extension focuses and a page that asks for the front are one request (extension-window-focus.patch)

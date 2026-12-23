@@ -1800,6 +1800,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     /// Downloads whose file flew to the bin: once each, after a save panel's answer when it asks (#1645).
     private var flownDownloads: Set<UInt32> = []
 
+    /// A download another window showed starting: its file doesn't fly here too.
+    func adoptDownload(_ id: UInt32) { flownDownloads.insert(id) }
+
     /// Keeps the Library button's file current: its path once known, its Quick Look
     /// thumbnail once the download is complete (Arc showed a text file's page).
     private func updateRecentDownload(_ download: CraDownloadInfo) {

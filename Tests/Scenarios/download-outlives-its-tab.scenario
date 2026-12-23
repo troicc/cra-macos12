@@ -1,0 +1,19 @@
+# A tab closed while its download runs: the download goes on and its row says when it is done. On stock CEF (docs/macos12.md)
+# Page.close, which asks a page before its tab closes, took the page's downloads with it: the file was gone, its row ran on for
+# good, and quitting asked about it.
+home
+budget rss=600 stalls50=5
+cra://open?url=${TRICKLE}/ends.bin
+wait 2
+cra://debug?downloadState=started
+expect-log download state started: running=true progress=0.007 rows=\["0\.1/10\.0 MB
+cra://action/closeTab
+expect-log page close: a download still runs, the page goes once it is over
+expect-log tab [0-9A-F]+ close asked: forced
+wait 8
+expect-log Download finished from a http: address
+cra://debug?downloadState=done
+expect-log download state done: running=false progress=none rows=\[\] .*finished=1
+cra://debug?downloadGuards=done
+expect-log download guards done: quit=none autoUpdate=none installAndRelaunch=none$
+reject-log fault:

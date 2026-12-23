@@ -197,7 +197,7 @@
 # (Tests/Fixtures/PopupLayoutExtension) expand,
 # and ${STALL}, an address on 127.0.0.1 that takes connections and never answers (a download
 # that never ends), and ${TRICKLE}, one that answers with a 10 MB file to save, sends the first
-# 64 KB and holds the rest back (a download that stays in progress).
+# 64 KB and holds the rest back (a download that stays in progress); ${TRICKLE}/ends sends the rest 6 s later.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 ROOT="$PWD"
@@ -671,10 +671,13 @@ print(s.getsockname()[1], flush=True)
 held = []
 def serve(c):
     try:
-        c.recv(65536)
+        ends = b"GET /ends" in c.recv(65536)
         c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 10000000\r\n"
                   b"Content-Disposition: attachment; filename=\"trickle.bin\"\r\n\r\n" + b"\0" * 65536)
         held.append(c)
+        if ends:
+            time.sleep(6)
+            c.sendall(b"\0" * (10000000 - 65536))
     except OSError:
         c.close()
 while True:

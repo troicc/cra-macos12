@@ -240,6 +240,9 @@ struct IconPickerSearchField: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.07)))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
             .strokeBorder(Color.accentColor.opacity(focused.wrappedValue ? 0.75 : 0), lineWidth: 3))
+        // Once more when the popover is up: macOS 12 hands the keys to the first control in it then, the tabs over the field, and
+        // what was typed went nowhere.
+        .onAppear { DispatchQueue.main.async { focused.wrappedValue = true } }
     } }
 }
 

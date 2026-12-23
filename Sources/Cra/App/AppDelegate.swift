@@ -439,6 +439,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.startUpPages?.profileLoaded((path as NSString).lastPathComponent, at: Date())
         }
         DownloadDestinations.install(store: store)
+        CraEngineRuntime.setParkedDownloadHandler { [weak self] download, owner, incognito in
+            MainActor.assumeIsolated { self?.parkedDownload(download, owner: owner, incognito: incognito) }
+        }
         AppLinkPrompt.install()
         CraBrowser.installViewSourceHandler()
         let dropsStartUpPage = { [weak self] (url: String, profile: String?) -> Bool in

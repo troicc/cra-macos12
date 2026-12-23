@@ -8,6 +8,8 @@ import CraEngine
 /// a page without a question close through Chrome (the bridge's -browserDidClose:, which the owner passes
 /// on with `pageClosed()`); Cancel keeps it. -[CraBrowser close] never asks (it answers Leave for the page,
 /// cra-close-without-asking.patch, #705), so the owner calls it only when this says `.forced`.
+/// On stock CEF a page takes its running downloads with it, files and all. Only -close keeps it for them, so a page
+/// with one that wouldn't ask is left to that.
 @MainActor
 final class PageCloseAsk {
     enum Outcome: String { case stayed, closed, forced }
@@ -40,6 +42,23 @@ final class PageCloseAsk {
         browser.devToolsEventHandler = mine
         // The dialog events come only with the Page domain on (Cra's document-start scripts usually have it).
         browser.sendDevToolsMethod("Page.enable", params: "{}") { _, _ in }
+        arm()
+        guard browser.hasDownloads else { return close(browser) }
+        browser.sendDevToolsMethod("Runtime.evaluate", params: Self.wouldAsk) { [weak self, weak browser] result, _ in
+            let asks = result?.contains("\"value\":true") == true
+            DispatchQueue.main.async {
+                guard let self, self.done != nil else { return }
+                if asks, let browser { return self.close(browser) }
+                CraLog.note("page close: a download still runs, the page goes once it is over")
+                self.take(.failed)
+            }
+        }
+    }
+
+    /// Whether the page's beforeunload would keep it, as Chrome asks: only after the user did something on it.
+    private static let wouldAsk = #"{"returnByValue":true,"expression":"navigator.userActivation?.hasBeenActive === true && (() => { const e = document.createEvent('BeforeUnloadEvent'); e.initEvent('beforeunload', false, true); window.dispatchEvent(e); return e.defaultPrevented || !!e.returnValue })()"}"#
+
+    private func close(_ browser: CraBrowser) {
         browser.sendDevToolsMethod("Page.close", params: "{}") { [weak self] _, error in
             guard error != nil else { return }
             DispatchQueue.main.async {
@@ -47,7 +66,6 @@ final class PageCloseAsk {
                 self?.take(.failed)
             }
         }
-        arm()
     }
 
     /// The page is gone (the owner's -browserDidClose:).

@@ -319,6 +319,8 @@ CRA_EXPORT @interface CraBrowser : NSObject
 @property (nonatomic, readonly) BOOL canGoForward;
 @property (nonatomic, readonly) BOOL isCreated;
 @property (nonatomic, readonly) BOOL isClosed;
+/// A download this page started still runs. Chromium ends it with the page, so -close keeps the page, hidden, until it is over.
+@property (nonatomic, readonly) BOOL hasDownloads;
 /// YES once the page closed itself (window.close()) rather than through -close.
 @property (nonatomic, readonly) BOOL closedByPage;
 @property (nonatomic, readonly) BOOL hasDevTools;
@@ -785,6 +787,8 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
 /// the user closed). Without a handler downloads go to ~/Downloads.
 + (void)setDownloadDestinationHandler:(void (^)(NSString * _Nullable profilePath, NSString *suggestedName,
                                                 void (^completion)(NSString * _Nullable path)))handler;
+/// How a download goes whose page was closed meanwhile; `delegate` is the page's, when it is still there.
++ (void)setParkedDownloadHandler:(void (^)(CraDownloadInfo *download, id<CraBrowserDelegate> _Nullable delegate, BOOL incognito))handler;
 /// As `setDownloadDestinationHandler:`, with `saveAs` YES for a download the page's menu asked a place for (Save
 /// Image As…, Save Link As…, an extension's saveAs: true), which opens the save panel as in Chrome (#2321).
 + (void)setSaveAsDownloadDestinationHandler:(void (^)(NSString * _Nullable profilePath, NSString *suggestedName, BOOL saveAs,

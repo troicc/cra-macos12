@@ -132,6 +132,7 @@ static NSTimeInterval CraLastPressInPage(CraBrowser* o, NSEventModifierFlags* mo
 
 // Downloads whose save panel was cancelled (#190): cancelled on their next update, never shown.
 static std::set<uint32_t> g_cancelledDownloads;
+static void (^g_parkedDownloadHandler)(CraDownloadInfo*, id<CraBrowserDelegate>, BOOL) = nil;
 // Each download in progress, to pause, resume or cancel from its row (#272). Chromium's callback
 // holds the download's id, not the item, so it stays usable between updates.
 static std::map<uint32_t, CefRefPtr<CefDownloadItemCallback>> g_downloadCallbacks;
@@ -3226,10 +3227,10 @@ public:
             return;
         }
         // Save-panel cancellations belong to ordinary downloads, never agent transfers.
-        if (g_cancelledDownloads.count(item->GetId())) {
-            if (item->IsInProgress()) callback->Cancel();
-            else g_cancelledDownloads.erase(item->GetId());
-            return;
+        const bool refused = g_cancelledDownloads.count(item->GetId()) > 0;
+        if (refused) {
+            if (item->IsInProgress()) { callback->Cancel(); return; }
+            g_cancelledDownloads.erase(item->GetId());  // its row hears of the end below
         }
         if (IsStoreInstall(item)) return;
         if (item->IsInProgress()) g_downloadCallbacks[item->GetId()] = callback;
@@ -3245,7 +3246,7 @@ public:
         info.totalBytes = item->GetTotalBytes();
         info.percent = item->GetPercentComplete();
         if (item->IsComplete()) info.state = CraDownloadStateComplete;
-        else if (item->IsCanceled()) info.state = CraDownloadStateCancelled;
+        else if (refused || item->IsCanceled()) info.state = CraDownloadStateCancelled;
         else if (item->IsInterrupted()) info.state = CraDownloadStateInterrupted;
         else info.state = CraDownloadStateInProgress;
         [o downloadUpdated:info];
@@ -3597,7 +3598,7 @@ class CraDevToolsObserver : public CefDevToolsMessageObserver {
     BOOL _isSpare;
     /// Taken before Chromium had made the page: -adoptBrowser: loads its address.
     BOOL _spareTakenEarly;
-    NSMutableSet<NSNumber*>* _activeDownloads;
+    NSMutableDictionary<NSNumber*, CraDownloadInfo*>* _activeDownloads;
     BOOL _parked;
     NSUInteger _audibleChanges;
     NSString* _agentDownloadURL;
@@ -3939,6 +3940,14 @@ static BOOL g_makingSpare = NO;
 }
 
 - (void)browserClosed {
+    // Chromium ended them with the page and says nothing more: their rows ran on for good, and quitting asked about them.
+    NSArray<CraDownloadInfo*>* ended = g_quitting ? nil : _activeDownloads.allValues;
+    [_activeDownloads removeAllObjects];
+    for (CraDownloadInfo* download in ended) {
+        g_downloadCallbacks.erase(download.identifier);
+        download.state = CraDownloadStateCancelled;
+        [self downloadUpdated:download];
+    }
     _browser = nullptr;
     _agentDownloadCallback = nullptr;
     _agentDownloadUpdate = nil;
@@ -3966,11 +3975,14 @@ static BOOL g_makingSpare = NO;
     [d browserDidClose:self];
 }
 
+- (BOOL)hasDownloads { return _browser && _activeDownloads.count > 0; }
+
 - (void)downloadUpdated:(CraDownloadInfo*)download {
-    if (!_activeDownloads) _activeDownloads = [NSMutableSet set];
-    if (download.state == CraDownloadStateInProgress) [_activeDownloads addObject:@(download.identifier)];
-    else [_activeDownloads removeObject:@(download.identifier)];
-    [self.delegate browser:self didUpdateDownload:download];
+    if (!_activeDownloads) _activeDownloads = [NSMutableDictionary dictionary];
+    _activeDownloads[@(download.identifier)] = download.state == CraDownloadStateInProgress ? download : nil;
+    // A page closed meanwhile has no tab, and its window may be gone too: the app finds one that hears of it.
+    if (_parked && g_parkedDownloadHandler) g_parkedDownloadHandler(download, self.delegate, self.isIncognito);
+    else [self.delegate browser:self didUpdateDownload:download];
     if (_parked && _activeDownloads.count == 0 && _browser) _browser->GetHost()->CloseBrowser(true);
 }
 
@@ -4858,15 +4870,20 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
 + (BOOL)controlDownload:(uint32_t)identifier action:(CraDownloadControl)action {
     auto it = g_downloadCallbacks.find(identifier);
     if (it == g_downloadCallbacks.end()) return NO;
+    // Its own reference: Cancel reports the end before it returns, which takes the callback out of the map.
+    CefRefPtr<CefDownloadItemCallback> callback = it->second;
     switch (action) {
-        case CraDownloadControlPause: it->second->Pause(); break;
-        case CraDownloadControlResume: it->second->Resume(); break;
-        case CraDownloadControlCancel: it->second->Cancel(); break;
+        case CraDownloadControlPause: callback->Pause(); break;
+        case CraDownloadControlResume: callback->Resume(); break;
+        case CraDownloadControlCancel: callback->Cancel(); break;
     }
     return YES;
 }
 + (void)setProcessEventHandler:(void (^)(NSString*, NSString*, NSString*))handler { g_processEventHandler = [handler copy]; }
 + (void)setPageEndedHandler:(void (^)(CraBrowser*, NSString*, NSInteger))handler { g_pageEndedHandler = [handler copy]; }
++ (void)setParkedDownloadHandler:(void (^)(CraDownloadInfo*, id<CraBrowserDelegate>, BOOL))handler {
+    g_parkedDownloadHandler = [handler copy];
+}
 + (void)setSaveAsDownloadDestinationHandler:(void (^)(NSString*, NSString*, BOOL, void (^)(NSString*)))handler {
     g_saveAsDestinationHandler = [handler copy];
 }
