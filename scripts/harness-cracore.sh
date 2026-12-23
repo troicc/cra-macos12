@@ -65,7 +65,9 @@ EOF
       # Into the same paths every time: other arguments than the last build's compile everything again. A file is
       # changed when its bytes are, not its date: a checkout, a rebase or CI's restored cache touches them all.
       compiler=/usr/bin/xcrun out="$inc/out"
-      incremental=(-incremental -enable-incremental-file-hashing -output-file-map "$inc/map.json")
+      incremental=(-incremental -output-file-map "$inc/map.json")
+      # Swift 6.2's; the macOS 12 build is made with 6.1 (scripts/macos12/xcode.sh).
+      if xcrun swiftc -enable-incremental-file-hashing --version >/dev/null 2>&1; then incremental+=(-enable-incremental-file-hashing); fi
       mkdir -p "$out"
     fi
     # $flags unquoted on purpose: it is a list of swiftc flags, as on every harness's line.
