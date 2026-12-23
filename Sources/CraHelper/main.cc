@@ -7,6 +7,7 @@
 // stays clean, shared with the file. A dlopen after launch binds them in the process
 // instead, and every renderer, GPU and utility process kept its own dirty 12.5 MB copy.
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -95,6 +96,20 @@ class HelperApp : public CefApp {
   IMPLEMENT_REFCOUNTING(HelperApp);
 };
 
+// The Alerts helper starts without the features Chromium was started with, which come through this switch. One of them moves
+// Cra's own notifications to macOS's newer center (StockNotifications); the helper, an app of its own to macOS, stays with the
+// center it has always posted through, as upstream's does (cra-notifications-modern-client.patch).
+int WithoutFeaturesForAlerts(int argc, char* argv[]) {
+  if (argc < 1 || !strstr(argv[0], "(Alerts)")) return argc;
+  static const char kFeatures[] = "--field-trial-handle=";
+  int kept = 0;
+  for (int i = 0; i < argc; ++i) {
+    if (strncmp(argv[i], kFeatures, sizeof(kFeatures) - 1) != 0) argv[kept++] = argv[i];
+  }
+  argv[kept] = nullptr;
+  return kept;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -103,6 +118,7 @@ int main(int argc, char* argv[]) {
   if (const char* prewarm = getenv("CRA_PREWARM"); prewarm && std::string(prewarm) == "1") {
     return 0;
   }
+  argc = WithoutFeaturesForAlerts(argc, argv);
   // The seatbelt profile goes on before any of CEF's code runs (mapping the framework at
   // launch runs none). libcef_sandbox.dylib ships inside the framework (Libraries/).
   CefScopedSandboxContext sandbox_context;

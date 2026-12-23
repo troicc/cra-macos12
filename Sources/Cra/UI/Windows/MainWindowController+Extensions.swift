@@ -641,7 +641,7 @@ extension MainWindowController {
     func debugExtensionPageWindow(_ label: String) {
         guard let w = ExtensionPageWindow.shown else { return CraLog.note("extension page window \(label): closed") }
         CraLog.note("extension page window \(label) owner: " + (w.parent === window ? "main" : "other"))
-        CraLog.note("extension page window \(label) keys: " + (w.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nothing"))
+        CraLog.note("extension page window \(label) keys: " + (w.keysWindow.firstResponder.map { NSStringFromClass(type(of: $0)) } ?? "nothing"))
         guard let tip = w.popoverTip else { return CraLog.note("extension page window \(label): window") }
         CraLog.note("extension page window \(label): popover, tip \(debugButton(under: tip)), "
                     + "top=\(Int((w.frame.maxY - tip.y).rounded())) movable=\(w.isMovable ? 1 : 0)")

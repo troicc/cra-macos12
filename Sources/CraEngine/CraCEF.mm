@@ -165,9 +165,14 @@ static std::string ChromiumLabel(int ids, const char* fallback) {
     return label.empty() ? fallback : label;
 }
 
+/// Page.addScriptToEvaluateOnNewDocument params for a page that stands for an extension's side panel or popup.
+static NSString* g_panelPageStartParams = nil;
+
 /// Page.addScriptToEvaluateOnNewDocument params every page browser gets once it exists
 /// (the page's world, then Cra's isolated world).
 static NSArray<NSString*>* g_documentStartParams = nil;
+/// Which +setDocumentStartScript: call those are from: a page drops what an older one put in it (#845).
+static NSUInteger g_documentStartGeneration = 0;
 /// +setTimeZoneOverride:forProfile:, by profile path ("" is Default).
 static NSMutableDictionary<NSString*, NSString*>* g_timeZoneOverrides = nil;
 static NSString* TimeZoneOverrideKey(NSString* profilePath) { return profilePath.length ? profilePath : @""; }
@@ -530,6 +535,8 @@ static CraClient* AsCraClient(CefClient* c) {
 /// The key press that lends the page user activation, for a frame that has a video to show.
 - (void)nudgeUserActivation;
 - (void)adoptBrowser:(CefRefPtr<CefBrowser>)browser;
+/// +setDocumentStartScript: gave other scripts: the page's next document runs those.
+- (void)refreshDocumentStartScripts;
 /// A muted page's next page: Chromium's sound content setting decides the mute again on every
 /// main-frame navigation and unmutes what CEF muted, so a muted tab mutes it back (#387).
 - (void)keepAudioMuted;
@@ -555,6 +562,11 @@ static CraClient* AsCraClient(CefClient* c) {
 @property (nonatomic) cef_color_t expectedColor;
 /// What the view shows under the page: its reported background, else the canvas.
 @property (nonatomic, readonly) cef_color_t pageFill;
+/// The page has no background of its own: the reported one is its canvas's colour.
+@property (nonatomic) BOOL paintsNoBackground;
+/// Chromium's name for the frame the browser's first page is in, and whether the page shown is in it.
+@property (nonatomic, copy, nullable) NSString* firstFrame;
+@property (nonatomic) BOOL isInFirstFrame;
 @end
 
 // MARK: - CEF app
@@ -1225,6 +1237,8 @@ public:
             // The copy of the app Chrome makes at launch for its own updater: its clean-up helper crashed after an update of
             // Cra had taken the old version's folder away.
             + "MacAppCodeSignClone,"
+            // The bar Chrome draws along the bottom of an extension's new tab page, to say whose page it is. Arc has none.
+            + "NtpFooter,"
             // Chrome's "Image copied" and "Link copied" pills, after a row of the page's menu: they hang
             // over the top edge of the page's hidden Chrome window, half out of Cra's. Arc has none (#2058).
             + "ImageCopiedToast,LinkCopiedToast,VideoFrameCopiedToast,LinkToHighlightCopiedToast");
@@ -1925,12 +1939,12 @@ static NSString* HexFromCSSColor(const std::string& css) {
 
 // What the page paints behind its content: the root's background, else the body's
 // (CSS propagates it to the canvas), else the canvas colour of the page's color
-// scheme ('' before the document has a root).
+// scheme, after "canvas " ('' before the document has a root).
 #define CRA_PAGE_BACKGROUND_FN \
     "function(){var r=document.documentElement;if(!r)return '';" \
     "var bg=function(e){var c=e?getComputedStyle(e).backgroundColor:'';return c&&c!=='transparent'&&c!=='rgba(0, 0, 0, 0)'?c:'';};" \
     "var c=bg(r)||bg(document.body);" \
-    "if(!c){var d=document.createElement('div');d.style.color='Canvas';r.appendChild(d);c=getComputedStyle(d).color;d.remove();}" \
+    "if(!c){var d=document.createElement('div');d.style.color='Canvas';r.appendChild(d);c='canvas '+getComputedStyle(d).color;d.remove();}" \
     "return c;}"
 
 // Runs a page script through Cra Helper's renderer handler (Sources/CraHelper/main.cc), never
@@ -2107,6 +2121,20 @@ private:
     CefString origin_;
     CefRefPtr<CefPermissionPromptCallback> callback_;
     IMPLEMENT_REFCOUNTING(CraIgnoreAgentPermission);
+};
+
+// The place of the page on screen in Chromium's own back and forward list, and the address before it there.
+class HistoryPlaceVisitor : public CefNavigationEntryVisitor {
+public:
+    int index = -1, count = 0;
+    CefString before;
+    bool Visit(CefRefPtr<CefNavigationEntry> entry, bool current, int at, int total) override {
+        if (!current) { before = entry->GetURL(); return true; }
+        index = at;
+        count = total;
+        return false;
+    }
+    IMPLEMENT_REFCOUNTING(HistoryPlaceVisitor);
 };
 
 class CraClient : public CefClient,
@@ -2299,6 +2327,7 @@ public:
             && [o.delegate browser:o opensPeekForURL:NSStringFromCef(target_url)
                         shiftClick:target_disposition == CEF_WOD_NEW_WINDOW
                            newTab:target_disposition == CEF_WOD_NEW_FOREGROUND_TAB]) return true;
+        if (OpensIncognitoWindow(o, target_url, target_disposition, user_gesture)) return true;
         BOOL background = (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB);
         CraBrowser* host = [o.delegate browser:o popupHostForURL:NSStringFromCef(target_url) inBackground:background];
         if (!host) return true;  // blocked
@@ -2318,7 +2347,7 @@ public:
                               bool canGoForward) override {
         CraBrowser* o = owner_;
         if (!o) return;
-        if (isLoading && !o.isLoading) o.hasCommittedLoad = NO;
+        // A load that starts here may be a frame's (an ad, a sign-in check): the page stays the one that committed (#817).
         o.isLoading = isLoading;
         o.canGoBack = canGoBack;
         o.canGoForward = canGoForward;
@@ -2331,12 +2360,20 @@ public:
         // does until this one reports its own.
         CraBrowser* o = owner_;
         if (!o || !frame->IsMain()) return;
+        // Back and Forward to a page Chromium kept whole, and about:blank, begin without OnBeforeBrowse.
+        if (o.hasCommittedLoad) {
+            o.navigatingURL = NSStringFromCef(frame->GetURL());
+            NavigationStarts(o);
+        }
         favicon_->missing.clear();   // a new load asks for its icon again, as in Chrome
         if (!blocked_popups_.empty()) {
             blocked_popups_.clear();
             ReportBlockedPopups(o);
         }
         o.pageBackgroundColor = 0;
+        NSString* name = NSStringFromCef(frame->GetIdentifier());
+        if (!o.firstFrame) o.firstFrame = name;
+        o.isInFirstFrame = [name isEqualToString:o.firstFrame];
         NSString* known = o.isIncognito ? nil : SiteColor(frame->GetURL());
         o.expectedColor = ColorFromHex(known);
         if (CefRefPtr<CefBrowserView> view = CefBrowserView::GetForBrowser(browser)) view->SetBackgroundColor(o.pageFill);
@@ -2345,7 +2382,10 @@ public:
             if (known) [o.delegate browser:o didReportBackgroundColor:known];
         }
         RunPageScript(frame, "", kLoadingBackgroundProbe);
-        SetCommittedLoad(o, YES);
+        NavigationCommits(o);
+        // OnAddressChange says it again right after, but a page Chromium kept ends its load before that.
+        TellAddress(browser, o, frame->GetURL(), true);
+        address_told_ = true;
         [o keepAudioMuted];
         [o applyTimeZoneOverride];
         g_timeZoneHeard = YES;
@@ -2362,11 +2402,20 @@ public:
         return AnswerProxySignIn(o ? o.profilePath : nil, host, port, callback);
     }
 
-    void SetCommittedLoad(CraBrowser* o, BOOL committed) {
-        if (o.hasCommittedLoad == committed) return;
-        o.hasCommittedLoad = committed;
+    // A new document is on its way. Every start is told, also after one that never came (a download, a failed page): the
+    // loading bar and the Stop button, the tab's title and its page in Cra's history begin again with it.
+    void NavigationStarts(CraBrowser* o) {
+        o.navigationStarts += 1;
+        o.hasCommittedLoad = NO;
         if ([o.delegate respondsToSelector:@selector(browser:didChangeCommittedLoad:)])
-            [o.delegate browser:o didChangeCommittedLoad:committed];
+            [o.delegate browser:o didChangeCommittedLoad:NO];
+    }
+
+    void NavigationCommits(CraBrowser* o) {
+        if (o.hasCommittedLoad) return;
+        o.hasCommittedLoad = YES;
+        if ([o.delegate respondsToSelector:@selector(browser:didChangeCommittedLoad:)])
+            [o.delegate browser:o didChangeCommittedLoad:YES];
     }
 
     void OnLoadEnd(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, int httpStatusCode) override {
@@ -2386,13 +2435,18 @@ public:
         if (!frame->IsMain()) return;
         CraBrowser* o = owner_;
         if (!o) return;
-        [o.delegate browser:o didFinishLoadingURL:NSStringFromCef(frame->GetURL()) title:o.currentTitle
-                 statusCode:httpStatusCode];
+        // The page's own title: OnTitleChange comes after this, and until then `currentTitle` can be the last page's. One that
+        // has none goes into Cra's history by its address.
+        CefString url = frame->GetURL();
+        NSString* title = o.currentTitle;
+        CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
+        if (entry && entry->GetURL() == url) title = NSStringFromCef(entry->GetTitle().empty() ? url : entry->GetTitle());
+        [o.delegate browser:o didFinishLoadingURL:NSStringFromCef(url) title:title statusCode:httpStatusCode];
         // The toolbar takes the page's pixels, not its theme-color (ToolbarSampler, #629).
         RunPageScript(frame, "bg", kBackgroundProbe);
     }
 
-    // What the page scripts above send(): "pip:…", "bg:<css colour>" or "theme:<css colour>".
+    // What the page scripts above send(): "pip:…", "bg:<css colour>", "bg:canvas <css colour>" or "theme:<css colour>".
     void HandlePageMessage(CefRefPtr<CefBrowser> browser, const std::string& m) {
         if (m.compare(0, 4, "pip:") == 0) {
             CraBrowser* o = owner_;
@@ -2428,8 +2482,13 @@ public:
         const std::string bgPrefix = "bg:";
         if (m.compare(0, bgPrefix.size(), bgPrefix) == 0) {
             CraBrowser* o = owner_;
-            NSString* hex = HexFromCSSColor(m.substr(bgPrefix.size()));
+            std::string css = m.substr(bgPrefix.size());
+            const std::string canvas = "canvas ";
+            const bool canvasOnly = css.compare(0, canvas.size(), canvas) == 0;
+            if (canvasOnly) css.erase(0, canvas.size());
+            NSString* hex = HexFromCSSColor(css);
             if (o && hex.length) {
+                o.paintsNoBackground = canvasOnly;
                 // Under the page (CraChromeViewDelegate::OnThemeChanged).
                 o.pageBackgroundColor = ColorFromHex(hex);
                 if (!o.isIncognito) RememberSiteColor(browser->GetMainFrame()->GetURL(), hex);
@@ -2452,7 +2511,13 @@ public:
         CraBrowser* o = owner_;
         if ((int)errorCode == -3 /* ERR_ABORTED */) { [o mainFrameStayed:NSStringFromCef(failedUrl)]; return; }
         ReportProcessEvent(browser, @"loadError", [NSString stringWithFormat:@"%d", (int)errorCode], failedUrl);
-        [o mainFrameChanged];
+        // Chrome's error page is the tab's page now, at the address that failed, and CEF says neither: a tab whose link led to a
+        // server that was down kept the address of the page the link was on.
+        CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
+        if (o && entry && entry->GetURL() == failedUrl) {
+            NavigationCommits(o);
+            TellAddress(browser, o, failedUrl, true);
+        } else [o mainFrameChanged];
         if (o && [o.delegate respondsToSelector:@selector(browser:didFailLoadingURL:errorCode:)])
             [o.delegate browser:o didFailLoadingURL:NSStringFromCef(failedUrl) errorCode:(NSInteger)errorCode];
         // Chrome-style pages get Chrome's own error page: Reload retries the site and it
@@ -2482,17 +2547,27 @@ public:
     void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override {
         if (!frame->IsMain()) return;
         CraBrowser* o = owner_;
-        if (!o) return;
+        // With no OnLoadStart before it the page moved its own address: pushState, replaceState, a link to a part of it.
+        if (o && !std::exchange(address_told_, false)) TellAddress(browser, o, url, false);
+    }
+
+    void TellAddress(CefRefPtr<CefBrowser> browser, CraBrowser* o, const CefString& url, bool new_document) {
         // A source page (View Source, a typed view-source: address) reports the address it shows the
         // source of. Chrome and Arc show view-source: in front of it, and the tab keeps it, so a
         // relaunch opens the source again rather than the page (#348).
+        // An extension's page in the place of one of Chrome's (its new tab page) has Chrome's address, as in Chrome (#2008).
         std::string address = url.ToString();
         if (CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry()) {
             std::string shown = entry->GetDisplayURL().ToString();
-            if (shown.rfind("view-source:", 0) == 0) address = shown;
+            if (shown.rfind("view-source:", 0) == 0
+                || (shown.rfind("chrome://", 0) == 0 && address.rfind("chrome-extension://", 0) == 0)) address = shown;
         }
-        o.currentURL = [NSString stringWithUTF8String:address.c_str()] ?: @"";
-        if (o.hasCommittedLoad) [o mainFrameChanged];  // else the page being left changed its own address meanwhile
+        NSString* now = [NSString stringWithUTF8String:address.c_str()] ?: @"";
+        CefRefPtr<HistoryPlaceVisitor> place = new HistoryPlaceVisitor;
+        browser->GetHost()->GetNavigationEntries(place, false);
+        [o mainFrameAt:now index:place->index count:place->count after:NSStringFromCef(place->before) newDocument:new_document];
+        o.currentURL = now;
+        if (new_document) [o mainFrameChanged];
         [o.delegate browser:o didChangeURL:o.currentURL];
     }
 
@@ -2500,6 +2575,10 @@ public:
         CraBrowser* o = owner_;
         if (!o) return;
         o.currentTitle = NSStringFromCef(title);
+        // A page that has given no title by the end of its load comes with its address for one, as Chrome's own tabs show it.
+        // The app names such a page itself (askTitleAfterLoad, #1560); a file goes by its name.
+        CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry();
+        if (entry && entry->GetTitle().empty() && entry->GetURL().ToString().rfind("file:", 0) != 0) return;
         [o.delegate browser:o didChangeTitle:o.currentTitle];
     }
 
@@ -2649,10 +2728,7 @@ public:
         // A new page, also one started while the last is still loading: the loading bar waits
         // for its answer again.
         o.navigatingURL = NSStringFromCef(request->GetURL());
-        if (!is_redirect) {
-            o.navigationStarts += 1;
-            SetCommittedLoad(o, NO);
-        }
+        if (!is_redirect) NavigationStarts(o);
         return false;
     }
 
@@ -2684,16 +2760,32 @@ public:
                           WindowOpenDisposition target_disposition, bool user_gesture) override {
         CraBrowser* o = owner_;
         if (!o) return false;
+        // One of Chrome's own pages going on in its tab (a search or a tile on chrome://newtab).
+        if (target_disposition == CEF_WOD_CURRENT_TAB) return false;
         // A click a script made up, with ⌘ in it.
         if (OpensNewPage(target_disposition) && HoldsBackPopup(browser, o, target_url, user_gesture)) return true;
+        // Another app's address (a ⌘-clicked mail address), as from OnBeforePopup.
+        if (g_appLinkHandler && g_appLinkHandler(o, NSStringFromCef(target_url), user_gesture)) return true;
         if (OpensLittleWindow(o, target_url, target_disposition, user_gesture)) return true;
         if (OpensSplitPane(o, target_url, target_disposition, user_gesture)) return true;
         // Shift-click (Chrome: a new window).
         if (user_gesture && target_disposition == CEF_WOD_NEW_WINDOW
             && [o.delegate respondsToSelector:@selector(browser:opensPeekForURL:shiftClick:newTab:)]
             && [o.delegate browser:o opensPeekForURL:NSStringFromCef(target_url) shiftClick:YES newTab:NO]) return true;
+        if (OpensIncognitoWindow(o, target_url, target_disposition, user_gesture)) return true;
         BOOL background = (target_disposition == CEF_WOD_NEW_BACKGROUND_TAB);
-        [o.delegate browser:o requestsNewTabWithURL:NSStringFromCef(target_url) inBackground:background];
+        NSString* url = NSStringFromCef(target_url);
+        if (from_menu_ || ![o linkWantsTab:url inBackground:background])
+            [o.delegate browser:o requestsNewTabWithURL:url inBackground:background];
+        return true;
+    }
+
+    // A Shift-click that opens no Peek is Chrome's new window. From an incognito page it is a new incognito window (#907), where
+    // upstream's engine hands Cra the one Chrome opened; from any other page the link opens as a tab in front.
+    static bool OpensIncognitoWindow(CraBrowser* o, const CefString& target_url, WindowOpenDisposition disposition, bool user_gesture) {
+        if (!user_gesture || disposition != CEF_WOD_NEW_WINDOW || !o.isIncognito || !g_strayPageHandler) return false;
+        NSString* url = NSStringFromCef(target_url);
+        dispatch_async(dispatch_get_main_queue(), ^{ g_strayPageHandler(url, nil); });
         return true;
     }
 
@@ -2900,6 +2992,7 @@ public:
             case IDC_CONTENT_CONTEXT_SAVEAVAS:
                 g_saveAsAskedAt = NSProcessInfo.processInfo.systemUptime;
                 return false;
+            case IDC_CONTENT_CONTEXT_OPENLINKNEWTAB:  // Cra's row took its place; the test hook still asks for it by Chrome's name
             case kMenuOpenLinkNewTab:
                 [o.delegate browser:o requestsNewTabWithURL:NSStringFromCef(params->GetLinkUrl())
                        inBackground:g_linkMenuBackground];
@@ -2963,8 +3056,13 @@ public:
             case kMenuPictureInPicture:
                 [o requestPictureInPictureInFrame:frame automatic:NO x:params->GetXCoord() y:params->GetYCoord()];
                 return true;
-            default:
+            default: {
+                // Chrome runs the rest in this turn: a tab it opens (Search Google for “…”) is no clicked link's (OnOpenURLFromTab).
+                from_menu_ = true;
+                CefRefPtr<CraClient> client(this);
+                dispatch_async(dispatch_get_main_queue(), ^{ client->from_menu_ = false; });
                 return false;
+            }
         }
     }
 
@@ -3201,6 +3299,10 @@ private:
     int proxy_asks_ = 0;
     // The renderer ended and none has taken its place yet (setPageEndedHandler:).
     bool process_ended_ = false;
+    // OnLoadStart told the address that OnAddressChange is about to bring.
+    bool address_told_ = false;
+    // Chrome is running a command of the page's menu (OnContextMenuCommand).
+    bool from_menu_ = false;
     CefRefPtr<FaviconState> favicon_ = new FaviconState();
     // The pop-ups the page asked for without a click, oldest first (HoldsBackPopup).
     std::vector<std::pair<int, std::string>> blocked_popups_;
@@ -3339,7 +3441,12 @@ static int g_showingPageWindow = 0;
 // Chromium brings a page forward by bringing its window forward: a notification's click (window.focus(), clients.focus()), an
 // extension (chrome.windows.update), window.open of a tab that has the name. For a tab out of sight that window is an empty one
 // here, which came up unseen while the tab stayed behind. Now the tab does, as upstream's engine has it (cef-patches/
-// page-activate.patch, extension-tab-activate.patch). A page on screen, and one being made, go on as before.
+// page-activate.patch, extension-tab-activate.patch). A page on screen goes on as before.
+//
+// Chromium also makes that window key as it shows a page it has just made, and here every page has one, seen or not. The one for
+// the next tab (SparePages) is made a second after a tab took the last: whatever had the keys then lost them for a moment, the
+// command bar or a field in the middle of a word. And a Little Window forgot the app to go back to (#430) as another one opened.
+// A page being made comes up without the keys. Cra gives them to the one it opens in front.
 static void CraWatchPageWindow(NSWindow* window) {
     static Class watched;
     if (watched || !window) return;
@@ -3348,8 +3455,9 @@ static void CraWatchPageWindow(NSWindow* window) {
     Method method = class_getInstanceMethod(watched, front);
     void (*original)(NSWindow*, SEL, id) = (void (*)(NSWindow*, SEL, id))method_getImplementation(method);
     class_replaceMethod(watched, front, imp_implementationWithBlock(^(NSWindow* w, id sender) {
+        if (g_showingPageWindow > 0) { [w orderFront:sender]; return; }
         CraBrowser* page = nil;
-        if (g_showingPageWindow == 0 && !w.isVisible)
+        if (!w.isVisible)
             for (CraBrowser* b in g_allBrowsers) if (b.hostWindow == w) page = b;
         if (![page.delegate respondsToSelector:@selector(browserRequestsActivation:byPage:)]) return original(w, front, sender);
         // Not from inside Chromium's call, which goes on with the window.
@@ -3364,12 +3472,12 @@ public:
         window->AddChildView(view_);
         if (CefRefPtr<CefView> toolbar = view_->GetChromeToolbar()) toolbar->SetVisible(false);
         PlaceNewPageWindow(window);
+        CraWatchPageWindow(((__bridge NSView*)window->GetWindowHandle()).window);
         g_showingPageWindow++;
         window->Show();
         g_showingPageWindow--;
         NSView* v = (__bridge NSView*)window->GetWindowHandle();
         NotePageWindowShown(v.window);
-        CraWatchPageWindow(v.window);
         if (CraBrowser* o = owner_) [o hostWindowCreated:v.window];
     }
     bool IsFrameless(CefRefPtr<CefWindow> window) override { return true; }
@@ -3459,6 +3567,9 @@ class CraDevToolsObserver : public CefDevToolsMessageObserver {
     BOOL _agentDownloadActive;
     void (^_agentDownloadUpdate)(CraDownloadInfo*);
     CefRefPtr<CefDownloadItemCallback> _agentDownloadCallback;
+    /// Chromium's names for the document-start scripts in the page, and which +setDocumentStartScript: call they are from.
+    NSMutableArray<NSString*>* _documentStartScripts;
+    NSUInteger _documentStartGeneration;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame url:(NSString*)url delegate:(id<CraBrowserDelegate>)delegate {
@@ -3688,17 +3799,16 @@ static BOOL g_makingSpare = NO;
         browser->GetHost()->SetFocus(true);
         browser->GetHost()->SetAudioMuted(true);
     }
-    // The page agent runs new-document scripts only while its domain is enabled.
-    if (g_documentStartParams.count) [self sendDevToolsMethod:@"Page.enable" params:@"{}" completion:^(NSString*, NSString*) {}];
-    for (NSString* params in g_documentStartParams)
-        [self sendDevToolsMethod:@"Page.addScriptToEvaluateOnNewDocument" params:params
-                      completion:^(NSString*, NSString* error) {
-                          if (error) NSLog(@"Cra: document start script not installed: %@", error);
-                      }];
+    [self installDocumentStartScripts];
     // Before the first page commits: the override reaches the renderer with the navigation.
     [self applyTimeZoneOverride];
     if (_sidePanelURL) {
-        // Cra's own engine marks the page as a side panel first. This one can't: to its extension the panel is a tab.
+        // Cra's own engine marks the page as a side panel first. This one can't: to its extension the panel is a tab. The page
+        // itself is told it is in none (CraCore's ExtensionPanelPage).
+        if (g_panelPageStartParams) {
+            [self sendDevToolsMethod:@"Page.enable" params:@"{}" completion:^(NSString*, NSString*) {}];
+            [self sendDevToolsMethod:@"Page.addScriptToEvaluateOnNewDocument" params:g_panelPageStartParams completion:^(NSString*, NSString*) {}];
+        }
         NSString* url = _sidePanelURL;
         _sidePanelURL = nil;
         browser->GetMainFrame()->LoadURL(CefStringFromNS(url));
@@ -3716,6 +3826,48 @@ static BOOL g_makingSpare = NO;
         browser->GetHost()->SetFocus(true);
     }
     if (_audioMuted) browser->GetHost()->SetAudioMuted(true);
+}
+
+// The page agent runs new-document scripts only while its domain is enabled. Messages run in order, so they are in before the
+// page's first load.
+- (void)installDocumentStartScripts {
+    _documentStartGeneration = g_documentStartGeneration;
+    if (!g_documentStartParams.count) return;
+    [self sendDevToolsMethod:@"Page.enable" params:@"{}" completion:^(NSString*, NSString*) {}];
+    const NSUInteger generation = _documentStartGeneration;
+    __weak CraBrowser* weakSelf = self;
+    for (NSString* params in g_documentStartParams)
+        [self sendDevToolsMethod:@"Page.addScriptToEvaluateOnNewDocument" params:params
+                      completion:^(NSString* result, NSString* error) {
+                          if (error) { NSLog(@"Cra: document start script not installed: %@", error); return; }
+                          [weakSelf keepDocumentStartScript:result generation:generation];
+                      }];
+}
+
+/// Chromium's name for a script it took, by which it is taken out again: at once when other scripts have come meanwhile.
+- (void)keepDocumentStartScript:(NSString*)result generation:(NSUInteger)generation {
+    NSData* data = [result dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary* reply = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    NSString* script = [reply isKindOfClass:NSDictionary.class] ? reply[@"identifier"] : nil;
+    if (![script isKindOfClass:NSString.class]) return;
+    if (generation != _documentStartGeneration) { [self removeDocumentStartScript:script]; return; }
+    if (!_documentStartScripts) _documentStartScripts = [NSMutableArray array];
+    [_documentStartScripts addObject:script];
+}
+
+- (void)removeDocumentStartScript:(NSString*)script {
+    NSData* body = [NSJSONSerialization dataWithJSONObject:@{@"identifier": script} options:0 error:nil];
+    [self sendDevToolsMethod:@"Page.removeScriptToEvaluateOnNewDocument"
+                      params:[[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] completion:^(NSString*, NSString*) {}];
+}
+
+// The filter lists changed, or a site was paused or taken up again (#845). A tab kept the scripts it was made with: pausing a
+// site did nothing in the tab it was paused for, and a YouTube tab opened before the lists were read never got theirs.
+- (void)refreshDocumentStartScripts {
+    if (!_browser || _isClosed || _documentStartGeneration == g_documentStartGeneration) return;
+    for (NSString* script in _documentStartScripts) [self removeDocumentStartScript:script];
+    [_documentStartScripts removeAllObjects];
+    [self installDocumentStartScripts];
 }
 
 /// Emulation.setTimezoneOverride on the page's own DevTools session. Blink keeps one override per
@@ -3817,8 +3969,10 @@ static BOOL g_makingSpare = NO;
     }
 }
 
+- (void)mainFrameAt:(NSString*)url index:(NSInteger)index count:(NSInteger)count after:(NSString*)before newDocument:(BOOL)newDocument {}
 - (void)mainFrameChanged {}
 - (void)mainFrameStayed:(NSString*)url {}
+- (BOOL)linkWantsTab:(NSString*)url inBackground:(BOOL)background { return NO; }
 - (void)historyWasCut {
     self.canGoBack = self.canGoForward = NO;
     // A page still loading says so itself when it is done.
@@ -4209,6 +4363,9 @@ static NSView* FindRenderWidgetHostView(NSView* root) {
     if (_browser) _browser->GetMainFrame()->ExecuteJavaScript(CefStringFromNS(script), _browser->GetMainFrame()->GetURL(), 0);
 }
 - (cef_color_t)pageFill { return _pageBackgroundColor ?: _expectedColor ?: ColorFromHex(_handoverColor) ?: CraCanvasColor(); }
+- (NSString*)fillColor { return [NSString stringWithFormat:@"#%06X", self.pageFill & 0xFFFFFF]; }
+// CEF leaves the base of a page clear in the first frame a browser gets (chromiumembedded/cef#3891). In any later one it is white.
+- (BOOL)hasClearBackground { return _isInFirstFrame && (_paintsNoBackground || !_pageBackgroundColor); }
 + (NSColor*)pageCanvasColor { return PagesAreDark() ? NSColor.blackColor : NSColor.whiteColor; }
 - (void)probeBackgroundColor {
     if (_browser) RunPageScript(_browser->GetMainFrame(), "bg", kBackgroundProbe);
@@ -4462,7 +4619,10 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
         NSData* json = [NSJSONSerialization dataWithJSONObject:params options:0 error:nil];
         if (json) [all addObject:[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding]];
     }
+    if ([all isEqualToArray:g_documentStartParams ?: @[]]) return;
     g_documentStartParams = all;
+    g_documentStartGeneration += 1;
+    for (CraBrowser* page in g_allBrowsers.allObjects) [page refreshDocumentStartScripts];
 }
 + (BOOL)chromeHosting { return g_chromeHosting; }
 + (BOOL)supportsSparePages { return g_chromeHosting; }
@@ -4568,6 +4728,8 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
         new DevToolsClient(NSZeroRect, nil, nil), CefStringFromNS(url), settings, nullptr, nullptr, new SpikeBrowserViewDelegate());
     CefWindow::CreateTopLevelWindow(new SpikeWindowDelegate(view));
 }
+
++ (void)setPanelPageStartScript:(NSString*)script { g_panelPageStartParams = CraJSONString(@{@"source": script}); }
 
 + (void)setExtensionPaths:(NSArray<NSString*>*)paths profiles:(NSString*)profiles {
     g_extensionPaths = [paths copy];

@@ -53,6 +53,9 @@ extension LittleWindowController {
         barTracker.reset()
         stopBarLook()
         shell.floatsBar = floats
+        // On stock CEF the page goes into the card from inside the shell's layout (embedPage), and AppKit drops one asked for there:
+        // the bar that hides stayed above the page of every new Little Window and Peek. So once more after it.
+        DispatchQueue.main.async { [weak self] in self?.shell.needsLayout = true }
         syncTrafficLights(animated: false)
         syncBarFocusWatch()
     }

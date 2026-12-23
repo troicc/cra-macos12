@@ -1,0 +1,15 @@
+# A ⌘-clicked link to another app is asked about over its page, as the same link clicked is, and makes no tab. On stock CEF it
+# made one behind the page, with the app's address and nothing in it. No app on a Mac opens news: (app-link-blank-window).
+budget rss=700 stalls50=20
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+cra://debug?windowSize=1200x800
+cra://open?url=${PAGE}?n=page
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?cdp=Runtime.evaluate&params={"expression":"(a=>(a.href='news:command',a.textContent='link',a.style.cssText='position:fixed;inset:0;z-index:9;background:pink',document.body.append(a),'placed'))(document.createElement('a'))"}
+expect-log Cra cdp Runtime.evaluate .*"value":"placed"
+cra://debug?clickAt=760,400&mods=1048576
+expect-log page 127\.0\.0\.1 wants news:, no app opens it
+cra://debug?todayOrder=after
+expect-log today order after: \S+n=page$
+reject-log fault:

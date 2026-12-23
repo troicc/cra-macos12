@@ -383,7 +383,6 @@ reduce-motion-direct-read	UI/Boosts/BoostEditor.swift	1
 reduce-motion-direct-read	UI/Home/HomeKit.swift	1
 reduce-motion-direct-read	UI/PictureInPicture/PictureInPictureChrome.swift	1
 reduce-motion-direct-read	UI/Settings/MemberCardView.swift	1
-reduce-motion-direct-read	UI/Sidebar/List/SidebarRowViews.swift	1
 reduce-motion-direct-read	UI/Sidebar/List/SidebarView.swift	1
 reduce-motion-direct-read	UI/Windows/ExtensionPopupWindow.swift	1
 reduce-motion-direct-read	UI/Windows/SpaceStyleEditor.swift	6

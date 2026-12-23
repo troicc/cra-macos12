@@ -84,16 +84,17 @@ public struct TabSleepPolicy: Equatable, Sendable {
     /// pages wrote twelve identical lines). Hosts only, as everywhere in the log.
     public struct PassLog: Equatable, Sendable {
         public var reason: Reason
-        private var pages: [(host: String, minutes: Int, discarded: Bool, processEnded: Bool)] = []
+        private var pages: [(host: String, minutes: Int, discarded: Bool, processEnded: Bool, webKit: Bool)] = []
 
         public init(reason: Reason) { self.reason = reason }
 
         public static func == (a: PassLog, b: PassLog) -> Bool { a.reason == b.reason && a.lines == b.lines }
 
         /// A page the pass closed: discarded in place, or unloaded when it wasn't (a split's copy, or Cra.discard
-        /// answered an error).
-        public mutating func closed(host: String, hiddenFor: TimeInterval, discarded: Bool, processEnded: Bool) {
-            pages.append((host, Int(max(hiddenFor, 0) / 60), discarded, processEnded))
+        /// answered an error). `webKit`: a page of Safari's engine, which is always unloaded, on a line of its own: on
+        /// stock CEF (docs/macos12.md) Chromium's pages are too.
+        public mutating func closed(host: String, hiddenFor: TimeInterval, discarded: Bool, processEnded: Bool, webKit: Bool = false) {
+            pages.append((host, Int(max(hiddenFor, 0) / 60), discarded, processEnded, webKit))
         }
 
         /// A page the pass asked that refused (BrowserManager's probes: typed, beforeunload, call…).
@@ -121,8 +122,9 @@ public struct TabSleepPolicy: Equatable, Sendable {
         private var closedLines: [String] {
             let why = reason == .memoryPressure ? ", the Mac is short of memory" : reason == .splitCopy ? ", a split shows its copy"
                 : reason == .runaway ? ", its process ran away" : ""
-            return [(true, "discards"), (false, "unloads")].compactMap { discarded, verb in
-                let ps = pages.filter { $0.discarded == discarded }
+            let groups = [("discards", pages.filter(\.discarded)), ("unloads", pages.filter { !$0.discarded && !$0.webKit }),
+                          ("unloads", pages.filter { !$0.discarded && $0.webKit })]
+            return groups.compactMap { verb, ps in
                 guard !ps.isEmpty else { return nil }
                 var counts: [String: Int] = [:], order: [String] = []
                 for p in ps {

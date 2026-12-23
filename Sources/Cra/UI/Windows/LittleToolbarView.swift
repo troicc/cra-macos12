@@ -374,6 +374,9 @@ final class LittleToolbarView: NSView {
 /// responder chain and decides by place (LittleToolbarView.mouseUp), and never moves the window.
 private class LittleControlArea: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
+    /// In the title bar's band, the strip's upper part, AppKit asks this instead, as for the toolbar's buttons.
+    @objc(_opaqueRectForWindowMoveWhenInTitlebar)
+    func titlebarDragExclusion() -> NSRect { isHidden ? .zero : bounds }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// What is in it only draws. A label says a press on it moves the window.
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }

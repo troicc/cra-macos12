@@ -243,7 +243,7 @@ final class ExtensionSidePanelController: NSObject, @preconcurrency CraBrowserDe
 
     private func hasFocus(for b: CraBrowser) -> Bool {
         guard let responder = mainWindow?.firstResponder as? NSView else { return false }
-        return responder.isDescendant(of: b.containerView)
+        return responder.isDescendant(of: b.pageInputView)
     }
 
     private func requestFocus(for b: CraBrowser) {
@@ -257,10 +257,11 @@ final class ExtensionSidePanelController: NSObject, @preconcurrency CraBrowserDe
             pendingFocusBrowser = nil
             return
         }
-        guard b.containerView.window === mainWindow else { return }
+        let input = b.pageInputView
+        guard input.window === mainWindow else { return }
         pendingFocusBrowser = nil
         if !mainWindow.isKeyWindow, mainWindow.canBecomeKey { mainWindow.makeKey() }
-        if let render = EmbeddedPages.renderView(in: b.containerView) { mainWindow.makeFirstResponder(render) }
+        if let render = EmbeddedPages.renderView(in: input) { mainWindow.makeFirstResponder(render) }
         b.setFocused(true)
     }
 
@@ -551,9 +552,13 @@ final class ExtensionSidePanelController: NSObject, @preconcurrency CraBrowserDe
             // a hidden tab's window is. Left on screen it stayed where the panel was, outside
             // a window that had just shrunk.
             if pendingFocusBrowser === b { pendingFocusBrowser = nil }
+            let hadFocus = hasFocus(for: b)
             host.contentView?.isHidden = true
             if let views = EmbeddedPages.pageViews(of: host) { for v in views { v.removeFromSuperview() } }
             if host.isVisible { host.orderOut(nil) }
+            if ExtensionSidePanelFocus.returnsToPage(hadFocus: hadFocus, peekOpen: owner?.hasOpenInWindowPeek ?? false, context: focusContext) {
+                owner?.returnFocusFromSidePanel()
+            }
             return
         }
         // Back from hidden: ordering out can take a child window off its parent.

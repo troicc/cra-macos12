@@ -12,6 +12,8 @@ enum StockFeatures {
             let manifest = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             return ExtensionStore.chromiumID(key: manifest?["key"] as? String, folder: folder)
         }
+        let notifies = ChromiumStartFeatures.notificationCenterUsable(bundleIdentifier: Bundle.main.bundleIdentifier, bundlePath: Bundle.main.bundlePath)
         return [ManifestV2Exceptions.feature(ids: [UBlockOrigin.extensionID, UBlockOrigin.webStoreID] + copies) { Array(Insecure.SHA1.hash(data: $0)) }]
+            + StockNotifications.features(notificationCenterUsable: notifies)
     }
 }

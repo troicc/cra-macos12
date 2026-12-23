@@ -163,6 +163,15 @@ struct TabSleepPolicyTests {
         #expect(pressure.lines == ["tab sleep discards github.com (hidden 6 min, the Mac is short of memory)"])
     }
 
+    /// Stock CEF (docs/macos12.md) can't discard a page in place, so Chromium's are unloaded as WebKit's are: a line for each engine.
+    @Test func eachEnginesUnloadedPagesHaveALine() {
+        var log = TabSleepPolicy.PassLog(reason: .timer)
+        for host in ["127.0.0.1", "localhost", "127.0.0.1"] {
+            log.closed(host: host, hiddenFor: 60, discarded: false, processEnded: false, webKit: host == "localhost")
+        }
+        #expect(log.lines == ["tab sleep unloads 127.0.0.1 ×2 (2 pages hidden 1 min)", "tab sleep unloads localhost (hidden 1 min)"])
+    }
+
     /// A sweep that asks no page says why (#237: two pressure sweeps logged their cap and then
     /// nothing; the pages were 2 and 4 minutes out of sight, under the 5-minute floor).
     @Test(.bug("https://github.com/crabrowser/cra/issues/237")) func emptySweepSaysWhy() {

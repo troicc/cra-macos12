@@ -1,0 +1,12 @@
+# Back brings the page left before out of Chromium's cache, with no request. The toolbar takes that page's colour again, as for
+# any page. On stock CEF (docs/macos12.md) nothing told Cra that another page had come: the bar kept the colour of the one left,
+# and that one's picture stayed on the tab's card in ⌃Tab.
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": true}
+cra://open?url=${ORIGIN}/toolbar-dark.html
+until-log cra://debug?toolbarColor=dark toolbar colour dark: bar=0D1117$
+# From a click: Chromium's Back skips pages a script moved on from without one.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.href='${ORIGIN}/toolbar-colour.html'","userGesture":true}
+until-log cra://debug?toolbarColor=light toolbar colour light: bar=F6F8FA$
+cra://action/goBack
+until-log cra://debug?toolbarColor=back toolbar colour back: bar=0D1117$
+reject-log fault:

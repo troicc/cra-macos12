@@ -212,10 +212,11 @@ extension MainWindowController {
         if EmbeddedPages.isHost(w), let views = EmbeddedPages.pageViews(of: w) {
             for v in views where v.superview !== w.contentView { v.removeFromSuperview() }
         }
-        guard w.isVisible else { return }
-        w.orderOut(nil)
         // On CEF a new background page started in a 10 pt window. Let it lay out at
-        // the pane size before autofocus can scroll its player off the top.
+        // the pane size before autofocus can scroll its player off the top. A page
+        // made ahead (SparePages) waits in such a window, out of sight already.
+        guard w.isVisible || PageWindowStart.isNew(w.frame.size) else { return }
+        w.orderOut(nil)
         let pane = shell.webContainer
         if w.parent == nil, !pane.bounds.isEmpty {
             w.setFrame(window.convertToScreen(pane.convert(pane.bounds, to: nil)), display: false)
@@ -241,6 +242,13 @@ extension MainWindowController {
         ensureOverlayPanel()
         let visibleIDs = Set(browsers.visibleTabIDs)
         let focused = browsers.visibleRuntime?.hostWindow
+        // On stock CEF a page's window goes into this one, and macOS goes to a Space not in front for it as for the panels (#1774):
+        // a tab open in two windows came back to the one not in use and took the person there. The page is in its card at once,
+        // and its window follows when this one is in sight again (raiseOverlayPanelsIfBack).
+        let takesPages = ChildWindowRaise.takesPageNow(windowVisible: window.isVisible, onActiveSpace: window.isOnActiveSpace,
+                                                       heldBack: app.windowsHeldBack, inUse: store.activeWindowID == windowID,
+                                                       appActive: NSApp.isActive)
+        pageWindowsWait = false
         for (id, rt) in browsers.runtimes {
             guard let w = rt.hostWindow else {
                 if visibleIDs.contains(id) { updatePageTopGrabber(id, from: nil) }
@@ -277,7 +285,8 @@ extension MainWindowController {
                     cv.layer?.maskedCorners = cv.isFlipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
                     cv.layer?.masksToBounds = true
                 }
-                window.addChildWindow(w, ordered: .above)
+                // One just made has come up on the Space in front: out of sight until this window is there.
+                if takesPages { window.addChildWindow(w, ordered: .above) } else { w.orderOut(nil) }
             }
             // Hidden pages are not kept in step with the panes, so size this one before it shows.
             positionPageWindows(lastPaneFrames)
@@ -285,7 +294,9 @@ extension MainWindowController {
             embedPage(id, from: w)
             updatePageTopGrabber(id, from: w)
             // Ordering a window that is already showing is a window server round trip too.
-            if !w.isVisible { w.orderFront(nil) }
+            if !w.isVisible {
+                if takesPages { w.orderFront(nil) } else { pageWindowsWait = true }
+            }
             if focus, w === focused, EmbeddedPages.isEnabled, browsers.visibleDevToolsWindow == nil {
                 // Focus goes to the page inside this window; one not embedded yet takes it when it is.
                 embedFocusTab = id
@@ -340,7 +351,10 @@ extension MainWindowController {
             guard let at = rt.hiddenAt, rt.hostWindow != nil, !visible.contains(rt.tabID) else { return nil }
             return .init(id: rt.tabID, hiddenAt: at, releasedFor: rt.hiddenFrameReleasedFor)
         }
-        guard let window else { return }
+        // Not while the window is on a Space not in front: macOS would go there for a window ordered into it (#1774). There is
+        // another pass a minute later.
+        guard let window, ChildWindowRaise.raisesNow(windowVisible: window.isVisible, onActiveSpace: window.isOnActiveSpace,
+                                                    heldBack: app.windowsHeldBack) else { return }
         let pass = HiddenFrameRelease.pass(HiddenFrameRelease.due(hidden, visible: visible.count, now: now).filter { id in
             guard let w = browsers.runtime(for: id)?.hostWindow else { return false }
             return !w.isVisible && w.parent == nil && !releasingFrames.contains(id)

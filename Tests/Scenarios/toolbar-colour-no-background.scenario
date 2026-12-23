@@ -1,0 +1,21 @@
+# A page with no background of its own is white, and so is the toolbar over it: in a tab's first page, on a spare page, and in
+# the pages after it. Stock CEF leaves the first page of a tab clear there (docs/macos12.md), and its screenshot was black: a
+# black bar over a white page, and a black card for it in ⌃Tab.
+budget rss=900 stalls50=30
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": true}
+# Light websites, whatever the Mac's appearance.
+cra://action/appearanceLight
+cra://open?url=${PAGE}?n=first
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+until-log cra://debug?toolbarColor=first toolbar colour first: bar=FFFFFF$
+cra://debug?pagePixel=first&x=600&y=4
+expect-log Cra page pixel first: 255/255/255
+# The next tab's page was made ahead (SparePages).
+cra://open?url=${PAGE}?n=spare
+until-log cra://debug?toolbarColor=spare toolbar colour spare: bar=FFFFFF$
+cra://navigate?url=${ORIGIN}/toolbar-dark.html
+until-log cra://debug?toolbarColor=dark toolbar colour dark: bar=0D1117$
+cra://navigate?url=${PAGE}?n=later
+until-log cra://debug?toolbarColor=later toolbar colour later: bar=FFFFFF$
+cra://action/appearanceAutomatic
+reject-log fault:

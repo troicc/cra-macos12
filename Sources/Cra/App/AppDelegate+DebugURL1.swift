@@ -1528,6 +1528,8 @@ extension AppDelegate {
         func frameHost(in root: CALayer) -> CALayer? {
             guard !root.isHidden, root.opacity > 0 else { return nil }
             if String(describing: type(of: root)) == "CALayerHost" { return root }
+            // Without a GPU (GitHub's Intel Macs) stock Chromium hands its frames over as pictures, in a layer of its own.
+            if let picture = root.contents, String(describing: type(of: picture as AnyObject)) == "IOSurface" { return root }
             for child in root.sublayers ?? [] {
                 if let host = frameHost(in: child) { return host }
             }

@@ -588,8 +588,7 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
 /// Run in every frame of every page browser before the page's own scripts (and once in the
 /// document already loaded): `script` in the page's world, `isolatedScript` in the isolated
 /// world named `world` (invisible to the page). Set before browsers are created; set again (the filter
-/// lists' scriptlets changed, #845), pages already open run the new scripts from their next document on
-/// (the Chromium engine; CEF pages keep theirs until they are made again).
+/// lists' scriptlets changed, #845), pages already open run the new scripts from their next document on.
 + (void)setDocumentStartScript:(NSString *)script isolatedScript:(NSString *)isolatedScript world:(NSString *)world;
 /// Third-party ad and tracker blocking: subresource and subframe requests whose host
 /// (or a parent domain) is on the blocked list are cancelled when they are third-party

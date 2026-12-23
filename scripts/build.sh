@@ -263,7 +263,9 @@ for exe in "$APP/Contents/MacOS/$EXE" "$APP/Contents/MacOS/CraPluginHost" "$APP"
   [ -e "$exe" ] || continue
   lipo "$exe" -verify_arch "$ARCH" || { echo "$exe has no $ARCH code: $(lipo -archs "$exe")" >&2; exit 1; }
 done
-if [ "$CONFIG" = release ]; then
+# The CEF build keeps its names: its workflow keeps the app alone, no dSYMs, so a crash report from the Mac it is for, and the
+# frames Cra's own log names (StackFrameName), would be numbers.
+if [ "$CONFIG" = release ] && [ "$ENGINE" != cef ]; then
   scripts/strip-release-binaries.sh "$STAGE/dSYMs" \
     --exec "$APP/Contents/MacOS/$EXE" \
     --exec "$APP/Contents/MacOS/CraPluginHost" \

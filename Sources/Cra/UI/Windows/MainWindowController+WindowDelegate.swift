@@ -367,8 +367,9 @@ extension MainWindowController {
     /// ChildWindowRaise (#1774): the panels that waited while the window was on another Space go back on top once it is
     /// in sight again (seen, or made key), each in its place.
     func raiseOverlayPanelsIfBack() {
-        guard overlayRaiseWaits, let window, window.isOnActiveSpace else { return }
+        guard overlayRaiseWaits || pageWindowsWait, let window, window.isOnActiveSpace else { return }
         CraLog.note("window back on the Space in front: its panels go back on top")
+        if pageWindowsWait { browserManagerPageWindowsChanged(focus: false) }
         raiseOverlayPanels()
     }
 

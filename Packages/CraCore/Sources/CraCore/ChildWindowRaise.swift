@@ -15,4 +15,12 @@ public enum ChildWindowRaise {
     public static func raisesNow(windowVisible: Bool, onActiveSpace: Bool, heldBack: Bool) -> Bool {
         (windowVisible || !heldBack) && raisesNow(windowVisible: windowVisible, onActiveSpace: onActiveSpace)
     }
+
+    /// Whether a shown page's own window, which every page has on stock CEF, goes into the browser window now. A page
+    /// draws only while its window is on screen, so the browser window in use of the app in front takes it at once:
+    /// macOS is on its way to that Space already. Any other waits as its panels do.
+    public static func takesPageNow(windowVisible: Bool, onActiveSpace: Bool, heldBack: Bool, inUse: Bool, appActive: Bool) -> Bool {
+        raisesNow(windowVisible: windowVisible, onActiveSpace: onActiveSpace, heldBack: heldBack)
+            || (windowVisible && inUse && appActive)
+    }
 }

@@ -8,6 +8,15 @@ import UniformTypeIdentifiers
 // MARK: - onChange with the old and the new value (macOS 14)
 
 private struct OnChangeOfBoth<Value: Equatable>: ViewModifier {
+    /// The value and the action made with it. Before macOS 14 SwiftUI runs the action of the body the change ended, which sees
+    /// everything else as it was then too: a new search in the icon picker scrolled to the last one's first symbol, and Settings'
+    /// search went back to the row it had found as that row's light went out. The new body's action comes with the new value.
+    private struct Watched: Equatable {
+        let value: Value
+        let action: (Value, Value) -> Void
+        static func == (a: Watched, b: Watched) -> Bool { a.value == b.value }
+    }
+
     let value: Value
     let initial: Bool
     let action: (Value, Value) -> Void
@@ -16,7 +25,7 @@ private struct OnChangeOfBoth<Value: Equatable>: ViewModifier {
         content
             .onAppear { if initial { action(value, value) } }
             // The capture list holds the value this body was made with: the old one when the change comes.
-            .onChange(of: value, perform: { [value] new in action(value, new) })
+            .onChange(of: Watched(value: value, action: action), perform: { [value] new in new.action(value, new.value) })
     }
 }
 

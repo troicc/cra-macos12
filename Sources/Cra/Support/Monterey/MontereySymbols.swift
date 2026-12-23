@@ -32,6 +32,12 @@ enum MontereySymbols {
         return systemHas(name) || ionicons[name] != nil
     }
 
+    /// The same without the Ionicons ones, for a picture that is always an SF Symbol: a folder's.
+    static func isSystems(_ name: String) -> Bool {
+        if #available(macOS 13.0, *) { return true }
+        return systemHas(name)
+    }
+
     /// `name`, or the nearest symbol this macOS has, for SwiftUI's `Image(systemName:)`.
     static func name(_ name: String) -> String {
         if #available(macOS 13.0, *) { return name }

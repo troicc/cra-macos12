@@ -1,0 +1,20 @@
+# ⌘T a moment after a new tab, and the command bar keeps what is typed. The page for the tab after it (SparePages) is made a
+# second after this one took the last, and on stock CEF every page has a window of its own: Chromium made that one key as it
+# showed it, and the bar closed with the word half typed. The copy is in front for real (requires screen): keys go to a window
+# of the app in front only.
+requires screen
+env CRA_TEST_BACKGROUND=0
+budget rss=900 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+cra://open?url=${PAGE}?n=first
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?activate=1
+wait 3
+cra://open?url=${PAGE}?n=second
+expect-log takes a spare page
+cra://action/newTab
+# The time is the test: the next page is made 1 s after the last was taken (SparePage.refillDelay).
+wait 2.5
+cra://debug?commandBarKeys=typing
+expect-log command bar keys typing: open=1 panelKey=1 craActive=1
+reject-log command bar lost the keys

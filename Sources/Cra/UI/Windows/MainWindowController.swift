@@ -699,6 +699,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, BrowserM
     var findParked = false
     /// ChildWindowRaise (#1774): the panels wait to go back on top until the window is on the Space in front again.
     var overlayRaiseWaits = false
+    /// A shown page's own window, on stock CEF, waits with them to hang on this one.
+    var pageWindowsWait = false
 
     /// ⌘F waiting for the page's selection (FindCommand.selectionWait); a newer ⌘F replaces it.
     var findSelectionWait: ScheduledWork?

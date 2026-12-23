@@ -1337,7 +1337,7 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
             Perf.count(.tabSlept, policy.reason.rawValue)
             if !rt.browser.isIncognito {
                 pass.log.closed(host: CraLog.host(url), hiddenFor: self.clock.now.timeIntervalSince(rt.hiddenAt ?? self.clock.now),
-                                discarded: discarded, processEnded: reply?["processEnded"] as? Bool == true)
+                                discarded: discarded, processEnded: reply?["processEnded"] as? Bool == true, webKit: rt.browser is WebKitBrowser)
             }
             guard discarded else { return self.unload(id) }
             // The browser process keeps what the page's end freed, as after a close: a pass of sleeping tabs gives it back.

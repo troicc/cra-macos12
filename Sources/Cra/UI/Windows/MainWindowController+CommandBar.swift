@@ -260,6 +260,8 @@ extension MainWindowController {
             guard let self, self.commandBar.isOpen, !self.commandPanel.isKeyWindow else { return }
             guard CommandBarClosing.closesBar(lostKeysTo: holder) else { self.commandBarWaitsForCra(); return }
             self.commandBarClosingClick.panelClosed(byMouseDownAt: clickAt)
+            // Drawn in the window, the bar is gone before the window looks at the press, which was the bar's (sheetOrMenuTakes).
+            if let clickAt { self.pressClosedOverlayAt = clickAt }
             self.commandBarLostKeysTo = holder
             self.commandBar.close()
         })

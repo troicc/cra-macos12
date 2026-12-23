@@ -10,9 +10,15 @@ cra://debug?pageJS=chrome.developerPrivate.updateProfileConfiguration({inDevelop
 wait 1
 cra://debug?dropFile=${FIXTURES}/Dropped.crx
 expect-log dropFile: entered=.* performed=true
-wait 2
-cra://debug?pageDialogs=install&press=Add extension
-expect-log page dialogs install: pressed Add extension
+expect-log Chromium dialog [0-9]+ shown over window
+# Chromium moves such a dialog of its own, off every screen on some Macs: it goes back over the window (chromium-dialog-moved).
+cra://debug?chromiumDialogMove=-224,944
+expect-log Chromium dialog moved to -224,944
+# Chromium ignores a press in the first moments a dialog shows (its input protection).
+wait 1
+cra://debug?chromiumDialogs=Add extension
+expect-log Chromium dialogs: frame=\{\{.*\}\} over=\{\{.*\}\} onScreen=true titleBarHidden=true
+expect-log Chromium dialog pressed Add extension
 wait 4
 cra://debug?pageDialogs=added
 expect-log page dialogs added: n=0

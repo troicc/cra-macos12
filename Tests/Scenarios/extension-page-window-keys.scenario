@@ -1,0 +1,44 @@
+# An extension's popup in a window of Cra's own, on a stock CEF (docs/macos12.md): over a WebKit page (a DRM service), or with
+# no tab open, there is no page for Chrome's popup. The popup's page is in Chrome's window there, hung on Cra's, and Cra's took
+# the keys back from it as the popup came up: typing, Return and Esc reached no page before a click in it (1Password's search
+# field), and macOS beeped. On the engine the page is in Cra's window itself, and is no tab to its extension
+# (webkit-extension-popup-keys).
+requires engine cef on the engine the popup's page is in Cra's window itself (webkit-extension-popup-keys)
+budget rss=900 stalls50=20
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": true, "autoPictureInPictureSites": {"localhost": false}}
+cra://debug?installExtension=${FIXTURES}/PopupLayoutExtension
+relaunch
+cra://debug?windowSize=1200x800
+# The fixture's content script tells the popup where the fixture server is, and ("keys") to say which keys its page gets and to
+# keep the first Esc for itself.
+cra://open?url=${PAGE}?n=chromium-keys
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?pinExtension=${POPUP_LAYOUT_EXTENSION_ID}
+wait 2
+cra://open?url=${WEBKIT}/page.html?n=webkit
+expect-log loaded localhost \(HTTP 200\)
+wait 1
+cra://debug?extensionAction=${POPUP_LAYOUT_EXTENSION_ID}
+expect-log extension popup page in its own window
+expect-log "GET /page\.html\?n=popup-layout-tab
+expect-log extension page window revealed
+wait 1
+# The popup's page has the keys, with no click in it.
+cra://debug?extensionPageWindow=opened
+expect-log extension page window opened keys: RenderWidgetHostViewCocoa$
+cra://debug?key=%0D,36,0&target=popup
+expect-log "GET /page\.html\?n=popup-layout-key-enter HTTP
+# The page takes the first Esc itself: the popup stays open.
+cra://debug?key=%1B,53,0&target=popup
+expect-log "GET /page\.html\?n=popup-layout-key-escape-kept HTTP
+wait 1
+cra://debug?extensionPageWindow=kept
+expect-log extension page window kept owner: main$
+reject-log extension page window closed by Esc
+# The page leaves the next Esc alone: it closes the popup.
+cra://debug?key=%1B,53,0&target=popup
+expect-log extension page window closed by Esc
+wait 1
+cra://debug?extensionPageWindow=after
+expect-log extension page window after: closed
+reject-log fault:

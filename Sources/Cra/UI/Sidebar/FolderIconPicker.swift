@@ -42,7 +42,7 @@ struct FolderIconPicker: View {
             .frame(height: 18)
             .padding(.top, 13.5)
             SpaceSymbolGrid(current: current?.pickerID, query: $query, searchFocused: $searchFocused,
-                            suggestions: FolderIconPick.pickerSuggestions, artwork: Self.artwork) { id in
+                            suggestions: Self.suggestions, artwork: Self.artwork) { id in
                 if let pick = FolderIconPick(pickerID: id) { onPick(pick) }
             }
         }
@@ -51,6 +51,12 @@ struct FolderIconPicker: View {
         .background(IconPickerEscapeWatch(searchText: query) { query = "" })
         .onAppear { searchFocused = true }
     } }
+
+    /// Without the symbols this macOS lacks, as the search leaves them out: a cat picked on macOS 12 was a paw print on the
+    /// folder, and a mountain a triangle (MontereySymbols).
+    private static let suggestions: [String] = FolderIconPick.pickerSuggestions.filter {
+        Self.artwork($0) != nil || MontereySymbols.isSystems($0)
+    }
 
     /// Arc's glyphs are the folder's own artwork; every other cell is an SF Symbol.
     private static func artwork(_ id: String) -> (image: NSImage, title: String)? {
@@ -105,7 +111,7 @@ extension FolderIconPicker {
                                      onPick: { set(.emoji($0)) },
                                      onPickSymbol: { if let pick = FolderIconPick(pickerID: $0) { set(pick) } },
                                      onRemove: { set(nil) },
-                                     symbolSuggestions: FolderIconPick.pickerSuggestions, symbolArtwork: artwork,
+                                     symbolSuggestions: suggestions, symbolArtwork: artwork,
                                      suggested: FolderIconSuggestionService.shared.suggestions(for: id, store: store),
                                      footer: AnyView(place))
         let host = NSHostingController(rootView: picker)

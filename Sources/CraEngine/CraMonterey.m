@@ -16,9 +16,10 @@ static char kIgnoresSafeArea;
 @end
 
 /// The rect of a view in the title bar's band (the top 28 pt) that macOS leaves out of window drags, which the window server
-/// starts itself. Since macOS 14 AppKit goes by mouseDownCanMoveWindow. On 12 and 13 it leaves out only a view that accepts
-/// first responder and handles mouseDown:. On the upper part of Cra's sidebar and toolbar buttons the window moved with the
-/// press, from the first point the pointer moved: a click nudged the window, and a drag of the bar ended as a click on it.
+/// starts itself. On 12 and 13 it leaves out only a view that accepts first responder and handles mouseDown:. On the upper
+/// part of Cra's sidebar and toolbar buttons the window moved with the press, from the first point the pointer moved: a click
+/// nudged the window, and a drag of the bar ended as a click on it. Newer ones are left as they are, and there a button in the
+/// band gives the rect itself (titlebarDragExclusion): with mouseDownCanMoveWindow alone the window still moved on macOS 15.
 /// The answer is AppKit's own for the rest of the window: nothing where mouseDownCanMoveWindow, else what shows of the view.
 static NSRect (*gOpaqueRect)(NSView *, SEL);
 static NSRect CraOpaqueRect(NSView *self, SEL _cmd) {

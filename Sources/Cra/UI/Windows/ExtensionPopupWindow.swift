@@ -674,7 +674,7 @@ final class ExtensionPopupWindow: NSWindow {
 
     /// The window that has the keyboard while a popup is up (Chrome's bubble, or the page window that stands in for
     /// a popup), for a scenario's keys (#727).
-    static var keyboardWindow: NSWindow? { current?.bubble ?? ExtensionPageWindow.shown }
+    static var keyboardWindow: NSWindow? { current?.bubble ?? ExtensionPageWindow.shown?.keysWindow }
     /// The frame (screen) of the popup on screen, nil while none is.
     static var shownFrame: NSRect? { current?.frame }
 
@@ -1005,7 +1005,10 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         // is in this window and takes the keys here, as a tab's does in the browser window (focusEmbeddedPage). Without
         // it, Return and Esc reached no page and macOS beeped (1Password's popup on a WebKit page). setFocused leaves
         // Chrome's active tab alone for this page, which is no tab, and a page not made yet takes the keys once it is.
-        if browser?.hostWindow == nil { browser?.setFocused(true) }
+        // On stock CEF Chrome's window with the page in it had the keys as it was hung on this one, before `browser` was
+        // known, and this window has just taken them.
+        browser?.hostWindow?.makeKey()
+        browser?.setFocused(true)
         pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             MainActor.assumeIsolated {
                 self?.handleOwnerPress(event) == true ? nil : event
@@ -1075,6 +1078,9 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
 
     /// A borderless popover still takes the keyboard, as the titled window does: its page has it.
     override var canBecomeKey: Bool { true }
+
+    /// The window with the page in it, whose keys are the page's: this one, on stock CEF Chrome's over it.
+    var keysWindow: NSWindow { browser?.hostWindow ?? self }
 
     /// The area under the title bar (or the popover's arrow), in window coordinates.
     private var pageRect: NSRect {
@@ -1292,6 +1298,8 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
         }
         host.alphaValue = revealed ? 1 : 0
         addChildWindow(host, ordered: .above)
+        // It has the keys, so it is the one to hear that they left for another window.
+        NotificationCenter.default.addObserver(self, selector: #selector(windowDidResignKey(_:)), name: NSWindow.didResignKeyNotification, object: host)
         positionHost()
         host.orderFront(nil)
         host.makeKey()
@@ -1322,6 +1330,10 @@ final class ExtensionPageWindow: NSWindow, NSWindowDelegate, @preconcurrency Cra
             guard let self, !self.closing else { return }
             let key = NSApp.keyWindow
             if key === self || (key != nil && key === self.browser?.hostWindow) { return }
+            // What Chromium hangs on the page's own window is the popup's still: its alert, its file panel.
+            if let key, let host = self.browser?.hostWindow,
+               ExtensionPopupFocus.keepsPopup(for: .init(isChildOfPopup: key.parent === host, isModalDialog: NSApp.modalWindow === key,
+                                                         isSheetOnPopup: key.sheetParent === host, title: key.title)) { return }
             let inHost = key === self.owner || (self.owner?.parent != nil && key === self.owner?.parent)
             self.close(cause: .focusMoved(inHostWindow: inHost))
         }

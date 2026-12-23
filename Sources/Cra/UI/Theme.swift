@@ -763,9 +763,10 @@ final class PagedGradientView: NSView {
             gradient.removeAnimation(forKey: Self.settleKey)
             overlay.removeAnimation(forKey: Self.settleKey)
         }
-        // A theme without a third colour on either side of the swipe blends no overlay at all (#1068).
+        // A theme without a third colour on either side of the swipe blends no overlay at all (#1068). Under the fingers the
+        // overlay has the target's colours at once: what it came from counts for a settle only.
         overlay.isHidden = !SpaceBackground.showsOverlay(overlayTarget)
-            && !SpaceBackground.showsOverlay((overlayFrom as? [CGColor]) ?? [])
+            && (dragging || !SpaceBackground.showsOverlay((overlayFrom as? [CGColor]) ?? []))
         updateGrain(palettes, at: position, dragging: dragging, releasedSwipe: releasedSwipe, spring: spring)
         let neighbor = min(palettes.count - 1, max(0, index + (swipe < 0 ? -1 : 1)))
         fadeBottom = PageTint.fadeBottom(palettes[index].glassFade, palettes[neighbor].glassFade,
@@ -936,7 +937,8 @@ final class PagedGradientView: NSView {
 
     /// `cra://debug?spaceGradient=<label>`: the layer's axis and colours, which run at Arc's 45° from
     /// the top left, the last colour 0.76 of the way to the far corner (#669); then each grain layer and whether
-    /// it's hidden, as one too faint to change a pixel is (#1068).
+    /// it's hidden, as one too faint to change a pixel is (#1068); then the overlay, if a space of the window has a
+    /// third colour (#1581): grain-too-faint-hidden, written before it, reads the line to its end.
     var debugReadout: String {
         let w = bounds.width, h = bounds.height
         let s = gradient.startPoint, e = gradient.endPoint
@@ -946,9 +948,10 @@ final class PagedGradientView: NSView {
             return n > 0 ? max(0, min(1, (x / w * ex + y / h * ey) / n)) : 0
         }
         let grain = grainViews.map { "\($0.key.texture.rawValue)=\($0.value.isHidden ? "hidden" : "shown")" }.sorted()
+        let threeColours = store.pagedSpaces(window: ui.windowID).contains { ui.shownPalette(of: $0).overlay != nil }
         return String(format: "size %dx%d start %.3f,%.3f end %.3f,%.3f topRight %.3f bottomLeft %.3f colours %d",
                       Int(w), Int(h), s.x, s.y, e.x, e.y, at(w, 0), at(0, h), gradient.colors?.count ?? 0)
-            + " grain " + (grain.isEmpty ? "none" : grain.joined(separator: ",")) + " overlay " + overlayReadout
+            + " grain " + (grain.isEmpty ? "none" : grain.joined(separator: ",")) + (threeColours ? " overlay " + overlayReadout : "")
     }
 
     /// "none", or the overlay's colour (0–255 "r/g/b"), its direction and its opacity at the top and the bottom (#1581).

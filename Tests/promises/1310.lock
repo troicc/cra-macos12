@@ -1,4 +1,5 @@
 #1310  Packages/CraCore/Tests/CraCoreTests/ChromiumStartFeaturesTests.swift::pageBannersUseTheModernNotificationCenterOnEveryMac  a92b075a4f3e
+#1310  Packages/CraCore/Tests/CraCoreTests/StockNotificationsTests.swift::chromiumPostsThroughTheCenterNotifyMeUses  3f488b508edc
 #1310  Packages/CraCore/Tests/CraCoreTests/TabSleepPolicyTests.swift::notificationPermissionKeepsAPageAwake  f17c57556c17
 #1310  Tests/PageWatchServiceTests.swift::notifyMeAndPageBannersShareOneCenter  d88047be5109
 #1310  Tests/Scenarios/page-notification-center.scenario  81f266edb472

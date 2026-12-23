@@ -1,0 +1,15 @@
+# The new tab page of an extension fills its tab. Chrome draws a bar of 57 pt under it that says whose page it is (its NtpFooter
+# feature), and on stock CEF, where a tab shows what Chrome's window draws, it stood along the tab's bottom. Arc has none.
+budget rss=900 stalls50=20
+pace 0.5
+extension ${FIXTURES}/NewTabExtension
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false}
+cra://open?url=${PAGE}?n=main
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?newTabOpens=webPage
+cra://action/newTab
+until-log cra://debug?selectedTab=extension selected tab extension: chrome://newtab/$
+# Chrome drew the bar 0.4 s after the tab was there: time for it to come.
+wait 2
+reject-log page view: Chromium insets .*bottom=[1-9]
+reject-log fault:

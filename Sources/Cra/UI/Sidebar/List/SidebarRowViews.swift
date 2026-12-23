@@ -414,7 +414,7 @@ extension NSView {
     /// The address button and each enabled Boost share the same twinkle, centred in their own bounds.
     @discardableResult
     func addBoostSparks(color: NSColor, spread: CGFloat = 1) -> [CAShapeLayer] {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer else { return [] }
+        guard !ReduceMotion.isOn, let layer else { return [] }
         let middle = SiteControlsGlyph.box / 2
         let steps = 120
         let times = (0...steps).map { Double($0) / Double(steps) * BoostSparks.period }

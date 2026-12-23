@@ -78,13 +78,16 @@ extension AppDelegate {
     private func titleBandReadout(_ window: NSWindow?) -> String {
         guard let window, let root = window.contentView else { return "no window" }
         let top = window.frame.height
+        // The bars the buttons are in stand in for the title bar (titlebarZoomTargets): a press on their empty part is to move
+        // the window, by the shape macOS has on some versions and by the bar's own drag on others.
+        let bars: [AnyClass] = [PaneToolbarView.self, SidebarTopBarView.self]
         var reached = 0
         var lost: [String] = []
         func walk(_ view: NSView) {
             guard !view.isHidden, view.alphaValue > 0 else { return }
             let frame = view.convert(view.bounds, to: nil)
             if frame.maxY > window.contentLayoutRect.maxY, frame.height > 0, frame.height < 60, !view.mouseDownCanMoveWindow,
-               !(view is NSImageView), !(view is NSTextField) {
+               !(view is NSImageView), !(view is NSTextField), !bars.contains(where: { view.isKind(of: $0) }) {
                 // The part that is in the band: its middle, and its corners from 1 pt inside.
                 let band = NSRect(x: frame.minX, y: max(frame.minY, window.contentLayoutRect.maxY), width: frame.width,
                                   height: min(frame.maxY, top) - max(frame.minY, window.contentLayoutRect.maxY)).insetBy(dx: 1, dy: 1)

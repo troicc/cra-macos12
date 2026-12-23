@@ -1,0 +1,20 @@
+# A page keeps its own title in Cra's history once a link in it has led to another page: the command bar listed the first one
+# under the title of the second. What a page sets waits for its own visit from the moment it starts (HistoryTitle.leaves), and the
+# CEF bridge told no start but a tab's first. The loading bar, Stop and the link preview begin again with it (loading-bar-late-frame).
+budget rss=700 stalls50=20
+pace 0.5
+cra://open?url=${PAGE}?n=front
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+until-log cra://debug?historyTitle=n=front history title n=front: Fixture front$
+cra://debug?cdp=Runtime.evaluate&params={"expression":"location.href='${PAGE}?n=story'","userGesture":true}
+until-log cra://debug?historyTitle=n=story history title n=story: Fixture story$
+cra://debug?historyTitle=n=front
+reject-log history title n=front: Fixture story$
+# Back, to the page Chromium kept, and on again.
+cra://action/goBack
+until-log cra://debug?tabTitle=back tab title back: Fixture front$
+cra://action/goForward
+until-log cra://debug?tabTitle=forward tab title forward: Fixture story$
+cra://debug?historyEntries=127.0.0.1
+expect-log history entries 127\.0\.0\.1: \S+n=front ⟨Fixture front⟩ \| \S+n=story ⟨Fixture story⟩$
+reject-log fault:

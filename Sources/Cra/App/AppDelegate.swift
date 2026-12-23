@@ -150,6 +150,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // macOS calls a window visible as a swipe to its Space starts, when it is still off the displays: a slow swipe
         // can outlast the second look, so the windows look once more when the swipe has ended (#2394).
         PictureInPictureChrome.shared.spaceChanged = { [unowned self] in mainWindows.forEach { $0.comeHomeIfBackInSight() } }
+        // The same for what waits for a window's Space (ChildWindowRaise), with no Picture in Picture too: a page whose window
+        // stayed away from it would show nothing.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.mainWindows.forEach { $0.raiseOverlayPanelsIfBack() } }
+        }
         installURLEventHandler()
         observeFrontmostApp()
         PerfEngine.install(app: self)
@@ -467,6 +472,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     let window = self.useNormalWindow()
                     let opened = self.openExtensionPage(url, window: window.windowID, profile: profile, askedByCra: false)
                     if opened?.forward != false { window.showWindow(nil) }
+                    // Behind, in another space, it loads all the same, as in Chrome.
+                    if let opened, !opened.forward {
+                        self.mainWindows.first { $0.windowID == opened.window }?.browsers.loadInBackground(opened.tab)
+                    }
                 }
             }
         }
@@ -2245,13 +2254,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // No key window while the app is inactive (e.g. during a cra:// handoff from a
         // second launch): the frontmost window stands in for it.
         // Never a window no one can see: Chrome's own on the Chromium engine (a page's DevTools window before Cra
-        // takes its frontend, the window holding a profile's pages) stays on screen at alpha 0.
+        // takes its frontend, the window holding a profile's pages) stays on screen at alpha 0. A page's own on stock CEF
+        // is clear and lies over its card (EmbeddedPages): a command sent to a Peek went to the tab under it.
         // A Little Window (or Peek) is a panel of its own; other panels (Peek's dimming, tooltips) never count.
         // The window server's order, front to back: NSApp.orderedWindows leaves panels out, so a Little
         // Window was never the front one there and Back (⌘[, cra://action/goBack) sent while Cra wasn't
         // the active app went to the browser window behind it (#495's little-window-typed-back failed so).
         let onScreen = (NSWindow.windowNumbers(options: []) ?? []).compactMap { NSApp.window(withWindowNumber: $0.intValue) }
-        guard let front = (onScreen.isEmpty ? NSApp.orderedWindows : onScreen).first(where: { $0.isVisible && $0.alphaValue > 0 && (!($0 is NSPanel) || $0 is LittleWindow) }) else { return nil }
+        guard let front = (onScreen.isEmpty ? NSApp.orderedWindows : onScreen).first(where: { $0.isVisible && $0.alphaValue > 0 && !EmbeddedPages.isHost($0) && (!($0 is NSPanel) || $0 is LittleWindow) }) else { return nil }
         if let little = littleWindows.first(where: { !$0.isParked && ($0.window === front || $0.window === front.parent) }) { return little }
         // A Peek is a child of the browser window, above it.
         return littleWindows.first { !$0.isParked && $0.window?.isVisible == true && $0.window?.parent === front }
@@ -2837,7 +2847,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// ⌥⌘V: the clipboard as a new tab, an address or a search, or a paste where you type (#610).
     func pasteAndGo(clipboard: String?, in main: MainWindowController) {
         // The key window's field, or with none (Cra in the background) the shown page's.
-        let window = NSApp.keyWindow ?? main.currentBrowser?.hostWindow ?? main.window
+        let window = NSApp.keyWindow ?? main.currentBrowser?.pageInputView.window ?? main.window
         switch PasteAndGo.outcome(typing: textFieldHasKey(in: window), clipboard: clipboard) {
         case .paste:
             pasteAndGoPastes += 1

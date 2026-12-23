@@ -1,5 +1,7 @@
 import AppKit
 import CraEngine
+import ImageIO
+import UniformTypeIdentifiers
 
 /// A Chromium page on stock CEF, the engine Cra has on macOS 12 (docs/macos12.md). Upstream's engine answers the `Cra.*`
 /// methods in code of its own; this one knows none of them. What can be said or done from outside the engine is answered
@@ -12,6 +14,8 @@ final class StockPage: CraBrowser {
     private var arrival: (start: Int, url: String)?
     /// The page the list was saved with hasn't come up yet.
     private var opensKept = false
+    /// The page's place in Chromium's own list, as of its last address.
+    private var place = HistoryPlace()
 
     /// The page's players that make sound (PageSound).
     private var sound = PageSound()
@@ -75,6 +79,13 @@ final class StockPage: CraBrowser {
         super.loadURL(page.url)
     }
 
+    override func mainFrame(at url: String, index: Int, count: Int, after before: String, newDocument: Bool) {
+        let last = place
+        place = HistoryPlace(index: index, count: count, before: before)
+        guard !newDocument else { return }
+        delegate?.browser?(self, didNavigateWithinPageToURL: url, replaced: place.renames(last, at: currentURL))
+    }
+
     override func mainFrameChanged() {
         let arrives = arrival?.start == navigationStarts
         // Before it has started, the page being left only changed its own address.
@@ -107,6 +118,7 @@ final class StockPage: CraBrowser {
             guard reply != nil else { return self.kept.gaveUp() }
             guard self.kept.arrived() else { return }
             self.historyWasCut()
+            self.place = HistoryPlace(index: 0, count: 1)
             self.scrollBack()
         }
     }
@@ -136,6 +148,34 @@ final class StockPage: CraBrowser {
             self.ask("Page.getLayoutMetrics", [:]) { answer(($0?["cssLayoutViewport"] as? [String: Any])?["pageY"] as? Double) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { answer(nil) }
         }
+    }
+
+    // MARK: Links
+
+    /// Chrome makes a clicked link's tab itself, and upstream's engine hands it over (popupHostForURL). CEF only says that the
+    /// link wants one, as WebKit does, so it goes where a link's from a page on Safari's engine goes, which are the same places:
+    /// where Settings ▸ Links puts it, its tab's group, or the Little Window it is in.
+    override func linkWantsTab(_ url: String, inBackground background: Bool) -> Bool {
+        MainActor.assumeIsolated { opensLinkTab(url, inBackground: background) }
+    }
+
+    @MainActor private func opensLinkTab(_ url: String, inBackground background: Bool) -> Bool {
+        guard let delegate, let pages = delegate as? WebKitPageDelegate else { return false }
+        // Chromium 150 asks for a tab for a ⌥⌘-click too, and any Chromium for a ⌥⇧⌘-click: the click's own keys say what it is.
+        let click = PageLastClick.last(in: pageInputView)
+        if delegate.browser?(self, opensLittleWindowForURL: url, clickModifiers: click.modifiers, clickAge: click.age) == true { return true }
+        if LinkSplitClick.opensSplit(clickOf: url, clickModifiers: click.modifiers, clickAge: click.age),
+           delegate.responds(to: #selector(CraBrowserDelegate.browser(_:requestsSplitPaneWithURL:))) {
+            PageLastClick.taken()
+            // Once Chromium's call has returned: the pane makes a page of its own.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.delegate?.browser?(self, requestsSplitPaneWithURL: url)
+            }
+            return true
+        }
+        pages.webKitPage(self, opensLinkTabWithURL: url, inBackground: background)
+        return true
     }
 
     // MARK: Sound
@@ -223,6 +263,35 @@ final class StockPage: CraBrowser {
         }
     }
 
+    // MARK: Pictures
+
+    /// A screenshot of a page that Chromium leaves clear where the page paints no background, over the colour that shows through
+    /// on screen (ClearPicture). Every reader gets it so: the toolbar's colour, ⌃Tab's cards, a Peek's picture, captures, agents.
+    private func filledPicture(_ method: String, _ params: String, _ done: @escaping (String?, String?) -> Void) {
+        let asked = Self.object(params), under = fillColor
+        let format = asked["format"] as? String ?? "png", quality = asked["quality"] as? Int ?? 80
+        super.sendDevToolsMethod(method, params: Self.json(asked.merging(["format": "png"]) { $1 })) { reply, error in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let picture = (Self.object(reply)["data"] as? String).flatMap { Data(base64Encoded: $0) }
+                    .flatMap { Self.filled($0, with: under, jpegQuality: format == "jpeg" ? quality : nil) }
+                let answer = picture.map { Self.json(["data": $0.base64EncodedString()]) } ?? reply
+                DispatchQueue.main.async { done(answer, error) }
+            }
+        }
+    }
+
+    /// `png` over `colour`, as a JPEG or a PNG. Unfiltered, a page's PNG takes a third of the time.
+    private static func filled(_ png: Data, with colour: String, jpegQuality: Int?) -> Data? {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil), let clear = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let picture = ClearPicture.filled(clear, with: colour) else { return nil }
+        var type = UTType.png, options: [CFString: Any] = [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: IMAGEIO_PNG_FILTER_NONE]]
+        if let quality = jpegQuality { (type, options) = (.jpeg, [kCGImageDestinationLossyCompressionQuality: Double(quality) / 100]) }
+        let data = NSMutableData()
+        guard let file = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(file, picture, options as CFDictionary)
+        return CGImageDestinationFinalize(file) ? data as Data : nil
+    }
+
     // MARK: Cra's own methods
 
     override func sendDevToolsMethod(_ method: String, params: String, completion: @escaping (String?, String?) -> Void) {
@@ -239,6 +308,8 @@ final class StockPage: CraBrowser {
                 self.go(to: page)
                 completion("{}", nil)
             }
+        case "Page.captureScreenshot" where hasClearBackground:
+            filledPicture(method, params, completion)
         case "Cra.getHistory":
             here { [weak self] own, error in
                 guard let self, let own, let saved = self.kept.saved(with: own) else { return completion(nil, error ?? "nothing to save") }
