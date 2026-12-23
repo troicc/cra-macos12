@@ -632,7 +632,7 @@ extension AppDelegate {
         // littleFindPlace=<label>: whether that bar's own window is on screen, and who has the keyboard.
         if let label = dict["littleFindPlace"] {
             let w = littleWindows.last
-            CraLog.note(w?.finder.placeReadout(label, page: w?.browser?.containerView) ?? "little find place \(label): no window"); return true
+            CraLog.note(w?.finder.placeReadout(label, page: w?.browser?.pageInputView) ?? "little find place \(label): no window"); return true
         }
         // Ask on Page in a Peek (#1097), as askOnPage=, askQuery=, ask= and askFindQuote= in a browser window:
         // littleAskOnPage=<label> logs which the panel shows (card, bar or none) and the card's state;

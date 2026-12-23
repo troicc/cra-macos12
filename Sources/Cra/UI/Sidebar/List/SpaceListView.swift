@@ -524,7 +524,9 @@ final class SpaceListView: NSView, NSDraggingSource {
     private var shouldSyncNow: Bool {
         guard pagerVisible, !isHiddenOrHasHiddenAncestor else { return false }
         guard let window else { return !synced }
-        return window.isVisible
+        // Its first rows don't wait for the window: laid out before it was on screen, the list stayed blank until AppKit said the
+        // window had come out, which behind the lock screen it never did.
+        return window.isVisible || !synced
     }
 
     override func viewDidMoveToWindow() {
@@ -533,7 +535,8 @@ final class SpaceListView: NSView, NSDraggingSource {
         windowObservers = []
         catchUp()
         guard let window else { return }
-        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeMainNotification] {
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeMainNotification,
+                     CraWindow.cameOnScreen] {
             windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { _ = self?.catchUp() }
             })

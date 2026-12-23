@@ -546,6 +546,7 @@ static CraClient* AsCraClient(CefClient* c) {
 - (void)runDevToolsAction;
 - (void)browserClosed;
 - (void)downloadUpdated:(CraDownloadInfo*)download;
+- (void)pageClosesItself;
 - (BOOL)agentDownloadBefore:(CefRefPtr<CefDownloadItem>)item callback:(CefRefPtr<CefBeforeDownloadCallback>)callback;
 - (void)agentDownloadUpdated:(CefRefPtr<CefDownloadItem>)item callback:(CefRefPtr<CefDownloadItemCallback>)callback;
 - (CefRefPtr<CefBrowser>)cefBrowser;
@@ -2005,6 +2006,13 @@ static const char kBackgroundProbe[] =
     "matchMedia('(prefers-color-scheme: dark)').addEventListener('change',function(){setTimeout(probe,50);});"
     "setTimeout(probe,1500);probe();return probe;})";
 
+// window.close() in a page whose download runs, where Chrome would let it (opened by a script, or nothing before it): the bridge
+// closes its tab and keeps the page for the download ("close"). Without an answer Chromium's own follows.
+static const char kCloseKeepsDownloads[] =
+    "(function(send){var close=window.close;window.close=function(){"
+    "if(!window.opener&&history.length>1)return close.call(window);"
+    "send('close');setTimeout(function(){close.call(window);},1500);};return function(){};})";
+
 // While a page is parsed, the same colour on every frame (only changes are sent). CEF draws a
 // new renderer's first page transparent (chromiumembedded/cef#3891), so the view's canvas showed
 // through a page with no background of its own until its load ended: black text on black while
@@ -2411,6 +2419,7 @@ public:
             NavigationStarts(o);
         }
         favicon_->missing.clear();   // a new load asks for its icon again, as in Chrome
+        [o.delegate browser:o didChangeStatusMessage:@""];  // the link under the pointer went with its page
         if (!blocked_popups_.empty()) {
             blocked_popups_.clear();
             ReportBlockedPopups(o);
@@ -2493,6 +2502,12 @@ public:
 
     // What the page scripts above send(): "pip:…", "bg:<css colour>", "bg:canvas <css colour>" or "theme:<css colour>".
     void HandlePageMessage(CefRefPtr<CefBrowser> browser, const std::string& m) {
+        if (m == "close") {
+            // After this message: the owner lets go of its page.
+            __weak CraBrowser* weak = owner_;
+            dispatch_async(dispatch_get_main_queue(), ^{ [weak pageClosesItself]; });
+            return;
+        }
         if (m.compare(0, 4, "pip:") == 0) {
             CraBrowser* o = owner_;
             if (!o) return;
@@ -3977,8 +3992,16 @@ static BOOL g_makingSpare = NO;
 
 - (BOOL)hasDownloads { return _browser && _activeDownloads.count > 0; }
 
+- (void)pageClosesItself {
+    if (_isClosed || _parked || !self.hasDownloads || g_quitting) return;
+    self.closedByPage = YES;
+    [self park];
+}
+
 - (void)downloadUpdated:(CraDownloadInfo*)download {
     if (!_activeDownloads) _activeDownloads = [NSMutableDictionary dictionary];
+    if (download.state == CraDownloadStateInProgress && !_activeDownloads.count && !_parked && _browser)
+        RunPageScript(_browser->GetMainFrame(), "close", kCloseKeepsDownloads);
     _activeDownloads[@(download.identifier)] = download.state == CraDownloadStateInProgress ? download : nil;
     // A page closed meanwhile has no tab, and its window may be gone too: the app finds one that hears of it.
     if (_parked && g_parkedDownloadHandler) g_parkedDownloadHandler(download, self.delegate, self.isIncognito);

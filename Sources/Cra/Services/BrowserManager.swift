@@ -2185,6 +2185,9 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         let followsSound = !browser.reportsMediaSession
         let resumesCard = followsSound && playing && nowPlaying?.entries.contains(where: { $0.id == id && !$0.playing }) == true
         if resumesCard { nowPlaying?.update(id) { $0.playing = true } }
+        // Stock CEF: a page's players say themselves that they are paused, with no gap in a talk to wait out. Held 2 s as the
+        // speaker is, a tab left right after its pause got a card (#1818).
+        if followsSound, !playing, !(browser is WebKitBrowser) { nowPlaying?.update(id) { $0.playing = false } }
         // A ding made no card (#411); media starting within its hold has no audible edge of its own.
         let startsCard = followsSound && playing && rt.isAudible && !browser.hasUncontrollableSound
             && nowPlaying?.entries.contains(where: { $0.id == id }) == false

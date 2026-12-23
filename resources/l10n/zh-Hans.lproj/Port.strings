@@ -184,3 +184,10 @@
 "“%@” isn’t a host name or an IP address." = "“%@”不是主机名或 IP 地址。";
 "The port has to be between 1 and 65535." = "端口必须在 1 到 65535 之间。";
 "Chromium can’t sign in to a %@ proxy. Most proxies with a password take HTTP too: try http:// with the same address." = "Chromium 不支持登录 %@ 代理。多数带密码的代理也支持 HTTP：请用 http:// 加同一地址再试。";
+"12 hours" = "12 小时";
+"24 hours" = "24 小时";
+"7 days" = "7 天";
+"30 days" = "30 天";
+"90 days" = "90 天";
+"180 days" = "180 天";
+"6 hours (default)" = "6 小时（默认）";

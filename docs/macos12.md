@@ -116,6 +116,7 @@ serve: they aren't shown.
 | A tab an extension opens (`extension-tabs-create`) | Chrome opened a window for it. | Cra opens the page as a tab and closes that window: the extension's own handle on the tab is dead. |
 | Windows (`extensions-normal-windows`) | To an extension each tab is a pop-up window of its own: no tab groups, no `chrome.action.openPopup`. | Nothing. |
 | Icons and badges that change (`extensions-action-updates`), rows of their own in the button's menu | Never said. | The button keeps the icon and name of its manifest. |
+| A page and its downloads | CEF ends a download with the page that started it, file and all. `Page.close`, which asks a page before its tab closes, did that. | `-close` keeps the page, hidden, until its downloads are over (`park`), and a page with one is closed that way (`PageCloseAsk`); a window still open hears how they go (`AppDelegate+ParkedDownloads`). `window.close()` in such a page goes the same way (`kCloseKeepsDownloads`). A page that would ask "Leave site?" still takes them along when it is left: their rows say Cancelled. |
 | Downloads an extension starts (`downloads-without-cef-browser`) | CEF cancels them. | Nothing. |
 | Requests that say who asks (`cors-origin-header`) | An extension's own request can arrive without the extension's name, and a server that checks it says no. | Nothing. |
 | A copy that reloads itself (`extension-reload-location`) | It came back turned off. | Developer mode is on in chrome://extensions while Cra loads extensions of its own; then it stays on. |

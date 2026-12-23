@@ -17,3 +17,10 @@ expect-log download state done: running=false progress=none rows=\[\] .*finished
 cra://debug?downloadGuards=done
 expect-log download guards done: quit=none autoUpdate=none installAndRelaunch=none$
 reject-log fault:
+
+# A page that starts a download and closes itself, as many sites' download windows do: the same.
+cra://debug?cdp=Runtime.evaluate&params={"userGesture":true,"expression":"(w=>{setTimeout(()=>w.close(),2000);return 'opened '+!!w})(window.open('${TRICKLE}/ends.bin?n=self'))"}
+expect-log "value":"opened true"
+wait 10
+cra://debug?downloadState=self
+expect-log download state self: running=false progress=none rows=\[\] .*finished=2

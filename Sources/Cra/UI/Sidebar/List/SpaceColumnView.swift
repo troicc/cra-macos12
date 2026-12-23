@@ -1194,7 +1194,8 @@ final class FavoritesGridView: NSView {
         windowObservers = []
         catchUp()
         guard let window else { return }
-        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeMainNotification] {
+        for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeMainNotification,
+                     CraWindow.cameOnScreen] {
             windowObservers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.catchUp() }
             })

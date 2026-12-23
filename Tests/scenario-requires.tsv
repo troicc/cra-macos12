@@ -72,6 +72,7 @@ kana-key-cra-fields	engine chromium	Chrome's application class keeps Kana and Ei
 tab-switch-dark-canvas	engine chromium	ends on a page with no colour of its own, black until it draws; on CEF an unpainted page has the colour its site showed last, for want of cra-paint-holding.patch
 screenshot-window-pick	engine chromium	asks a picker that reads no sharing state; on CEF each page has a clear window of Chrome's over its card, which only such a picker takes
 screenshot-window-pick-whole-window	engine chromium	asks a picker that reads no sharing state; on CEF each page has a clear window of Chrome's over its card, which only such a picker takes
+little-window-screenshot-pick	engine chromium	asks a picker that reads no sharing state; on CEF each page has a clear window of Chrome's over its card, which only such a picker takes
 # Links, history and web apps
 agent-page-app-links	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks
 app-link-always-allow	engine chromium	a link to another app that a page opens in its own tab reaches Cra through cra-links.patch; on CEF Chrome asks

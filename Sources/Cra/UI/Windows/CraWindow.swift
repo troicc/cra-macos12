@@ -45,9 +45,15 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
     /// order(_:relativeTo:). The drawn shadow, which isn't attached to the window, follows it from here (#1693).
     var onOrdered: (() -> Void)?
 
+    /// The window was ordered in. AppKit's own words for it, a change of occlusion or a new main window, don't come behind the lock
+    /// screen or another window that covers it all.
+    static let cameOnScreen = Notification.Name("CraWindowCameOnScreen")
+
     override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {
+        let was = isVisible
         super.order(place, relativeTo: otherWin)
         onOrdered?()
+        if !was, isVisible { NotificationCenter.default.post(name: Self.cameOnScreen, object: self) }
     }
 
     /// Esc that nothing in the window used comes here: AppKit sends cancelOperation: up from the first responder, and
