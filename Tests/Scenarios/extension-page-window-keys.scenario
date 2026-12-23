@@ -20,7 +20,7 @@ expect-log loaded localhost \(HTTP 200\)
 wait 1
 cra://debug?extensionAction=${POPUP_LAYOUT_EXTENSION_ID}
 expect-log extension popup page in its own window
-expect-log "GET /page\.html\?n=popup-layout-tab
+expect-log "GET /page\.html\?n=popup-layout-notab
 expect-log extension page window revealed
 wait 1
 # The popup's page has the keys, with no click in it.

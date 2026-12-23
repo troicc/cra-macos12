@@ -23,17 +23,17 @@ struct ProxySettingsCard: View {
             SettingsCard {
                 SettingsCardRow {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Proxy").font(.system(size: Design.TypeSize.body))
+                        Text(L10n.tr("Proxy")).font(.system(size: Design.TypeSize.body))
                         Text(subtitle(current, loaded: loaded))
                             .font(.system(size: Design.TypeSize.caption)).foregroundStyle(.secondary)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                 } trailing: {
-                    Picker("Proxy", selection: choice(current)) {
-                        Text("macOS Settings").tag(Choice.system)
-                        Text("No Proxy").tag(Choice.direct)
-                        Text("Proxy Server…").tag(Choice.server)
-                        if Self.choice(of: current) == .other { Text("Set Elsewhere").tag(Choice.other) }
+                    Picker(L10n.tr("Proxy"), selection: choice(current)) {
+                        Text(L10n.tr("macOS Settings")).tag(Choice.system)
+                        Text(L10n.tr("No Proxy")).tag(Choice.direct)
+                        Text(L10n.tr("Proxy Server…")).tag(Choice.server)
+                        if Self.choice(of: current) == .other { Text(L10n.tr("Set Elsewhere")).tag(Choice.other) }
                     }
                     .labelsHidden()
                     .fixedSize()
@@ -42,23 +42,23 @@ struct ProxySettingsCard: View {
                 if editing {
                     SettingsCardDivider()
                     SettingsCardRow {
-                        TextField("Proxy server", text: $text, prompt: Text("socks5://203.0.113.7:1080 or host:port:user:password"))
+                        TextField(L10n.tr("Proxy server"), text: $text, prompt: Text(L10n.tr("socks5://203.0.113.7:1080 or host:port:user:password")))
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: Design.TypeSize.tooltip))
                             .onSubmit { apply() }
                     } trailing: {
-                        Button("Cancel") { editing = false; error = nil }
-                        Button("Apply") { apply() }
+                        Button(L10n.tr("Cancel")) { editing = false; error = nil }
+                        Button(L10n.tr("Apply")) { apply() }
                             .keyboardShortcut(.defaultAction)
                             .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 } else if case .server(let server) = current, ProxyCredentialStore.shared.hasCredentials(profilePath: profilePath, server: server) {
                     SettingsCardDivider()
                     SettingsCardRow {
-                        Text("Password").font(.system(size: Design.TypeSize.body))
+                        Text(L10n.tr("Password")).font(.system(size: Design.TypeSize.body))
                     } trailing: {
-                        Button("Change…") { startEditing(current) }
-                        Button("Remove") {
+                        Button(L10n.tr("Change…")) { startEditing(current) }
+                        Button(L10n.tr("Remove")) {
                             _ = privacy.setProxy(current, credentials: nil, profilePath: profilePath)
                         }
                     }
@@ -74,17 +74,17 @@ struct ProxySettingsCard: View {
     } }
 
     private func subtitle(_ current: ProxySetting, loaded: Bool) -> String {
-        guard loaded else { return "Open a space on this profile to set its proxy." }
+        guard loaded else { return L10n.tr("Open a space on this profile to set its proxy.") }
         switch current {
         case .system:
-            return "Pages follow macOS’s proxy settings" + (privacy.systemProxyOn ? " (a proxy is on)." : " (none is set).")
+            return privacy.systemProxyOn ? L10n.tr("Pages follow macOS’s proxy settings (a proxy is on).") : L10n.tr("Pages follow macOS’s proxy settings (none is set).")
         case .direct:
-            return "Pages connect directly, even when macOS has a proxy."
+            return L10n.tr("Pages connect directly, even when macOS has a proxy.")
         case .server(let s):
             let signIn = ProxyCredentialStore.shared.credentials(profilePath: profilePath, host: s.host, port: s.port)
-            return s.chromiumServer + (signIn.map { " · signs in as \($0.user)" } ?? "")
+            return signIn.map { L10n.tr("\(s.chromiumServer) · signs in as \($0.user)") } ?? s.chromiumServer
         case .other(let s):
-            return s + ", set by an extension or Chromium’s settings."
+            return L10n.tr("\(s), set by an extension or Chromium’s settings.")
         }
     }
 
@@ -133,7 +133,7 @@ struct ProxySettingsCard: View {
                 error = nil
                 text = ""
             } else {
-                error = "Chromium didn’t take the proxy. An extension or a policy may be setting it."
+                error = L10n.tr("Chromium didn’t take the proxy. An extension or a policy may be setting it.")
             }
         }
     }

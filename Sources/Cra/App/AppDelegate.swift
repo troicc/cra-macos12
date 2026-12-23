@@ -2268,7 +2268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // the active app went to the browser window behind it (#495's little-window-typed-back failed so).
         let onScreen = (NSWindow.windowNumbers(options: []) ?? []).compactMap { NSApp.window(withWindowNumber: $0.intValue) }
         guard let front = (onScreen.isEmpty ? NSApp.orderedWindows : onScreen).first(where: { $0.isVisible && $0.alphaValue > 0 && !EmbeddedPages.isHost($0) && (!($0 is NSPanel) || $0 is LittleWindow) }) else { return nil }
-        if let little = littleWindows.first(where: { !$0.isParked && ($0.window === front || $0.window === front.parent) }) { return little }
+        if let little = littleWindows.first(where: { !$0.isParked && ($0.window === front || $0.window === front.parent || front.hangs(on: $0.window)) }) { return little }
         // A Peek is a child of the browser window, above it.
         return littleWindows.first { !$0.isParked && $0.window?.isVisible == true && $0.window?.parent === front }
     }

@@ -170,8 +170,8 @@ public enum ExitIPState: Equatable, Sendable {
     /// address, the same address, or a failure.
     public static func change(from old: ExitIPInfo?, to new: ExitIPInfo?) -> String? {
         guard let old = old, let new = new, old.ip != new.ip else { return nil }
-        let place = new.place.isEmpty ? "" : " (\(new.place))"
-        return "Exit IP changed from \(old.ip) to \(new.ip)\(place)."
+        if new.place.isEmpty { return L10n.tr("Exit IP changed from \(old.ip) to \(new.ip).") }
+        return L10n.tr("Exit IP changed from \(old.ip) to \(new.ip) (\(new.place)).")
     }
 }
 

@@ -188,7 +188,8 @@ final class NetworkPrivacy {
         }
         PageEngines.webKitGoes = { WebKitStores.route(profilePath: $0, incognito: $1) != .chromiumOnly }
         SiteIconLoader.route = { ProfileRoute.session($0, profilePath: $1) }
-        SiteIconLoader.isUp = { CraEngineRuntime.loadState(ofProfile: $0) != 0 || !NetworkPrivacy.shared.hasOwnProxy(profilePath: $0) }
+        SiteIconLoader.isUp = { CraEngineRuntime.loadState(ofProfile: $0) == 2 || !NetworkPrivacy.shared.hasOwnProxy(profilePath: $0) }
+        ProfileLoads.add { _ in SiteIconLoader.shared.profileCameUp() }
         SearchSuggestions.route = { ProfileRoute.session($0, profilePath: $1) }
         LinkSummaryImageFetch.route = { ProfileRoute.configuration($0, profilePath: $1) }
         BrowserManager.browsingDataCleared = { NetworkPrivacy.shared.signInAgainAfterClearing() }
@@ -567,7 +568,7 @@ final class ExitIPMenuItem: NSObject, NSMenuDelegate {
         self.privacy = privacy
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
-        item.button?.setAccessibilityLabel("Exit IP")
+        item.button?.setAccessibilityLabel(L10n.tr("Exit IP"))
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -580,16 +581,16 @@ final class ExitIPMenuItem: NSObject, NSMenuDelegate {
         let title: String
         var color: NSColor?
         switch privacy.frontState {
-        case .unknown, .checking: title = "Exit IP…"
+        case .unknown, .checking: title = L10n.tr("Exit IP…")
         case .known(let info): title = info.menuTitle
         case .failed(let last):
-            title = "⚠︎ " + (last?.ip ?? "Offline")
+            title = "⚠︎ " + (last?.ip ?? L10n.tr("Offline"))
             color = .systemRed
         }
         var attributes: [NSAttributedString.Key: Any] = [.font: font]
         if let color { attributes[.foregroundColor] = color }
         item.button?.attributedTitle = NSAttributedString(string: title, attributes: attributes)
-        item.button?.toolTip = "The address websites see this space come from"
+        item.button?.toolTip = L10n.tr("The address websites see this space come from")
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -602,20 +603,20 @@ final class ExitIPMenuItem: NSObject, NSMenuDelegate {
             menu.addItem(i)
         }
         switch privacy.frontState {
-        case .failed: line("Can’t reach the lookup service: the proxy or the network is down.")
-        case .unknown, .checking: line("Checking…")
+        case .failed: line(L10n.tr("Can’t reach the lookup service: the proxy or the network is down."))
+        case .unknown, .checking: line(L10n.tr("Checking…"))
         case .known: break
         }
         if let info {
-            menu.addItem(BlockMenuItem(title: "Copy \(info.ip)") {
+            menu.addItem(BlockMenuItem(title: L10n.tr("Copy \(info.ip)")) {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(info.ip, forType: .string)
             })
-            if !info.place.isEmpty { line("Location: " + info.place) }
-            if let org = info.organization { line("Network: " + org) }
+            if !info.place.isEmpty { line(L10n.tr("Location: \(info.place)")) }
+            if let org = info.organization { line(L10n.tr("Network: \(org)")) }
             if let zone = info.timeZone {
                 let matched = CraEngineRuntime.timeZoneOverride(forProfile: path) == zone
-                line("Time zone: " + zone + (matched ? " (pages use it)" : ""))
+                line(matched ? L10n.tr("Time zone: \(zone) (pages use it)") : L10n.tr("Time zone: \(zone)"))
             }
         }
         if let change = privacy.lastChange[path ?? ""] {
@@ -623,12 +624,15 @@ final class ExitIPMenuItem: NSObject, NSMenuDelegate {
         }
         menu.addItem(.separator())
         let proxy = privacy.proxy(profilePath: path)
-        let viaSystem = proxy == .system ? (privacy.systemProxyOn ? " (on)" : " (none set)") : ""
-        line("Proxy: " + proxy.summary + viaSystem)
+        if proxy == .system {
+            line(privacy.systemProxyOn ? L10n.tr("Proxy: macOS’s settings (on)") : L10n.tr("Proxy: macOS’s settings (none set)"))
+        } else {
+            line(L10n.tr("Proxy: \(proxy.summary)"))
+        }
         let policy = privacy.webRTCPolicy(proxyJSON: CraEngineRuntime.preference(ProxySetting.pref, forProfile: path))
-        line(policy == WebRTCIPHandling.proxiedOnly ? "WebRTC: kept behind the proxy" : "WebRTC: local address hidden")
+        line(policy == WebRTCIPHandling.proxiedOnly ? L10n.tr("WebRTC: kept behind the proxy") : L10n.tr("WebRTC: local address hidden"))
         menu.addItem(.separator())
-        menu.addItem(BlockMenuItem(title: "Check Now") { [privacy] in privacy.check(path) })
-        menu.addItem(BlockMenuItem(title: "Privacy Settings…") { [privacy] in privacy.openPrivacySettings() })
+        menu.addItem(BlockMenuItem(title: L10n.tr("Check Now")) { [privacy] in privacy.check(path) })
+        menu.addItem(BlockMenuItem(title: L10n.tr("Privacy Settings…")) { [privacy] in privacy.openPrivacySettings() })
     }
 }

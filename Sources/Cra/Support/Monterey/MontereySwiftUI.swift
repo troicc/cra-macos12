@@ -309,8 +309,9 @@ struct ViewThatFits<Content: View>: View {
     }
 }
 
-/// Views left to right, onto a new line when the next doesn't fit. macOS 13's Layout does it in one pass; here each
-/// view's place comes from alignment guides, which SwiftUI asks for in order.
+/// Views left to right, onto a new line when the next doesn't fit. macOS 13's Layout does it in one pass; here each view's place
+/// comes from alignment guides. SwiftUI asks for those as often and in what order it likes, so each answer is worked out anew from
+/// the sizes: added up from one call to the next, the Settings card of preset icons came out a row too tall.
 struct WrappingRows<Content: View>: View {
     var spacing: CGFloat = 6
     var lineSpacing: CGFloat = 6
@@ -335,26 +336,34 @@ struct WrappingRows<Content: View>: View {
                 .frame(height: height)
         }
 
+        /// The views' sizes, as their guides have told them.
+        private final class Sizes {
+            var known: [Int: CGSize] = [:]
+
+            func place(of index: Int, _ size: CGSize, width: CGFloat, spacing: CGFloat, lineSpacing: CGFloat) -> CGPoint {
+                known[index] = size
+                var at = CGPoint.zero, line: CGFloat = 0
+                for i in 0...index {
+                    let one = known[i] ?? .zero
+                    if at.x > 0, at.x + one.width > width { at = CGPoint(x: 0, y: at.y + line + lineSpacing); line = 0 }
+                    if i == index { break }
+                    line = max(line, one.height)
+                    at.x += one.width + spacing
+                }
+                return at
+            }
+        }
+
         private func rows(width: CGFloat) -> some View {
-            var x: CGFloat = 0
-            var y: CGFloat = 0
-            var line: CGFloat = 0
-            let last = children.last?.id
+            let sizes = Sizes()
+            func place(_ index: Int, _ d: ViewDimensions) -> CGPoint {
+                sizes.place(of: index, CGSize(width: d.width, height: d.height), width: width, spacing: spacing, lineSpacing: lineSpacing)
+            }
             return ZStack(alignment: .topLeading) {
-                ForEach(children) { child in
+                ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
                     child
-                        .alignmentGuide(.leading) { d in
-                            if x > 0, x + d.width > width { x = 0; y += line + lineSpacing; line = 0 }
-                            let at = x
-                            line = max(line, d.height)
-                            x = child.id == last ? 0 : x + d.width + spacing
-                            return -at
-                        }
-                        .alignmentGuide(.top) { _ in
-                            let at = y
-                            if child.id == last { y = 0; line = 0 }
-                            return -at
-                        }
+                        .alignmentGuide(.leading) { -place(index, $0).x }
+                        .alignmentGuide(.top) { -place(index, $0).y }
                 }
             }
             .background(GeometryReader { g in Color.clear.preference(key: RowsHeight.self, value: g.size.height) })

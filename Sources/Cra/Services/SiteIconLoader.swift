@@ -54,10 +54,10 @@ final class SiteIconLoader {
     private func pump() {
         pumpQueued = false
         while let fetch = queue.next() {
-            // Asked now, its rows kept their globe until Cra's next launch. The rows ask again as they are drawn again.
+            // Asked now it fails, and its rows keep their globe until Cra's next launch.
             guard Self.isUp(fetch.profilePath) else {
-                queue.putOff(fetch.host)
-                waiting[fetch.host] = nil
+                queue.putOff(fetch)
+                lookAgain()
                 continue
             }
             let session = Self.route(self.session, fetch.profilePath)
@@ -76,6 +76,26 @@ final class SiteIconLoader {
             }
         }
     }
+
+    /// A profile has loaded: the sites that waited for it are asked now.
+    func profileCameUp() {
+        guard queue.hasPutOff else { return }
+        queue.askAgain()
+        pump()
+    }
+
+    /// Default says nothing as it comes up, right after launch: a few looks, a second apart, then only profileCameUp.
+    private func lookAgain() {
+        guard looks > 0, !looking else { return }
+        looks -= 1
+        looking = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            looking = false
+            profileCameUp()
+        }
+    }
+    private var looks = 20, looking = false
 
     /// How a site is asked.
     private struct Way: Sendable {

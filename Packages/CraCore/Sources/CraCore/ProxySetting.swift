@@ -172,8 +172,8 @@ public enum ProxySetting: Equatable, Sendable {
     /// The Proxy row's one line.
     public var summary: String {
         switch self {
-        case .system: return "Use macOS proxy settings"
-        case .direct: return "No proxy"
+        case .system: return L10n.tr("Use macOS proxy settings")
+        case .direct: return L10n.tr("No proxy")
         case .server(let s): return s.chromiumServer
         case .other(let s): return s
         }
@@ -191,13 +191,13 @@ public enum ProxySetting: Equatable, Sendable {
     public static func parse(_ input: String, defaultScheme: ProxyServer.Scheme = .http) -> Parsed {
         var text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !text.contains(where: { $0.isWhitespace }) else {
-            return .invalid("Enter the proxy like socks5://203.0.113.7:1080 or http://user:password@proxy.example:8080.")
+            return .invalid(L10n.tr("Enter the proxy like socks5://203.0.113.7:1080 or http://user:password@proxy.example:8080."))
         }
         var scheme = defaultScheme
         if let range = text.range(of: "://") {
             let name = text[..<range.lowerBound].lowercased()
             guard let s = ProxyServer.Scheme(rawValue: name == "socks" ? "socks5" : name) else {
-                return .invalid("Cra knows HTTP, HTTPS, SOCKS4 and SOCKS5 proxies, not “\(name)”.")
+                return .invalid(L10n.tr("Cra knows HTTP, HTTPS, SOCKS4 and SOCKS5 proxies, not “\(name)”."))
             }
             scheme = s
             text = String(text[range.upperBound...])
@@ -210,41 +210,41 @@ public enum ProxySetting: Equatable, Sendable {
             let parts = userInfo.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
             let user = String(parts[0]).removingPercentEncoding ?? String(parts[0])
             let password = parts.count > 1 ? (String(parts[1]).removingPercentEncoding ?? String(parts[1])) : ""
-            guard !user.isEmpty else { return .invalid("The user name before “@” is empty.") }
+            guard !user.isEmpty else { return .invalid(L10n.tr("The user name before “@” is empty.")) }
             credentials = ProxyCredentials(user: user, password: password)
         }
         let hostPort: (host: String, port: Int?)
         if text.hasPrefix("[") {
             // [2001:db8::1]:1080
-            guard let close = text.firstIndex(of: "]") else { return .invalid("The IPv6 address has no closing “]”.") }
+            guard let close = text.firstIndex(of: "]") else { return .invalid(L10n.tr("The IPv6 address has no closing “]”.")) }
             let host = String(text[text.index(after: text.startIndex)..<close])
             let rest = text[text.index(after: close)...]
             if rest.isEmpty { hostPort = (host, nil) }
             else if rest.hasPrefix(":"), let p = Int(rest.dropFirst()) { hostPort = (host, p) }
-            else { return .invalid("Put the port after the address, like [2001:db8::1]:1080.") }
+            else { return .invalid(L10n.tr("Put the port after the address, like [2001:db8::1]:1080.")) }
         } else {
             let parts = text.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
             switch parts.count {
             case 1: hostPort = (parts[0], nil)
             case 2:
-                guard let p = Int(parts[1]) else { return .invalid("“\(parts[1])” isn’t a port number.") }
+                guard let p = Int(parts[1]) else { return .invalid(L10n.tr("“\(parts[1])” isn’t a port number.")) }
                 hostPort = (parts[0], p)
             case 4 where credentials == nil:
                 // host:port:user:pass
-                guard let p = Int(parts[1]) else { return .invalid("“\(parts[1])” isn’t a port number.") }
-                guard !parts[2].isEmpty else { return .invalid("The user name is empty.") }
+                guard let p = Int(parts[1]) else { return .invalid(L10n.tr("“\(parts[1])” isn’t a port number.")) }
+                guard !parts[2].isEmpty else { return .invalid(L10n.tr("The user name is empty.")) }
                 credentials = ProxyCredentials(user: parts[2], password: parts[3])
                 hostPort = (parts[0], p)
             default:
-                return .invalid("Enter the proxy like socks5://203.0.113.7:1080 or http://user:password@proxy.example:8080.")
+                return .invalid(L10n.tr("Enter the proxy like socks5://203.0.113.7:1080 or http://user:password@proxy.example:8080."))
             }
         }
         let host = hostPort.host.lowercased()
-        guard isHost(host) else { return .invalid("“\(hostPort.host)” isn’t a host name or an IP address.") }
+        guard isHost(host) else { return .invalid(L10n.tr("“\(hostPort.host)” isn’t a host name or an IP address.")) }
         let port = hostPort.port ?? scheme.defaultPort
-        guard (1...65535).contains(port) else { return .invalid("The port has to be between 1 and 65535.") }
+        guard (1...65535).contains(port) else { return .invalid(L10n.tr("The port has to be between 1 and 65535.")) }
         if credentials != nil, !scheme.takesCredentials {
-            return .invalid("Chromium can’t sign in to a \(scheme.label) proxy. Most proxies with a password take HTTP too: try http:// with the same address.")
+            return .invalid(L10n.tr("Chromium can’t sign in to a \(scheme.label) proxy. Most proxies with a password take HTTP too: try http:// with the same address."))
         }
         return .server(ProxyServer(scheme: scheme, host: host, port: port), credentials)
     }

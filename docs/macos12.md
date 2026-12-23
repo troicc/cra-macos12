@@ -14,7 +14,9 @@ The port is made to be merged again and again, so it changes upstream's files as
 2. **Newer names, older system** (`Packages/CraCore/Sources/CraCore/Monterey`, `Sources/Cra/Support/Monterey`): `Duration`,
    `ContinuousClock`, `OSAllocatedUnfairLock`, path arithmetic, `onChange` with two values, `UnevenRoundedRectangle`,
    `ShareLink`, `sizingOptions` and the rest, under the names macOS 13 and 14 gave them. A module's own declaration wins
-   over the SDK's, so the calls compile as they are written. A new one goes here, not into the caller.
+   over the SDK's, so the calls compile as they are written. A new one goes here, not into the caller. Where SwiftUI 12 can't be
+   told from outside, the caller names another view: `LabelMenu` for a menu that is only its label, which 12 draws as a pop-up
+   button (picture first, no background, as wide as there is room).
 3. **What AppKit 12 does differently** (`Sources/CraEngine/CraMonterey.m`), put right once for every view:
    - A press in the title bar's top 28 pt moves the window, unless the view there accepts first responder. AppKit 12 now
      goes by `mouseDownCanMoveWindow`. On newer ones a button there says it itself too (`titlebarDragExclusion`).
@@ -22,6 +24,8 @@ The port is made to be merged again and again, so it changes upstream's files as
      layer was set back to nothing. Cra's views no longer do either. Only the layer's mask changes: AppKit 12's own flag
      also bounds `visibleRect`, and with it every hover area.
    - An infinite frame (`insetBy` with nothing left) raised an exception.
+   - `NSImage` reads no SVG: a picture written in the code as one ended Cra (the Remove button of a folder's icon picker), and a
+     site with only an SVG icon had none. AppKit's own drawing of SVG, for symbols, is handed to it (`CraSVGRep`).
 4. **What stock CEF does differently.** A page's Chrome window is made taller than a title bar, or Chromium draws the page
    18 pt above the place that takes its clicks (`FirstWindowBounds` in `CraCEF.mm`, `ChromiumOwnWindow.swift`). Pages live
    in the card that shows them, in tabs, Little Windows and Peeks alike (`EmbeddedPages.swift`), and Chrome's own page menu
@@ -31,6 +35,9 @@ The port is made to be merged again and again, so it changes upstream's files as
 5. **Edits** where none of that will do: the title bar made as tall as the title row for whole traffic lights
    (`TitleBarRoom.swift`), a developer bar for narrow windows (`DeveloperBarRoom.swift`), the sheet's backing behind a
    dialog. `git diff <upstream commit, rewritten> -- Sources Packages` shows them all.
+
+Text the port adds is translated in `resources/l10n/<language>.lproj/Port.strings`, beside upstream's file and read under it: a
+merge never meets it, and a translation of upstream's own takes its place.
 
 ## A newer upstream
 

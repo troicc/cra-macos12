@@ -42,6 +42,7 @@ public struct SiteIconQueue {
     private var visible: [Fetch] = []
     private var margin: [Fetch] = []
     private var inFlight: Set<String> = []
+    private var putOff: [Fetch] = []
 
     public init(cap: Int = 3) { self.cap = cap }
 
@@ -54,7 +55,7 @@ public struct SiteIconQueue {
         let isVisible = row.visible
         guard !asked.contains(host) else {
             if isVisible, let i = margin.firstIndex(where: { $0.host == host }) { visible.append(margin.remove(at: i)) }
-            return inFlight.contains(host) || visible.contains { $0.host == host } || margin.contains { $0.host == host }
+            return inFlight.contains(host) || (visible + margin + putOff).contains { $0.host == host }
         }
         guard var fetch = Self.fetch(for: row.url, host: host) else { return false }
         fetch.profilePath = row.profilePath
@@ -75,11 +76,18 @@ public struct SiteIconQueue {
     /// A fetch ended, stored or not: its site is not asked again this launch.
     public mutating func finished(_ host: String) { inFlight.remove(host) }
 
-    /// A site that can't be asked yet (its profile's own proxy, and Chromium hasn't loaded that profile): the next row to want
-    /// it asks again.
-    public mutating func putOff(_ host: String) {
-        inFlight.remove(host)
-        asked.remove(host)
+    /// A site that can't be asked yet (its profile's own proxy, and Chromium hasn't loaded that profile): it waits for `askAgain`.
+    public mutating func putOff(_ fetch: Fetch) {
+        inFlight.remove(fetch.host)
+        putOff.append(fetch)
+    }
+
+    public var hasPutOff: Bool { !putOff.isEmpty }
+
+    /// The sites put off are to be fetched again, before any other.
+    public mutating func askAgain() {
+        visible.insert(contentsOf: putOff, at: 0)
+        putOff = []
     }
 
     /// The key the row's icon is fetched for: what its key falls back to short of a tab's own (the host,

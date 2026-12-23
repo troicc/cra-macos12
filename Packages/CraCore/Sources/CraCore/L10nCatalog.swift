@@ -51,8 +51,10 @@ public struct L10nCatalog: @unchecked Sendable {
         if language == pseudoLanguage { return L10nCatalog(language: language, strings: [:], englishPluralBundle: englishPlurals) }
         guard language != "en" else { return L10nCatalog(language: "en", strings: [:], englishPluralBundle: englishPlurals) }
         let lproj = folder.appendingPathComponent("\(language).lproj")
-        let strings = (NSDictionary(contentsOf: lproj.appendingPathComponent("Localizable.strings")) as? [String: String]) ?? [:]
-        return L10nCatalog(language: language, strings: strings, pluralBundle: Bundle(url: lproj), englishPluralBundle: englishPlurals)
+        func read(_ file: String) -> [String: String] { (NSDictionary(contentsOf: lproj.appendingPathComponent(file)) as? [String: String]) ?? [:] }
+        // The macOS 12 port's own text has a file of its own beside upstream's, whose word stands where both have one.
+        return L10nCatalog(language: language, strings: read("Port.strings").merging(read("Localizable.strings")) { $1 },
+                           pluralBundle: Bundle(url: lproj), englishPluralBundle: englishPlurals)
     }
 
     public var isPseudo: Bool { language == Self.pseudoLanguage }

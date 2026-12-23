@@ -3254,7 +3254,7 @@ public:
     // Focus ---------------------------------------------------------------
 
     void OnGotFocus(CefRefPtr<CefBrowser> browser) override {
-        // Chromium says so of every page as its window first shows. Taken for a click in it, the first pane of a split was
+        // Chromium says so of every page as its window is made. Taken for a click in it, the first pane of a split was
         // selected in place of the one in use, each time the split's pages were made (a relaunch, an import).
         if (g_showingPageWindow > 0) return;
         if (CraBrowser* o = owner_) [o.delegate browserDidReceiveFocus:o];
@@ -3509,11 +3509,12 @@ class CraChromeWindowDelegate : public CefWindowDelegate {
 public:
     CraChromeWindowDelegate(CraBrowser* owner, CefRefPtr<CefBrowserView> view) : owner_(owner), view_(view) {}
     void OnWindowCreated(CefRefPtr<CefWindow> window) override {
+        // The page's view takes the focus as it goes into the window, and the window as it shows: neither is the person's doing.
+        g_showingPageWindow++;
         window->AddChildView(view_);
         if (CefRefPtr<CefView> toolbar = view_->GetChromeToolbar()) toolbar->SetVisible(false);
         PlaceNewPageWindow(window);
         CraWatchPageWindow(((__bridge NSView*)window->GetWindowHandle()).window);
-        g_showingPageWindow++;
         window->Show();
         g_showingPageWindow--;
         NSView* v = (__bridge NSView*)window->GetWindowHandle();
