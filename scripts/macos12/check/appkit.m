@@ -162,6 +162,27 @@ int main(void) {
         check(inset > 0 && host.safeAreaInsets.top == 0 && [CraMonterey ignoresSafeArea:host], @"a host told to ignore the title bar's safe area does");
         [CraMonterey setIgnoresSafeArea:NO forView:host];
         check(host.safeAreaInsets.top == inset, @"and has it back when told so");
+
+        // Half a page of red, the way a site's icon, a space's own picture and the folder icon picker's Remove button come.
+        NSString *svg = @"<?xml version='1.0'?><!-- an icon --><svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'><rect width='8' height='16' fill='#f00'/></svg>";
+        NSImage *picture = [[NSImage alloc] initWithData:[svg dataUsingEncoding:NSUTF8StringEncoding]];
+        NSImage *copy = nil;
+        @autoreleasepool { copy = [[picture copy] copy]; picture = nil; }
+        copy.size = NSMakeSize(32, 32);
+        NSBitmapImageRep *drawn = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:32 pixelsHigh:32 bitsPerSample:8 samplesPerPixel:4
+            hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+        NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:drawn];
+        [copy drawInRect:NSMakeRect(0, 0, 32, 32)];
+        [NSGraphicsContext.currentContext flushGraphics];
+        NSColor *left = [drawn colorAtX:4 y:16], *right = [drawn colorAtX:28 y:16];
+        check(copy && left.redComponent > 0.9 && left.alphaComponent > 0.9 && right.alphaComponent < 0.1, @"an SVG is a picture, copied and at any size");
+        NSImage *em = [[NSImage alloc] initWithData:[@"<svg xmlns='http://www.w3.org/2000/svg' width='1em' height='1em' viewBox='0 0 24 24'><rect width='12' height='24' fill='#f00'/></svg>" dataUsingEncoding:NSUTF8StringEncoding]];
+        [em drawInRect:NSMakeRect(0, 0, 32, 32) fromRect:NSZeroRect operation:NSCompositingOperationCopy fraction:1];
+        [NSGraphicsContext.currentContext flushGraphics];
+        check(em.size.width == 32 && [drawn colorAtX:4 y:4].redComponent > 0.9 && [drawn colorAtX:28 y:28].alphaComponent < 0.1, @"one sized in the page's terms fills its room");
+        BOOL refused = ![[NSImage alloc] initWithData:[@"<svg><path d=" dataUsingEncoding:NSUTF8StringEncoding]]
+            && ![[NSImage alloc] initWithData:[@"<html><body><svg></svg></body></html>" dataUsingEncoding:NSUTF8StringEncoding]];
+        check(refused, @"a broken one and a page that holds one are not");
     }
     return failed;
 }

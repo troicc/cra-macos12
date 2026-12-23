@@ -1,5 +1,6 @@
 #import "CraMonterey.h"
 #import <CoreServices/CoreServices.h>
+#import <ctype.h>
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
 #import <objc/message.h>
@@ -125,6 +126,77 @@ static void CraMakeMain(NSWindow *self, SEL _cmd) {
     if (self.canBecomeMainWindow) gMakeMain(self, _cmd);
 }
 
+/// NSImage reads SVG from macOS 13 on. Before, a picture made from one was nil: the folder icon picker ended Cra at its Remove
+/// button (a picture written in the code, taken for granted), a site with only an SVG icon had none in the sidebar, and one picked
+/// for a space did nothing. AppKit 12 draws SVG itself, for symbols and assets (_NSSVGImageRep); this hands NSImage's data to that.
+@interface CraSVGRep : NSImageRep
+@end
+@implementation CraSVGRep {
+    NSImageRep *_drawing;
+    CGFloat _scale;
+}
+
++ (NSArray<NSPasteboardType> *)imageUnfilteredTypes { return @[@"public.svg-image"]; }
+
+/// An `<svg` element at the start, after a byte order mark, white space, an XML prolog or a comment.
++ (BOOL)canInitWithData:(NSData *)data {
+    NSData *head = [data subdataWithRange:NSMakeRange(0, MIN(data.length, 4096))];
+    NSRange at = [head rangeOfData:[@"<svg" dataUsingEncoding:NSASCIIStringEncoding] options:0 range:NSMakeRange(0, head.length)];
+    if (at.location == NSNotFound) return NO;
+    const uint8_t *c = head.bytes;
+    NSUInteger i = head.length >= 3 && c[0] == 0xEF && c[1] == 0xBB && c[2] == 0xBF ? 3 : 0;
+    while (i < at.location && isspace(c[i])) i++;
+    if (i != at.location && !(c[i] == '<' && (c[i + 1] == '?' || c[i + 1] == '!'))) return NO;
+    // A broken one too is no picture, as from macOS 13, not one with nothing in it.
+    return [self imageRepWithData:data] != nil;
+}
+
++ (NSArray<NSImageRep *> *)imageRepsWithData:(NSData *)data {
+    NSImageRep *rep = [self imageRepWithData:data];
+    return rep ? @[rep] : @[];
+}
+
++ (instancetype)imageRepWithData:(NSData *)data {
+    Class kind = NSClassFromString(@"_NSSVGImageRep");
+    if (![kind instancesRespondToSelector:@selector(initWithData:)]) return nil;
+    NSImageRep *drawing = [(id)[kind alloc] initWithData:data];
+    if (!drawing || drawing.size.width < 0.5 || drawing.size.height < 0.5) return nil;
+    return [[self alloc] initWithDrawing:drawing];
+}
+
+- (instancetype)initWithDrawing:(NSImageRep *)drawing {
+    if (!(self = [super init])) return nil;
+    _drawing = drawing;
+    // A size in the page's own terms (1em) comes out as a point or so: whoever scales pictures by their size gets one to scale.
+    CGFloat side = MAX(drawing.size.width, drawing.size.height);
+    _scale = side < 8 ? 32 / side : 1;
+    self.size = NSMakeSize(drawing.size.width * _scale, drawing.size.height * _scale);
+    self.alpha = YES;
+    self.opaque = NO;
+    self.colorSpaceName = NSDeviceRGBColorSpace;
+    // Drawn anew at any size.
+    self.pixelsWide = self.pixelsHigh = self.bitsPerSample = NSImageRepMatchesDevice;
+    return self;
+}
+
+/// NSImageRep copies its memory as it is, which would let go of the drawing once too often.
+- (id)copyWithZone:(NSZone *)zone {
+    CraSVGRep *copy = [[CraSVGRep allocWithZone:zone] initWithDrawing:_drawing];
+    copy.size = self.size;
+    return copy;
+}
+
+- (BOOL)draw {
+    [NSGraphicsContext saveGraphicsState];
+    NSAffineTransform *larger = [NSAffineTransform transform];
+    [larger scaleBy:_scale];
+    [larger concat];
+    BOOL drawn = [_drawing draw];
+    [NSGraphicsContext restoreGraphicsState];
+    return drawn;
+}
+@end
+
 static IMP Replace(Class cls, SEL sel, IMP with) {
     Method m = class_getInstanceMethod(cls, sel);
     return m ? method_setImplementation(m, with) : NULL;
@@ -151,6 +223,7 @@ static IMP Replace(Class cls, SEL sel, IMP with) {
         gSetOrigin = (void *)Replace(NSView.class, @selector(setFrameOrigin:), (IMP)CraSetOrigin);
         gSetSize = (void *)Replace(NSView.class, @selector(setFrameSize:), (IMP)CraSetSize);
         gMakeMain = (void *)Replace(NSWindow.class, @selector(makeMainWindow), (IMP)CraMakeMain);
+        if (![NSImage.imageTypes containsObject:@"public.svg-image"]) [NSImageRep registerImageRepClass:CraSVGRep.class];
     });
 }
 

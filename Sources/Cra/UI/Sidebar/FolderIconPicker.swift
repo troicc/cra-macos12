@@ -16,7 +16,7 @@ struct FolderIconPicker: View {
 
     private static let removeIcon: NSImage = {
         let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>"#
-        guard let image = NSImage(data: Data(svg.utf8)) else {
+        guard let image = NSImage(data: Data(svg.utf8)) ?? NSImage(systemSymbolName: "trash", accessibilityDescription: nil) else {
             preconditionFailure("Invalid folder icon removal artwork")
         }
         image.isTemplate = true
