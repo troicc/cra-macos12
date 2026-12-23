@@ -678,6 +678,7 @@ def serve(c):
         if ends:
             time.sleep(6)
             c.sendall(b"\0" * (10000000 - 65536))
+            c.close()  # kept, Chromium asked its next question here and nobody answered
     except OSError:
         c.close()
 while True:
