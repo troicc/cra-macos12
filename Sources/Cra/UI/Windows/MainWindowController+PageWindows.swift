@@ -433,7 +433,9 @@ extension MainWindowController {
         }
         // Compositor first, the page's input view above it.
         if views.contains(where: { $0.superview !== target }) {
+            browsers.placesPage = true
             for v in views { target.addSubview(v) }
+            browsers.placesPage = false
         }
         let bounds = shell.paneCards.first { $0.webArea === target }?.pageBounds ?? target.bounds
         EmbeddedPages.place(views, in: bounds)

@@ -4000,6 +4000,9 @@ static BOOL g_makingSpare = NO;
 
 - (void)downloadUpdated:(CraDownloadInfo*)download {
     if (!_activeDownloads) _activeDownloads = [NSMutableDictionary dictionary];
+    // A cancelled download has no path any more: the app took it for one still asking where to go, and its row ran on.
+    if (!download.fullPath.length && download.state != CraDownloadStateComplete)
+        download.fullPath = _activeDownloads[@(download.identifier)].fullPath ?: @"";
     if (download.state == CraDownloadStateInProgress && !_activeDownloads.count && !_parked && _browser)
         RunPageScript(_browser->GetMainFrame(), "close", kCloseKeepsDownloads);
     _activeDownloads[@(download.identifier)] = download.state == CraDownloadStateInProgress ? download : nil;

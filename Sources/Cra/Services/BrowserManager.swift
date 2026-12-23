@@ -4053,8 +4053,12 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         askNextPermission()
     }
 
+    /// A page's views are being put into the window. On stock CEF each says then that it has the focus, in a key window: taken
+    /// for a click, the split's first pane was selected in place of the one in use.
+    var placesPage = false
+
     func browserDidReceiveFocus(_ browser: CraBrowser) {
-        guard let id = tabID(of: browser) else { return }
+        guard let id = tabID(of: browser), !placesPage else { return }
         delegate?.browserManagerFocusedBrowser(id)
     }
 
