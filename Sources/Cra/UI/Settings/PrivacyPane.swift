@@ -97,11 +97,11 @@ struct PrivacyPane: View {
             SettingsHeader("Exit IP").padding(.top, 20)
             SettingsFeatureCard {
                 SettingsToggleRow("Keep WebRTC behind the proxy",
-                                  detail: "Behind a proxy, Cra keeps WebRTC to it on its own, so calls and peer connections can’t show this Mac’s address. Turn this on for a proxy Cra can’t see, like one in your router. Calls that need UDP may then fail.",
+                                  detail: "On by itself behind a proxy Cra knows. Turn it on for one in your router. Calls that need UDP may then fail.",
                                   isOn: $store.settings.webRTCAlwaysProxied)
                 SettingsCardDivider()
                 SettingsToggleRow("Show the exit IP in the menu bar",
-                                  detail: "The address websites see the space in front come from, with its country. Cra asks the service below through the space’s profile and proxy, once a minute and whenever the proxy changes. The service sees only the address every site sees.",
+                                  detail: "The address sites see, with its country, looked up through the space’s proxy once a minute.",
                                   isOn: $store.settings.exitIPInMenuBar) {
                     Picker("Lookup service", selection: $store.settings.exitIPLookupURL) {
                         ForEach(0..<ExitIPLookup.services.count, id: \.self) { i in
@@ -116,7 +116,7 @@ struct PrivacyPane: View {
                 }
                 SettingsCardDivider()
                 SettingsToggleRow("Match the time zone to the exit IP",
-                                  detail: "Pages see the time zone of the address they come from instead of this Mac’s, so the clock doesn’t give the proxy away. Open pages change at once. Pages in Safari’s engine keep this Mac’s.",
+                                  detail: "Pages go by the clock of the address they come from, not this Mac’s. Not in Safari’s engine.",
                                   isOn: $store.settings.matchTimeZoneToExitIP)
                 SettingsCardDivider()
                 PrivacyCheckRows(actions: actions)

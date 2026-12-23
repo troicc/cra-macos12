@@ -15,14 +15,14 @@ cra://open?url=http://plain.test/
 expect-log "GET http://plain\.test/ HTTP/1\.1" 200
 wait 1
 
-# A page in Safari's engine. From macOS 14 WebKit tunnels plain http too.
-cra://open?url=http://webkit.test/
-expect-log "(GET http://webkit\.test/|CONNECT webkit\.test:80) HTTP/1\.1"
+# A page in Safari's engine. Its site is asked for an icon as well, by Chromium.
+cra://open?url=https://webkit.test/
+expect-log tunnel to webkit\.test:443 for WebKit
 
-# What is typed goes to the search engine by the proxy.
-cra://commandbar?query=herbata
-expect-log "CONNECT www\.google\.com:443 HTTP/1\.1"
-cra://dismiss
+# What is typed goes to the search engine by the proxy, and so do icons and link previews' pictures. (Chromium asks for a
+# tunnel to Google by itself, so one in the log says nothing.)
+cra://debug?routes=behind
+expect-log routes behind: suggestions=profile icons=profile pictures=profile$
 
 # A tab moved to a container loads again in the container's folder, with its profile's proxy.
 cra://open?url=http://boxed.test/
@@ -37,3 +37,9 @@ expect-log Cra cdp Runtime.evaluate .*"value":"boxed:via proxy boxed\.test"
 # The pinned tab was never opened: its site is asked for an icon as its row shows, at the next launch by the proxy.
 relaunch
 expect-log "GET http://never-opened\.test/ HTTP/1\.1" 200
+
+# Without a proxy of the profile's own they go as they always did.
+cra://debug?proxy=direct
+expect-log proxy now: No proxy
+cra://debug?routes=without
+expect-log routes without: suggestions=macOS icons=macOS pictures=macOS$

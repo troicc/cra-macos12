@@ -1,0 +1,23 @@
+# A Peek closed while its card is still on its way, by a page Chromium opens itself (window.open). The card moved as pictures when
+# its page came late, and closing let go of them without taking them away: a picture of the card, its buttons too, lay over the
+# tab's page for good. The card moves itself now, and what a close finds on its way goes with it.
+budget rss=900 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "peekInEveryTab": true}
+cra://debug?peekOpening=3
+cra://open?url=${ORIGIN}/peek-origin.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 2
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=first'))","userGesture":true}
+expect-log peek: from
+cra://debug?peekClose=early&attempt=closeButton
+expect-log peek closes
+until-log cra://debug?peeks=early Cra peeks early: none$
+until-log cra://debug?peekPictures=early peek pictures early: 0$
+
+# Closed the moment it is asked for, before its page has answered at all.
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=second'))","userGesture":true}
+cra://debug?peekClose=again&attempt=closeButton
+until-log cra://debug?peeks=again Cra peeks again: none$
+until-log cra://debug?peekPictures=again peek pictures again: 0$
+reject-log fault:

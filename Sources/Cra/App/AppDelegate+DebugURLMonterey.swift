@@ -46,6 +46,13 @@ extension AppDelegate {
             // Its own line, before devToolsShown='s: "devtools window <label>: top=0 inside=1".
             if let label = dict["devToolsShown"] { CraLog.note("devtools window \(label): \(hung.placeReadout)") }
         }
+        // peekPictures=<label>: "peek pictures <label>: 0", how many pictures of a Peek's card lie over the browser window:
+        // one while a Peek that moves by pictures opens or closes, never one that stays.
+        if let label = dict["peekPictures"] {
+            let left = (main.window?.contentView?.subviews ?? []).compactMap { $0 as? PeekInWindowHost }.filter { $0.level == .transition }
+            CraLog.note("peek pictures \(label): \(left.count)")
+            return true
+        }
         // littlePage=<label>: "little page <label>: embedded=1 off=0 page=1180x720" for the newest Little Window or Peek: whether
         // its page is in its card, and how far the picture is from the view that takes the clicks. What Cra's own look at the
         // page finds (#848) is said after it, by the same command.

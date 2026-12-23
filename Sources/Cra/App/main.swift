@@ -223,6 +223,7 @@ MainActor.assumeIsolated {
     if !notificationsUsable { CraLog.note("Notifications: macOS can't read Cra's bundle identifier; page banners are off") }
     CraEngineRuntime.setEnabledFeatures(ChromiumStartFeatures.launch(macOSMajor: macOS, notificationCenterUsable: notificationsUsable))
     CraEngineRuntime.runMessageLoop()
+    delegate.leftRunLoop = true
     if !ready { didNotStart() }
     PerfRecorder.quit()
     // A log that ends without this line ended in a crash or a forced quit.

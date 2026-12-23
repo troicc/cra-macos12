@@ -66,6 +66,15 @@ expect-log "GET http://exit-ip\.auth\.test/json HTTP/1\.1" 200
 cra://open?url=http://cra.auth.test/
 expect-log "GET http://cra\.auth\.test/ HTTP/1\.1" 200
 reject-log "GET http://cra\.auth\.test/ HTTP/1\.1" 407
+# A password typed wrong and then right. The proxy is the same, so its pref doesn't change: Chromium forgets the sign-in it
+# was given, and Cra makes the new one.
+cra://debug?proxy=${ORIGIN}&proxyUser=cra:wrong
+wait 1
+cra://debug?proxy=${ORIGIN}&proxyUser=cra:fixture
+wait 1
+cra://open?url=http://again.auth.test/
+expect-log "GET http://again\.auth\.test/ HTTP/1\.1" 200
+reject-log "GET http://again\.auth\.test/ HTTP/1\.1" 407
 
 # A proxy that is down fails the page: nothing goes around it.
 cra://debug?proxy=http://127.0.0.1:9

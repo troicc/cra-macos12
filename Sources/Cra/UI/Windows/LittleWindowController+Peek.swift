@@ -92,10 +92,13 @@ extension LittleWindowController {
     private func startPeek(from source: PeekSource?) {
         guard let parent = peekParent, let pw = parent.window, let window, let controls, openingPeek, !isParked, !closingPeek else { return }
         peekSource = source
+        // A page Chromium made itself (target=_blank, window.open) has its view a moment after its window, and it came into the
+        // card only once the page committed, later than this: the card had nothing to move with, and pictures of it moved instead.
+        if let host = browser?.hostWindow, !EmbeddedPages.isHost(host) { layoutPageWindows() }
         if let card = cardMotion(from: source?.rect ?? pw.convertFromScreen(parent.peekArea())) {
             transition = card
-            if let browser, browser.hasCommittedDocument, !browser.showsPageLoading { card.pageShows() }
             landPeek(card)
+            if let browser, browser.hasCommittedDocument, !browser.showsPageLoading { card.pageShows() }
             return
         }
         let t = PeekTransition(over: pw, inWindow: drawnInWindow, card: pw.convertFromScreen(window.frame), cardImage: PeekTransition.picture(of: shell),
@@ -278,6 +281,11 @@ extension LittleWindowController {
         let swipeAnswer = swipeCloseAnswer
         // The card goes from where it is, also halfway open or under two fingers.
         if !neverShown, let card = transition as? PeekCardMotion ?? cardMotion(), pageWindows.isEmpty {
+            // Opening with pictures, its page in the card since: they go, or they would lie over the tab's page for good.
+            if let opening = transition, opening !== card {
+                opening.remove()
+                showRealCard(true)
+            }
             transition = card
             endSwipe()
             parent.hidePeekVeil(for: peekID)

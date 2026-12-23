@@ -6,6 +6,4 @@ budget rss=700 stalls50=10
 cra://debug?windowSize=1280x800
 cra://action/viewMedia
 expect-log library rail: downloads easels spaces boosts archive$
-wait 1
-cra://debug?themeShown=media
-expect-log Cra theme shown media: .* library=downloads
+until-log cra://debug?themeShown=media Cra theme shown media: .* library=downloads

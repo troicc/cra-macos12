@@ -162,8 +162,9 @@ final class NetworkPrivacy {
         }
         CraEngineRuntime.setProxySignInResolver { json, path in
             MainActor.assumeIsolated {
-                guard case .server(let server) = ProxySetting(prefJSON: json) else { return false }
-                return ProxyCredentialStore.shared.hasCredentials(profilePath: path, server: server)
+                guard case .server(let server) = ProxySetting(prefJSON: json),
+                      let saved = ProxyCredentialStore.shared.credentials(profilePath: path, host: server.host, port: server.port) else { return nil }
+                return [server.credentialKey, saved.user, saved.password].joined(separator: "\n")
             }
         }
         CraEngineRuntime.setProcessTimeZoneResolver {
@@ -301,6 +302,7 @@ final class NetworkPrivacy {
         if case .server(let server) = setting {
             ProxyCredentialStore.shared.save(credentials, profilePath: profilePath, server: server, persist: persistCredentials)
         }
+        let before = CraEngineRuntime.preference(ProxySetting.pref, forProfile: profilePath)
         let ok: Bool
         if let json = setting.prefJSON {
             ok = CraEngineRuntime.setPreference(ProxySetting.pref, json: json, forProfile: profilePath)
@@ -309,6 +311,8 @@ final class NetworkPrivacy {
         }
         CraLog.note("proxy: \(ok ? "set" : "refused") \(Self.logSummary(setting))\(credentials == nil ? "" : " with a password")")
         proxyGeneration += 1
+        // The same proxy with another password: no pref changed, so nothing else hears of it.
+        if CraEngineRuntime.preference(ProxySetting.pref, forProfile: profilePath) == before { CraEngineRuntime.signInToProxies(holdingPages: true) }
         return ok
     }
 
@@ -324,13 +328,13 @@ final class NetworkPrivacy {
 
     /// Cra started before the network was up (a login item): the profiles' sign-in had no proxy to go to.
     private func networkChanged(online: Bool) {
-        if online, !isOnline { CraEngineRuntime.signInToProxies() }
+        if online, !isOnline { CraEngineRuntime.signInToProxies(holdingPages: false) }
         isOnline = online
     }
 
     /// Chrome's Delete browsing data was pressed: it says neither what it does to the proxy's sign-in nor when it is done.
     func signInAgainAfterClearing() {
-        for delay in [1.0, 5, 20] { clock.after(delay) { CraEngineRuntime.signInToProxies() } }
+        for delay in [1.0, 5, 20] { clock.after(delay) { CraEngineRuntime.signInToProxies(holdingPages: false) } }
     }
 
     // MARK: Exit IP

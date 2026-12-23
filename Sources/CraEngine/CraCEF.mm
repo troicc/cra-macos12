@@ -1388,11 +1388,21 @@ static bool AnswerProxySignIn(NSString* profilePath, const CefString& host, int 
 // Chromium keeps a proxy's sign-in for the whole profile, though, as soon as it is given one, so one request of Cra's own
 // answers for every page. It has to come first: the pages a launch brings back, and an incognito window's, showed the prompt.
 
-/// Whether the profile's proxy (its pref as JSON) has a password saved (CraCore's ProxySetting, the app's Keychain items).
-static BOOL (^g_proxySignInNeeded)(NSString* proxyJSON, NSString* profilePath) = nil;
+/// The user name and password saved for the profile's proxy (its pref as JSON), as one text that is another when they are;
+/// nil when none are (CraCore's ProxySetting, the app's Keychain items).
+static NSString* (^g_proxySignIn)(NSString* proxyJSON, NSString* profilePath) = nil;
 /// The sign-ins under way, each with the pages that wait for it: "" is Default, else a profile's path or kIncognitoKey.
 static NSMutableDictionary<NSString*, NSMutableArray<CraBrowser*>*>* g_signingIn = nil;
 static bool g_incognitoSignInAsked = false;
+
+class ForgottenCallback : public CefCompletionCallback {
+public:
+    explicit ForgottenCallback(void (^then)(void)) : then_([then copy]) {}
+    void OnComplete() override { if (then_) then_(); }
+private:
+    void (^then_)(void);
+    IMPLEMENT_REFCOUNTING(ForgottenCallback);
+};
 
 static void ProxySignInEnded(NSString* key) {
     NSArray<CraBrowser*>* waiting = g_signingIn[key];
@@ -1405,16 +1415,13 @@ class SignInClient : public CefURLRequestClient {
 public:
     SignInClient(NSString* key, NSString* profilePath, bool holdsPages)
         : key_([key copy]), profile_path_([profilePath copy]), holds_pages_(holdsPages) {}
-    void Begin(CefRefPtr<CefRequestContext> context) {
-        CefRefPtr<CefRequest> request = CefRequest::Create();
-        request->SetURL("https://sign-in.invalid/");
-        request->SetFlags(UR_FLAG_DISABLE_CACHE | UR_FLAG_NO_RETRY_ON_5XX);
-        request_ = CefURLRequest::Create(request, this, context);
-        if (!request_) { End("not sent"); return; }
+    /// `forgetFirst`: Chromium was given another user name or password, and would go on with those until Cra quits.
+    void Begin(CefRefPtr<CefRequestContext> context, bool forgetFirst) {
         // A proxy that is slow or gone holds the pages no longer than this. The request itself goes on: a late answer still
         // signs the profile in.
         CefRefPtr<SignInClient> me(this);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ me->LetPagesGo("no answer yet"); });
+        if (forgetFirst) context->ClearHttpAuthCredentials(new ForgottenCallback(^{ me->Send(context); })); else Send(context);
     }
     bool GetAuthCredentials(bool isProxy, const CefString& host, int port, const CefString& realm, const CefString& scheme,
                             CefRefPtr<CefAuthCallback> callback) override {
@@ -1435,6 +1442,13 @@ public:
     void OnDownloadData(CefRefPtr<CefURLRequest> request, const void* data, size_t length) override {}
 
 private:
+    void Send(CefRefPtr<CefRequestContext> context) {
+        CefRefPtr<CefRequest> request = CefRequest::Create();
+        request->SetURL("https://sign-in.invalid/");
+        request->SetFlags(UR_FLAG_DISABLE_CACHE | UR_FLAG_NO_RETRY_ON_5XX);
+        if (!g_quitting) request_ = CefURLRequest::Create(request, this, context);
+        if (!request_) End("not sent");
+    }
     void End(const char* how) {
         CefRefPtr<CefURLRequest> request = request_;
         request_ = nullptr;
@@ -1457,13 +1471,20 @@ private:
 };
 
 static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, NSString* profilePath, bool holdsPages) {
-    if (!context || !g_proxySignInNeeded || g_signingIn[key] || g_quitting) return;
+    if (!context || !g_proxySignIn || g_signingIn[key] || g_quitting) return;
     CefRefPtr<CefValue> proxy = context->GetPreference("proxy");
-    if (!proxy || !g_proxySignInNeeded(NSStringFromCef(CefWriteJSON(proxy, JSON_WRITER_DEFAULT)), profilePath)) return;
+    NSString* wanted = proxy ? g_proxySignIn(NSStringFromCef(CefWriteJSON(proxy, JSON_WRITER_DEFAULT)), profilePath) : nil;
+    static NSMutableDictionary<NSString*, NSString*>* given = [NSMutableDictionary dictionary];
+    bool another = given[key] && ![given[key] isEqualToString:wanted];
+    given[key] = wanted;
+    if (!wanted) {
+        if (another) context->ClearHttpAuthCredentials(new ForgottenCallback(nil));
+        return;
+    }
     if (!g_signingIn) g_signingIn = [NSMutableDictionary dictionary];
     if (holdsPages) g_signingIn[key] = [NSMutableArray array];
     CefRefPtr<SignInClient> client = new SignInClient(key, profilePath, holdsPages);
-    client->Begin(context);
+    client->Begin(context, another);
 }
 
 static void SignInToProxiesEverywhere(bool holdsPages) {
@@ -4497,8 +4518,8 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
     g_proxyCredentialsHandler = [handler copy];
 }
 + (void)setFollowedProxyResolver:(NSString* (^)(NSString*))resolver { g_followedProxy = [resolver copy]; }
-+ (void)setProxySignInResolver:(BOOL (^)(NSString*, NSString*))resolver { g_proxySignInNeeded = [resolver copy]; }
-+ (void)signInToProxies { SignInToProxiesEverywhere(false); }
++ (void)setProxySignInResolver:(NSString* (^)(NSString*, NSString*))resolver { g_proxySignIn = [resolver copy]; }
++ (void)signInToProxiesHoldingPages:(BOOL)holdsPages { SignInToProxiesEverywhere(holdsPages); }
 + (void)setTimeZoneOverride:(NSString*)timeZone forProfile:(NSString*)profilePath {
     if (!g_timeZoneOverrides) g_timeZoneOverrides = [NSMutableDictionary dictionary];
     NSString* key = TimeZoneOverrideKey(profilePath);
@@ -4702,6 +4723,31 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
 }
 
 + (NSInteger)liveBrowserCount { return g_liveBrowsers; }
+
++ (void)writeCookies:(void (^)(void))done {
+    class Written : public CefCompletionCallback {
+    public:
+        explicit Written(dispatch_group_t group) : group_(group) { dispatch_group_enter(group_); }
+        void OnComplete() override { dispatch_group_leave(group_); }
+    private:
+        dispatch_group_t group_;
+        IMPLEMENT_REFCOUNTING(Written);
+    };
+    dispatch_group_t group = dispatch_group_create();
+    std::vector<CefRefPtr<CefRequestContext>> contexts = {CefRequestContext::GetGlobalContext()};
+    for (auto& [path, context] : g_profileContexts) contexts.push_back(context);
+    for (auto& context : contexts) {
+        CefRefPtr<CefCookieManager> cookies = context ? context->GetCookieManager(nullptr) : nullptr;
+        if (!cookies) continue;
+        CefRefPtr<Written> written = new Written(group);
+        if (!cookies->FlushStore(written)) written->OnComplete();
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+        dispatch_async(dispatch_get_main_queue(), done);
+    });
+}
+
 + (void)endIncognitoSession { g_incognitoContext = nullptr; g_incognitoReady = false; g_incognitoSignInAsked = false; }
 + (NSString*)chromiumVersion {
     return [NSString stringWithFormat:@"%d.%d.%d.%d", CHROME_VERSION_MAJOR, CHROME_VERSION_MINOR,

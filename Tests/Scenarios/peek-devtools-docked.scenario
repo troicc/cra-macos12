@@ -40,26 +40,16 @@ expect-log peek now again: moves=nothing width=1\.00 corner=8\.0 shadow=- page=i
 
 # Open once more, they go with the Peek as it closes.
 cra://action/devTools
-wait 5
-cra://debug?devToolsShown=last
-expect-log little devtools last: little0 peek=1 parked=0 open=1 docked=1 shown=1
+until-log cra://debug?devToolsShown=last little devtools last: little0 peek=1 parked=0 open=1 docked=1 shown=1
 cra://debug?peekClose=with&attempt=closeButton
 expect-log peek closes 
-wait 2
-cra://debug?peeks=gone
-expect-log Cra peeks gone: none$
+until-log cra://debug?peeks=gone Cra peeks gone: none$
 
 # Docked in the tab: a Peek from it opens over the page and its DevTools, and closes.
 cra://action/devTools
-wait 5
-cra://debug?devToolsShown=tab
-expect-log tab devtools tab: windows=[0-9]+ open=1
+until-log cra://debug?devToolsShown=tab tab devtools tab: windows=[0-9]+ open=1
 cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=over'))","userGesture":true}
-wait 2.5
-cra://debug?peeks=over
-expect-log Cra peeks over: shown \S+n=over$
+until-log cra://debug?peeks=over Cra peeks over: shown \S+n=over$
 cra://debug?peekClose=over&attempt=closeButton
-wait 2
-cra://debug?peeks=end
-expect-log Cra peeks end: none$
+until-log cra://debug?peeks=end Cra peeks end: none$
 reject-log fault:

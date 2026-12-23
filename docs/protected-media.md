@@ -349,7 +349,7 @@ all, showed the site this Mac's address. Now it goes the way the profile's Chrom
   a proxy only as it is made, from a configuration WebKit keeps to itself (`CraMonterey.websiteDataStoreWithProxy:cookieFile:`).
   Checked on 12.6: pages, media and HLS segments go through it, names are the proxy's to look up, cookies stay. The proxy's
   password comes to the page's navigation delegate; without `preventsSystemHTTPProxyAuthentication` macOS asks for it in an
-  alert of its own. On 12 and 13 a plain http page shows a password proxy's 407: CFNetwork never asks for those.
+  alert of its own. Plain http pages don't open in this engine, proxy or not: macOS refuses them (App Transport Security).
 - A script, rules, SOCKS4 or a proxy spoken to over TLS can't be handed over: such a profile's pages all stay in Chromium.
 - WebKit's peer connections send UDP around any proxy, so its pages have none in a profile with one, nor with "Keep WebRTC
   behind the proxy" on.

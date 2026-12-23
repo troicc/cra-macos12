@@ -23,9 +23,9 @@ struct ProxySettingsCard: View {
             SettingsCard {
                 SettingsCardRow {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Proxy").font(.system(size: 13))
+                        Text("Proxy").font(.system(size: Design.TypeSize.body))
                         Text(subtitle(current, loaded: loaded))
-                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .font(.system(size: Design.TypeSize.caption)).foregroundStyle(.secondary)
                             .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                 } trailing: {
@@ -44,7 +44,7 @@ struct ProxySettingsCard: View {
                     SettingsCardRow {
                         TextField("Proxy server", text: $text, prompt: Text("socks5://203.0.113.7:1080 or host:port:user:password"))
                             .textFieldStyle(.roundedBorder)
-                            .font(.system(size: 12))
+                            .font(.system(size: Design.TypeSize.tooltip))
                             .onSubmit { apply() }
                     } trailing: {
                         Button("Cancel") { editing = false; error = nil }
@@ -55,7 +55,7 @@ struct ProxySettingsCard: View {
                 } else if case .server(let server) = current, ProxyCredentialStore.shared.hasCredentials(profilePath: profilePath, server: server) {
                     SettingsCardDivider()
                     SettingsCardRow {
-                        Text("Password").font(.system(size: 13))
+                        Text("Password").font(.system(size: Design.TypeSize.body))
                     } trailing: {
                         Button("Change…") { startEditing(current) }
                         Button("Remove") {

@@ -1382,7 +1382,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         group.notify(queue: .main, execute: reply)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: reply)
+        if !EngineFramework.isChromiumEngine { endWithoutStuckPages(QuitPatience(open: CraEngineRuntime.liveBrowserCount())) }
         return .terminateLater
+    }
+
+    /// The run loop has ended (main.swift): the quit is on its way out by itself.
+    var leftRunLoop = false
+
+    /// Everything of Cra's own is saved by now. A page the stock engine never closes doesn't keep Cra in the Dock (QuitPatience).
+    private func endWithoutStuckPages(_ patience: QuitPatience) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + QuitPatience.interval) { [self] in
+            guard !leftRunLoop else { return }
+            var patience = patience
+            let open = CraEngineRuntime.liveBrowserCount()
+            if patience.waits(open: open) { endWithoutStuckPages(patience); return }
+            CraLog.fault("quit: \(open) page(s) haven't closed, Cra ends without them")
+            applicationWillShutdown()
+            CraLog.flush()
+            CraEngineRuntime.writeCookies { _exit(0) }
+        }
     }
 
     /// Asks `prompt`; whether the quit goes on.

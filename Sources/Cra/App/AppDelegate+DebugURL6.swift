@@ -1236,8 +1236,9 @@ extension AppDelegate {
         // (IME candidates and the emoji picker go there), where macOS's "Fill code … From Messages" bubble would be placed
         // for it (OneTimeCodeAutoFillAnchor), whether those two are in the field, and the page's left edge as its view
         // has it and Chromium's (window.screenX, its column's left: cra-page-window-bounds.patch) less that (#2219).
+        // &target=little: for the newest Little Window's or Peek's page.
         if let label = dict["otpAutoFillAnchor"] {
-            guard let browser = main.currentBrowser, let view = EmbeddedPages.renderView(in: browser.pageInputView), view.window != nil else {
+            guard let browser = dict["target"] == "little" ? littleWindows.last?.browser : main.currentBrowser, let view = EmbeddedPages.renderView(in: browser.pageInputView), view.window != nil else {
                 CraLog.note("otp autofill anchor \(label): no page")
                 return true
             }

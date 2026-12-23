@@ -487,6 +487,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # A tunnel through the proxy, as for an https page: the log says who was asked for, and that is all there is to it.
     # sign-in.invalid (Cra's sign-in to a proxy) and *.auth.test want the proxy user first.
     def do_CONNECT(self):
+        # Chromium names itself as it asks for a tunnel, WebKit doesn't.
+        self.log_message("tunnel to %s for %s", self.path, "Chromium" if "Chrome/" in self.headers.get("User-Agent", "") else "WebKit")
         host = self.path.rsplit(":", 1)[0]
         if (host == "sign-in.invalid" or host.endswith(".auth.test")) and not signed_in(self.headers):
             self.send_response(407)

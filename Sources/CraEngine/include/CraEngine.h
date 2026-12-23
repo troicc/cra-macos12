@@ -626,13 +626,15 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
 /// clean profile), nil for a profile. Asked on the main thread as a folder loads, before its first page, and for every
 /// loaded one whenever a proxy changes.
 + (void)setFollowedProxyResolver:(nullable NSString * _Nullable (^)(NSString *path))resolver;
-/// Whether the profile's proxy (its `proxy` pref as JSON) has a password saved. Such a profile signs in to it as it loads
-/// and when its proxy changes, on the main thread, and its first pages wait for that (3 s at most): Chrome-style CEF shows
-/// Chrome's own prompt for a page's challenge, and Chromium keeps a sign-in for the whole profile once it has one.
-+ (void)setProxySignInResolver:(nullable BOOL (^)(NSString * _Nullable proxyJSON, NSString * _Nullable profilePath))resolver;
-/// The sign-in again for every loaded profile and the incognito session, which no page waits for: Chrome forgot it (Delete
-/// browsing data), or the network wasn't up yet.
-+ (void)signInToProxies;
+/// The user name and password saved for the profile's proxy (its `proxy` pref as JSON), as one text that is another when they
+/// are, or nil. A profile that has them signs in to its proxy as it loads and when the proxy changes, on the main thread, and
+/// its first pages wait for that (3 s at most): Chrome-style CEF shows Chrome's own prompt for a page's challenge, and
+/// Chromium keeps a sign-in for the whole profile once it has one.
++ (void)setProxySignInResolver:(nullable NSString * _Nullable (^)(NSString * _Nullable proxyJSON, NSString * _Nullable profilePath))resolver;
+/// The sign-in again for every loaded profile and the incognito session: another password was saved, Chrome forgot the one it
+/// had (Delete browsing data), or the network wasn't up. Chromium forgets a sign-in that is no longer the saved one first,
+/// and sites' own HTTP sign-ins with it. `holdsPages`: new pages wait for it.
++ (void)signInToProxiesHoldingPages:(BOOL)holdsPages NS_SWIFT_NAME(signInToProxies(holdingPages:));
 /// The time zone pages of a profile see (Emulation.setTimezoneOverride on each page; Date, Intl
 /// and workers in the page's process follow). Nil or empty is the Mac's own. Incognito pages take Default's.
 + (void)setTimeZoneOverride:(nullable NSString *)timeZone forProfile:(nullable NSString *)profilePath;

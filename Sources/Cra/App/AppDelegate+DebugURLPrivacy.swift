@@ -45,6 +45,15 @@ extension AppDelegate {
         if let v = dict["exitIPURL"] { store.settings.exitIPLookupURL = v; return true }
         if let v = dict["matchTimeZone"] { store.settings.matchTimeZoneToExitIP = v == "on"; return true }
         if let v = dict["webRTCProxied"] { store.settings.webRTCAlwaysProxied = v == "on"; return true }
+        // routes=<label>: how Cra's own requests for the space in front go, "profile" (its Chromium, and so its proxy) or "macOS".
+        if let label = dict["routes"] {
+            let path = NetworkPrivacy.shared.frontProfile(), session = URLSession.shared, configuration = URLSessionConfiguration.ephemeral
+            func way(_ same: Bool) -> String { same ? "macOS" : "profile" }
+            CraLog.note("routes \(label): suggestions=\(way(SearchSuggestions.route(session, path) === session)) "
+                        + "icons=\(way(SiteIconLoader.route(session, path) === session)) "
+                        + "pictures=\(way(LinkSummaryImageFetch.route(configuration, path) === configuration))")
+            return true
+        }
         // Settings ▸ Privacy ▸ Privacy check: identity=check presses its button, identity=<label> logs each row's verdict and
         // button, identityFix=<row> presses that row's.
         if let v = dict["identity"] {

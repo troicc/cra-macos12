@@ -22,4 +22,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)reportSound:(BOOL)playing ding:(BOOL)ding;
 @end
 
+@interface CraEngineRuntime (StockCEF)
+/// The loaded profiles' cookies go to disk, then `done`, after a second at the latest: for an end without Chromium's own.
++ (void)writeCookies:(void (^)(void))done;
+@end
+
 NS_ASSUME_NONNULL_END
