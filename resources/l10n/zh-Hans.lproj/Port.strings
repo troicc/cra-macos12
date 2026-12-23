@@ -191,3 +191,5 @@
 "90 days" = "90 天";
 "180 days" = "180 天";
 "6 hours (default)" = "6 小时（默认）";
+"%@ switches it too." = "%@ 也可以切换。";
+"Pick lists one by one, add a list by its address or write your own filters." = "可以逐个选择列表、用地址添加列表，或自己写过滤规则。";
