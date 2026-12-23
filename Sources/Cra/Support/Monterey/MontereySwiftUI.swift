@@ -483,9 +483,32 @@ struct ShareLink<Label: View>: View {
 
 // MARK: - Menus and sheets
 
-/// `.menuStyle(.button)`: with a plain button style and no indicator, the label alone opens the menu.
+/// `.menuStyle(.button)`: a push button that opens the menu. For one with a plain button style, see `LabelMenu`.
 struct MontereyButtonMenuStyle: MenuStyle {
-    func makeBody(configuration: Configuration) -> some View { Menu(configuration).menuStyle(.borderlessButton) }
+    func makeBody(configuration: Configuration) -> some View { Menu(configuration).menuStyle(.borderedButton) }
+}
+
+/// A menu that is its label alone, drawn as it is written: `Menu` with `.menuStyle(.button)` and a plain button style, from macOS 13
+/// on. Before, SwiftUI makes a pop-up button of the label: its picture left of its words, no shape behind it, and as wide as there is
+/// room (the Boost editor's title covered the header, whose drag opened the menu). Here pop-up buttons with a clear title lie over
+/// the label, as many as cover its height, since each is one line high whatever its room.
+struct LabelMenu<Content: View, Label: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let label: () -> Label
+    private static var line: CGFloat { 16 }
+
+    var body: some View {
+        label().overlay(GeometryReader { room in
+            VStack(spacing: 0) {
+                ForEach(0..<max(1, Int((room.size.height / Self.line).rounded(.up))), id: \.self) { _ in
+                    // Clear by its title: SwiftUI passes no click to a view it fades out.
+                    Menu(content: content) { Text(verbatim: String(repeating: " ", count: 200)).foregroundColor(.clear) }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                }
+            }
+            .frame(width: room.size.width, height: room.size.height).clipped()
+        })
+    }
 }
 
 extension MenuStyle where Self == MontereyButtonMenuStyle {

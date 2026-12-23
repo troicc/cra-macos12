@@ -187,6 +187,7 @@ extension MainWindowController {
         // The blur is AppKit's, under the SwiftUI card: clipped by SwiftUI it drew flat, with nothing of the page in it.
         let content = StyleEditorRevealView(host: host, card: NSRect(x: inset.side + room.side, y: inset.bottom + room.bottom, width: size.width - 2 * inset.side,
                                                                      height: size.height - inset.top - inset.bottom), corner: 22)
+        content.room = CGPoint(x: room.side, y: room.top)
         lightCard = { [weak content] in content?.lightCard = $0 }
         panel.contentView = content
         window.addChildWindow(panel, ordered: .above)
@@ -261,6 +262,8 @@ final class StyleEditorRevealView: NSView {
     private let blur = NSVisualEffectView()
     private let card: NSRect
     private var dismissalAnchor = CGPoint.zero
+    /// The room for the shadow around upstream's panel, left of it and above it: the log gives places in that panel.
+    var room = CGPoint.zero
     private var dismissalDuration = ThemeEditorDismissal.duration
     private var dismissal: (started: CFTimeInterval, scale: CGFloat, alpha: CGFloat, pivot: CGPoint, offset: CGPoint)?
     private var dismissalLink: CADisplayLink?
@@ -344,7 +347,7 @@ final class StyleEditorRevealView: NSView {
         guard let layer, let window else { completion(); return }
         let pivot = pivot(for: dismissalAnchor, in: layer)
         if HitchMonitor.background {
-            CraLog.note("theme editor shrinks toward (\(Int(dismissalAnchor.x)), \(Int(dismissalAnchor.y.rounded()))) in \(Int(dismissalDuration * 1000)) ms")
+            CraLog.note("theme editor shrinks toward (\(Int(dismissalAnchor.x - room.x)), \(Int((dismissalAnchor.y - room.y).rounded()))) in \(Int(dismissalDuration * 1000)) ms")
         }
         let from = layer.presentation() ?? layer
         let transform = from.sublayerTransform

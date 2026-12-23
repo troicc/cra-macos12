@@ -87,6 +87,12 @@ command-bar-delete-arrowed	engine chromium	CEF gives no way into Chromium's hist
 command-bar-delete-tile-look	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
 command-bar-delete-suggestion	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
 command-bar-fill-https	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
+command-bar-field-alignment	engine chromium	adds its search engine by the settings page's own message in Chromium 159's form, on which Chromium 150 stops; added on the page itself it works
+command-bar-keyword-space	engine chromium	adds its search engine by the settings page's own message in Chromium 159's form, on which Chromium 150 stops; added on the page itself it works
+command-bar-scope-hint-space	engine chromium	adds its search engine by the settings page's own message in Chromium 159's form, on which Chromium 150 stops; added on the page itself it works
+command-bar-search-keywords	engine chromium	adds its search engine by the settings page's own message in Chromium 159's form, on which Chromium 150 stops; added on the page itself it works
+site-search-keyword-shortcut	engine chromium	adds its search engine by the settings page's own message in Chromium 159's form, on which Chromium 150 stops; added on the page itself it works
+site-search-path-slash	engine chromium	adds its search engine by the settings page's own message in Chromium 159's form, on which Chromium 150 stops; added on the page itself it works
 command-bar-whole-history	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
 history-title-replaced-address	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed
 yab-import-own-history	engine chromium	CEF gives no way into Chromium's history service, where these pages are read, written or renamed

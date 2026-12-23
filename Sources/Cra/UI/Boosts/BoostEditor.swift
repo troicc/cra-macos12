@@ -486,7 +486,7 @@ private struct BoostEditorView: View {
             .buttonStyle(.plain).help(L10n.tr("Done"))
             .frame(width: 40, height: 40).clickTarget("Boost Done")
             Spacer(minLength: 0)
-            Menu {
+            LabelMenu {
                 let actions = model.menuActions
                 Button(L10n.tr("Rename this Boost…")) { rename() }.disabled(!actions.rename)
                 Button(L10n.tr("Shuffle")) { model.shuffle() }
@@ -504,7 +504,7 @@ private struct BoostEditorView: View {
                     Image(systemName: "chevron.down").font(.system(size: 13, weight: .medium)).foregroundStyle(BoostStyle.secondary)
                 }
             }
-            .menuStyle(.button).buttonStyle(BoostHeaderStyle()).menuIndicator(.hidden).fixedSize(horizontal: false, vertical: true)
+            .fixedSize(horizontal: false, vertical: true)
             .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(overTitle ? BoostStyle.color(BoostEditorLook.buttonHover) : .clear)
                 .padding(-4).allowsHitTesting(false))

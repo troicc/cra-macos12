@@ -512,7 +512,7 @@ if [ -d "$FINAL_APP" ]; then
 else
   mv "$APP" "$FINAL_APP"
 fi
-if [ "$CONFIG" = release ]; then
+if [ -d "$STAGE/dSYMs" ]; then
   FINAL_DSYMS="$(dirname "$FINAL_APP")/dSYMs"
   [ ! -d "$FINAL_DSYMS" ] || mv "$FINAL_DSYMS" "$STAGE/old-dSYMs"
   mv "$STAGE/dSYMs" "$FINAL_DSYMS"

@@ -188,7 +188,7 @@ struct ShortcutsPane: View {
                     Button(L10n.tr("Reset All Shortcuts")) { bindings.resetOverrides() }
                         .disabled(!bindings.actions.contains { bindings.isOverridden($0.id) })
                 }
-                Menu {
+                LabelMenu {
                     Button(L10n.tr("Remove Shortcut")) { if let a { bindings.setShortcuts([], for: a.id) } }
                         .disabled(a == nil || a?.shortcuts.isEmpty == true)
                     Divider()
@@ -199,7 +199,7 @@ struct ShortcutsPane: View {
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.primary.opacity(0.14)))
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .fixedSize()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

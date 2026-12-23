@@ -2173,6 +2173,14 @@ public:
     IMPLEMENT_REFCOUNTING(HistoryPlaceVisitor);
 };
 
+// Chromium brings the app to the front whenever it shows one of its windows
+// (NativeWidgetNSWindowBridge::SetVisibilityState, kShowAndActivateWindow), and every page is one:
+// the hidden page that reads a Calendar favorite every 5 minutes, a tab opened behind, a popup, a
+// tab restored at launch. Cra came to the front over the app in use each time (#274). Whether Cra
+// comes forward is the app's to decide (the Dock, a link from another app, a notification's
+// page), so while a page window is shown CraApplication refuses Chromium's request.
+static int g_showingPageWindow = 0;
+
 class CraClient : public CefClient,
                   public CefLifeSpanHandler,
                   public CefLoadHandler,
@@ -3246,6 +3254,9 @@ public:
     // Focus ---------------------------------------------------------------
 
     void OnGotFocus(CefRefPtr<CefBrowser> browser) override {
+        // Chromium says so of every page as its window first shows. Taken for a click in it, the first pane of a split was
+        // selected in place of the one in use, each time the split's pages were made (a relaunch, an import).
+        if (g_showingPageWindow > 0) return;
         if (CraBrowser* o = owner_) [o.delegate browserDidReceiveFocus:o];
     }
 
@@ -3466,13 +3477,6 @@ private:
     IMPLEMENT_REFCOUNTING(CraChromeViewDelegate);
 };
 
-// Chromium brings the app to the front whenever it shows one of its windows
-// (NativeWidgetNSWindowBridge::SetVisibilityState, kShowAndActivateWindow), and every page is one:
-// the hidden page that reads a Calendar favorite every 5 minutes, a tab opened behind, a popup, a
-// tab restored at launch. Cra came to the front over the app in use each time (#274). Whether Cra
-// comes forward is the app's to decide (the Dock, a link from another app, a notification's
-// page), so while a page window is shown CraApplication refuses Chromium's request.
-static int g_showingPageWindow = 0;
 
 // Chromium brings a page forward by bringing its window forward: a notification's click (window.focus(), clients.focus()), an
 // extension (chrome.windows.update), window.open of a tab that has the name. For a tab out of sight that window is an empty one
