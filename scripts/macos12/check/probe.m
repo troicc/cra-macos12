@@ -46,6 +46,12 @@ static void windowsCmd(void) {
              NSStringFromClass(w.class), w.title, R(w.frame), (long)w.level, w.isOpaque, w.hasShadow, w.alphaValue, w.isKeyWindow,
              (long)w.parentWindow.windowNumber, (unsigned long)w.styleMask, w.backgroundColor, w.ignoresMouseEvents, NSStringFromClass(w.contentView.class)]);
 }
+static int titlebarLines(NSWindow *w) {
+    int n = 0;
+    for (NSView *c in w.contentView.superview.subviews) if ([NSStringFromClass(c.class) isEqual:@"NSTitlebarContainerView"])
+        for (NSView *v in c.subviews) if ([NSStringFromClass(v.class) isEqual:@"_NSTitlebarDecorationView"] && !v.hidden) n++;
+    return n;
+}
 static void shot(NSString *name, NSString *which) {
     if (which && ![which isEqual:@"all"]) {
         NSWindow *w = winArg(which); if (!w) { say(@"no window"); return; }
@@ -56,6 +62,8 @@ static void shot(NSString *name, NSString *which) {
     CFMutableArrayRef ids = CFArrayCreateMutable(NULL, 0, NULL); NSMutableSet *mine = [NSMutableSet set];
     for (NSWindow *w in NSApp.windows) if (w.isVisible) [mine addObject:@(w.windowNumber)];
     for (NSNumber *n in [NSWindow windowNumbersWithOptions:0]) if ([mine containsObject:n]) CFArrayAppendValue(ids, (void *)(uintptr_t)n.integerValue);
+    // None of ours on the Space in front: an empty list would picture the whole screen, which is not ours to look at.
+    if (!CFArrayGetCount(ids)) { say([@"shot failed, no window on this Space: " stringByAppendingString:name]); CFRelease(ids); return; }
     CGImageRef im = CGWindowListCreateImageFromArray(CGRectNull, ids, kCGWindowImageBestResolution);
     png(im, name); if (im) CGImageRelease(im); CFRelease(ids);
 }
@@ -147,7 +155,8 @@ static void run(NSString *line) {
     say([@"> " stringByAppendingString:line]);
     if ([c isEqual:@"windows"]) windowsCmd();
     // The page's empty Chrome window is left out of screen capture, so a picture says nothing about what it draws on the
-    // screen: `share` lets pictures see every window from here on, `pagewindows 0|1` takes those windows away and back.
+    // screen: `share` lets pictures see every window from here on, `pagewindows 0|1` takes those windows away and back, and
+    // says how many of them have a title bar line to draw (a window doesn't always draw it: the first tab's didn't).
     else if ([c isEqual:@"share"]) {
         Method m = class_getInstanceMethod(NSWindow.class, @selector(setSharingType:));
         void (*set)(id, SEL, NSWindowSharingType) = (void (*)(id, SEL, NSWindowSharingType))method_getImplementation(m);
@@ -156,9 +165,9 @@ static void run(NSString *line) {
         say(@"shared");
     }
     else if ([c isEqual:@"pagewindows"]) {
-        int n = 0;
-        for (NSWindow *w in NSApp.windows) if (w.isVisible && w.parentWindow && [NSStringFromClass(w.class) isEqual:@"CefNSWindow"]) { w.alphaValue = [arg(1) doubleValue]; n++; }
-        say([NSString stringWithFormat:@"pagewindows %@ n=%d", arg(1), n]);
+        int n = 0, lines = 0;
+        for (NSWindow *w in NSApp.windows) if (w.isVisible && w.parentWindow && [NSStringFromClass(w.class) isEqual:@"CefNSWindow"]) { w.alphaValue = [arg(1) doubleValue]; n++; lines += titlebarLines(w); }
+        say([NSString stringWithFormat:@"pagewindows %@ n=%d lines=%d", arg(1), n, lines]);
     }
     else if ([c isEqual:@"shot"]) shot(arg(1) ?: @"shot", arg(2));
     else if ([c isEqual:@"hit"]) { NSWindow *w = winArg(arg(3)); NSPoint p = NSMakePoint([arg(1) doubleValue], w.frame.size.height - [arg(2) doubleValue]); say([@"hit " stringByAppendingString:chain(hitAt(w, p)) ?: @"nil"]); }

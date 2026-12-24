@@ -31,7 +31,9 @@ The port is made to be merged again and again, so it changes upstream's files as
    in the card that shows them, in tabs, Little Windows and Peeks alike (`EmbeddedPages.swift`), and Chrome's own page menu
    opens there because the page's view names Chrome's window when Chrome looks for it (`CraLendHostWindow`). The window
    itself stays behind the page, clear: it comes up without the keys Chromium gives a new one (`CraWatchPageWindow`), and
-   while its browser window is on a Space not in front it waits (`ChildWindowRaise`), or macOS would go there.
+   while its browser window is on a Space not in front it waits (`ChildWindowRaise`), or macOS would go there. It is left out
+   of screen capture, so **no screenshot shows what it draws**: macOS 12 drew its title bar's pale line there, square over
+   the card's round top corners (`TitlebarLine.swift`). `check.sh` compares the screen with and without it.
 5. **Edits** where none of that will do: the title bar made as tall as the title row for whole traffic lights
    (`TitleBarRoom.swift`), a developer bar for narrow windows (`DeveloperBarRoom.swift`), the sheet's backing behind a
    dialog. `git diff <upstream commit, rewritten> -- Sources Packages` shows them all.
