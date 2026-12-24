@@ -22,6 +22,8 @@ enum ChromiumWindowCorners {
 
     static func setSquare(_ square: Bool, for window: NSWindow) {
         guard let frameView = window.contentView?.superview else { return }
+        // Before the guard below: AppKit may have made the title bar's views since the window was registered.
+        TitlebarLine.setHidden(square, in: window)
         patchFrameView(type(of: frameView))
         patchWindow(type(of: window))
         if let content = window.contentView { patchContentView(type(of: content)) }

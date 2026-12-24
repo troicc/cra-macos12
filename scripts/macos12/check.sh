@@ -55,6 +55,14 @@ picture main main
 look lights "$RUN/out/main.png" 24 && pass "the browser window's traffic lights" || fail "the browser window's traffic lights"
 look corners "$RUN/out/main.png" > "$RUN/corners.txt" && pass "round window corners" || { fail "round window corners"; cat "$RUN/corners.txt"; }
 
+# What no screenshot shows: the page's own empty window, over the card and left out of screen capture, must draw nothing.
+probe "share"; until_line 3 "^shared" "$LOG" > /dev/null; sleep 1   # the window server takes a moment
+unseen() {
+  local n; picture "$1-screen" all; probe "pagewindows 0"; n="$(until_line 3 "^pagewindows 0 n=" "$LOG")"; sleep .4; picture "$1-bare" all; probe "pagewindows 1"; sleep .3
+  [ "${n##*=}" -ge 1 ] 2>/dev/null && look same "$RUN/out/$1-screen.png" "$RUN/out/$1-bare.png" > "$RUN/unseen-$1.txt" && pass "$2" || { fail "$2"; cat "$RUN/unseen-$1.txt"; }
+}
+unseen main "the page's empty window draws nothing over its card"
+
 says titleBand=main "title band main:" "reached [1-9][0-9]* lost 0$" "presses in the title band reach the buttons"
 
 probe "rclick 700 300 main"; sleep 1; probe "menu"; until_line 3 "^menu " "$LOG" > /dev/null
@@ -99,6 +107,7 @@ says littlePage=little "little page little: (embedded|no page)" "embedded=1 off=
 says pressArea=little "press area little:" "pill=whole open=whole back=(-|whole) strip=moves$" "a Little Window's address and button keep their press"
 look lights "$RUN/out/little.png" 23 && pass "the Little Window's traffic lights" || fail "the Little Window's traffic lights"
 look corners "$RUN/out/little.png" > "$RUN/corners-little.txt" && pass "round Little Window corners" || { fail "round Little Window corners"; cat "$RUN/corners-little.txt"; }
+unseen little "a Little Window's empty page window draws nothing over it"
 # Settings keeps its own size: a hosting controller on macOS 12 stretched the window to its longest pane.
 app "cra://action/settings"; sleep 1.5; probe "windows"
 size="$(until_line 6 '^win .*SettingsWindow' "$LOG" | sed -E 's/.* ([0-9.]+)x([0-9.]+)\).*/\1 \2/')"

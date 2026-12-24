@@ -544,18 +544,9 @@ final class CraWindow: NSWindow, FloatingLightsWindow, InWindowPanelHosting {
         inWindowPanels.syncKeys()
     }
 
-    /// macOS 12 and 13 draw a line along the title bar's top edge that is brighter than the one on the other three sides: on a
-    /// dark theme in Light it read as a bright hairline.
-    private func hideTitlebarLine() {
-        if #available(macOS 14.0, *) { return }
-        let containers = contentView?.superview?.subviews.filter { NSStringFromClass(type(of: $0)) == "NSTitlebarContainerView" } ?? []
-        for view in containers.flatMap(\.subviews)
-        where NSStringFromClass(type(of: view)) == "_NSTitlebarDecorationView" && !view.isHidden { view.isHidden = true }
-    }
-
     /// Also from the shell's layout while the sidebar is on the right, where the lights go with it.
     func positionTrafficLights() {
-        hideTitlebarLine()
+        TitlebarLine.setHidden(true, in: self)
         // Full screen is the system's to place, except lights still out of the window (#449).
         let fullScreen = styleMask.contains(.fullScreen)
         // The system's spacing between the buttons stays (20 pt on macOS 15, 23 on 26, #445).

@@ -52,8 +52,10 @@ static void shot(NSString *name, NSString *which) {
         CGImageRef im = CGWindowListCreateImage(CGRectNull, kCGWindowListOptionIncludingWindow, (CGWindowID)w.windowNumber, kCGWindowImageBestResolution);
         png(im, name); if (im) CGImageRelease(im); return;
     }
-    NSArray *ws = shown(); CFMutableArrayRef ids = CFArrayCreateMutable(NULL, 0, NULL);
-    for (NSWindow *w in ws) CFArrayAppendValue(ids, (void *)(uintptr_t)w.windowNumber);
+    // Front to back as they are on the screen: orderedWindows leaves out a page's Chrome window, which then came last, under its card.
+    CFMutableArrayRef ids = CFArrayCreateMutable(NULL, 0, NULL); NSMutableSet *mine = [NSMutableSet set];
+    for (NSWindow *w in NSApp.windows) if (w.isVisible) [mine addObject:@(w.windowNumber)];
+    for (NSNumber *n in [NSWindow windowNumbersWithOptions:0]) if ([mine containsObject:n]) CFArrayAppendValue(ids, (void *)(uintptr_t)n.integerValue);
     CGImageRef im = CGWindowListCreateImageFromArray(CGRectNull, ids, kCGWindowImageBestResolution);
     png(im, name); if (im) CGImageRelease(im); CFRelease(ids);
 }
@@ -144,6 +146,20 @@ static void run(NSString *line) {
     NSString *(^arg)(NSUInteger) = ^NSString *(NSUInteger i) { return i < a.count ? a[i] : nil; };
     say([@"> " stringByAppendingString:line]);
     if ([c isEqual:@"windows"]) windowsCmd();
+    // The page's empty Chrome window is left out of screen capture, so a picture says nothing about what it draws on the
+    // screen: `share` lets pictures see every window from here on, `pagewindows 0|1` takes those windows away and back.
+    else if ([c isEqual:@"share"]) {
+        Method m = class_getInstanceMethod(NSWindow.class, @selector(setSharingType:));
+        void (*set)(id, SEL, NSWindowSharingType) = (void (*)(id, SEL, NSWindowSharingType))method_getImplementation(m);
+        method_setImplementation(m, imp_implementationWithBlock(^(id w, NSWindowSharingType t) { set(w, @selector(setSharingType:), NSWindowSharingReadOnly); }));
+        for (NSWindow *w in NSApp.windows) w.sharingType = NSWindowSharingReadOnly;
+        say(@"shared");
+    }
+    else if ([c isEqual:@"pagewindows"]) {
+        int n = 0;
+        for (NSWindow *w in NSApp.windows) if (w.isVisible && w.parentWindow && [NSStringFromClass(w.class) isEqual:@"CefNSWindow"]) { w.alphaValue = [arg(1) doubleValue]; n++; }
+        say([NSString stringWithFormat:@"pagewindows %@ n=%d", arg(1), n]);
+    }
     else if ([c isEqual:@"shot"]) shot(arg(1) ?: @"shot", arg(2));
     else if ([c isEqual:@"hit"]) { NSWindow *w = winArg(arg(3)); NSPoint p = NSMakePoint([arg(1) doubleValue], w.frame.size.height - [arg(2) doubleValue]); say([@"hit " stringByAppendingString:chain(hitAt(w, p)) ?: @"nil"]); }
     else if ([c isEqual:@"hitmap"]) hitmap(winArg(arg(2)), arg(1) ?: @"map", arg(3) ? [arg(3) doubleValue] : 4);

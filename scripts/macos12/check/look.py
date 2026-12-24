@@ -3,9 +3,10 @@
 look.py lights <png> [<centre pt>]   each traffic light a whole disc, on one line (at that height from the top)
 look.py corners <png> [<radius pt>]  nothing square past the window's rounded corners
 look.py dialog <png> [<radius pt>]   a dialog's card: text over its buttons, round corners, no light rim in them
+look.py same <png> <png>             the two pictures are the same, but for a dither's few levels
 Prints what it found; exits 1 when something is wrong."""
 import sys
-from PIL import Image
+from PIL import Image, ImageChops
 
 
 def window(path):
@@ -89,8 +90,21 @@ def dialog(path, radius=16.0):
     return ok and rim == 0 and rows > 60
 
 
+def same(path, other):
+    a, b = window(path)[0], window(other)[0]
+    if a.size != b.size:
+        print(f"  {a.size} and {b.size}")
+        return False
+    apart = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).point(lambda v: 255 if v > 8 else 0).getbbox()
+    if apart:
+        print(f"  they differ in x {apart[0] / 2:.0f}-{apart[2] / 2:.0f}, y {apart[1] / 2:.0f}-{apart[3] / 2:.0f} pt of the picture")
+    return apart is None
+
+
 if __name__ == "__main__":
     what, path = sys.argv[1], sys.argv[2]
+    if what == "same":
+        sys.exit(0 if same(path, sys.argv[3]) else 1)
     extra = float(sys.argv[3]) if len(sys.argv) > 3 else None
     good = lights(path, extra) if what == "lights" else dialog(path, extra or 16.0) if what == "dialog" else corners(path, extra or 10.0)
     sys.exit(0 if good else 1)
