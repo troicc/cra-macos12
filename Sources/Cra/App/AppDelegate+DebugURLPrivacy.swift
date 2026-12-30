@@ -4,11 +4,18 @@ import CraEngine
 /// The macOS 12 build's own `cra://debug?` commands: the proxy, exit IP and time zone features
 /// (Tests/Scenarios/proxy-exit-ip.scenario) and the title band's readout.
 extension AppDelegate {
+    /// The front space's profile, or with profile=<name> that one, which no space need show.
+    private func privacyProfile(_ dict: [String: String]) -> String? {
+        if let name = dict["profile"], let profile = store.profiles.first(where: { $0.name == name }) { return store.profilePath(profile: profile.id) }
+        return store.profilePath(space: main.focusedSpaceID)
+    }
+
     func debugURLPrivacy(_ dict: [String: String]) -> Bool {
         // Settings ▸ Profiles ▸ Proxy for the front space's profile, as its Apply button sets it:
         // proxy=system|direct|<address>[&proxyUser=<user>:<password>] (a password stays in memory, never the Keychain).
+        // This and the next ones take &profile=<name> for another profile than that.
         if let v = dict["proxy"] {
-            let path = store.profilePath(space: main.focusedSpaceID)
+            let path = privacyProfile(dict)
             let setting: ProxySetting
             var credentials: ProxyCredentials?
             switch v {
@@ -33,10 +40,10 @@ extension AppDelegate {
         if let label = dict["proxyAsk"] { CraLog.note("proxy ask \(label): \(ProxyPasswordPrompt.shared.readout)"); return true }
         if let text = dict["proxyAnswer"] { CraLog.note("proxy answered: \(ProxyPasswordPrompt.shared.debugAnswer(text) ? 1 : 0)"); return true }
         // proxyRemove=1 presses Remove.
-        if dict["proxyAdd"] != nil { NetworkPrivacy.shared.typePassword(profilePath: store.profilePath(space: main.focusedSpaceID)); return true }
-        if dict["proxyRemove"] != nil { NetworkPrivacy.shared.removePassword(profilePath: store.profilePath(space: main.focusedSpaceID)); return true }
+        if dict["proxyAdd"] != nil { NetworkPrivacy.shared.typePassword(profilePath: privacyProfile(dict)); return true }
+        if dict["proxyRemove"] != nil { NetworkPrivacy.shared.removePassword(profilePath: privacyProfile(dict)); return true }
         if let label = dict["proxyPassword"] {
-            let path = store.profilePath(space: main.focusedSpaceID)
+            let path = privacyProfile(dict)
             if case .server(let server) = NetworkPrivacy.shared.proxy(profilePath: path) {
                 CraLog.note("proxy password \(label): \(NetworkPrivacy.shared.passwordState(profilePath: path, server: server).word)")
             } else { CraLog.note("proxy password \(label): no server") }
@@ -51,14 +58,14 @@ extension AppDelegate {
         }
         // pref=<name>: a pref of the front space's profile as Chromium holds it (webrtc.ip_handling_policy, proxy).
         if let name = dict["pref"] {
-            let path = store.profilePath(space: main.focusedSpaceID)
+            let path = privacyProfile(dict)
             CraLog.note("pref \(name): \(CraEngineRuntime.preference(name, forProfile: path) ?? "none")")
             return true
         }
         // Settings ▸ Privacy ▸ Exit IP: exitIP=check|show, exitIPMenu=on|off, exitIPURL=<address>,
         // matchTimeZone=on|off, webRTCProxied=on|off.
         if let v = dict["exitIP"] {
-            let path = store.profilePath(space: main.focusedSpaceID)
+            let path = privacyProfile(dict)
             if v == "check" { NetworkPrivacy.shared.check(path) } else { CraLog.note(NetworkPrivacy.shared.debugDescription(profilePath: path)) }
             return true
         }

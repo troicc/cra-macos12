@@ -155,6 +155,51 @@ final class StockPage: CraBrowser {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { answer(nil) }
     }
 
+    // MARK: Files the site held back
+
+    private var heldBack = HeldBackFiles()
+    private var loadsAgain: DispatchWorkItem?
+    @MainActor private static var loadedAgain = HeldBackFiles.Budget()
+
+    override func siteHeldBackFile(_ url: String, posted: Bool) {
+        heldBack.heldBack(page: navigationStarts, now: Date())
+        if !posted { MainActor.assumeIsolated { bringTheRest() } }
+    }
+
+    override func sitePassedCheck() {
+        heldBack.passedCheck(page: navigationStarts, now: Date())
+        MainActor.assumeIsolated { bringTheRest() }
+    }
+
+    /// The page once more, when that brings what is missing (HeldBackFiles).
+    @MainActor private func bringTheRest() {
+        loadsAgain?.cancel()
+        loadsAgain = nil
+        guard !isClosed else { return }
+        switch heldBack.step(page: navigationStarts, isLoading: isLoading, now: Date()) {
+        case .nothing: break
+        case .wait(let seconds):
+            let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.bringTheRest() } }
+            loadsAgain = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+        case .load:
+            let page = navigationStarts, missing = heldBack.count, site = URL(string: currentURL)?.host ?? ""
+            heldBack = HeldBackFiles()
+            guard !isAudible, !isCapturingMedia else { return }
+            // Someone is at it already: what they typed isn't thrown away, bare as the page is.
+            ask("Runtime.evaluate", ["expression": "navigator.userActivation.hasBeenActive", "returnByValue": true]) { [weak self] reply in
+                let used = (reply?["result"] as? [String: Any])?["value"] as? Bool ?? true
+                MainActor.assumeIsolated {
+                    guard let self, !self.isClosed, self.navigationStarts == page else { return }
+                    let goes = !used && Self.loadedAgain.take(site, now: Date())
+                    CraLog.note("page \(self.isIncognito ? "(incognito)" : site): the site held back \(missing) of its files, "
+                                + (goes ? "loads again" : used ? "left as it is: in use" : "left as it is: it goes on refusing"))
+                    if goes { self.reload() }
+                }
+            }
+        }
+    }
+
     // MARK: Links
 
     /// Chrome makes a clicked link's tab itself, and upstream's engine hands it over (popupHostForURL). CEF only says that the

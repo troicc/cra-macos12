@@ -1,0 +1,21 @@
+# A new profile's proxy can be set before its first page. Only a loaded profile's Chromium knows and changes its proxy, and it was
+# loaded by its first page: Settings ▸ Profiles said "Open a space on this profile to set its proxy", so a profile meant for a
+# proxy of its own had to go out without it once (30 Dec 2026). Showing the profile there loads it.
+requires engine cef Chromium loads a profile without a page through the bridge of a stock CEF (CraStockCEF.h)
+budget rss=900 stalls50=30
+cra://open?url=${ORIGIN}/proxy-asks?cra:fixture
+expect-log "GET /proxy-asks\?cra:fixture HTTP/1\.1" 200
+cra://action/closeTab
+cra://debug?spaceProfile=CleanNET
+expect-log space profile .*: CleanNET
+cra://debug?profileLoaded=CleanNET
+expect-log profile CleanNET loaded: 0
+cra://debug?loadProfile=CleanNET
+until-log cra://debug?profileLoaded=CleanNET profile CleanNET loaded: 2
+cra://debug?proxy=${ORIGIN}&proxyUser=cra:fixture&profile=CleanNET
+expect-log proxy now: http://127\.0\.0\.1:[0-9]+
+expect-log proxy sign-in Profile .*: accepted
+# Its first page of all goes by the proxy, signed in.
+cra://open?url=http://clean.auth.test/
+expect-log "GET http://clean\.auth\.test/ HTTP/1\.1" 200
+reject-log "GET http://clean\.auth\.test/ HTTP/1\.1" 407

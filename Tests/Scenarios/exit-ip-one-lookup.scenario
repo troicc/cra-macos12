@@ -1,0 +1,22 @@
+# Privacy ▸ Exit IP (not in Arc): profiles that leave the same way have one address, so Cra asks for it once. Until 30 Dec 2026
+# every loaded profile asked every minute, answered or not: three of them used up ipinfo.io's free day before noon, and Cra asked
+# on 180 times an hour while it was told 429. How often is CraCore's (ExitIPSchedule); here, that it is asked.
+requires engine cef the lookups go through the profile's Chromium by the bridge of a stock CEF
+budget rss=1000 stalls50=30
+cra://open?url=${PAGE}
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+cra://debug?spaceProfile=Second
+cra://open?url=${PAGE}?n=second
+until-log cra://debug?profileLoaded=Second profile Second loaded: 2
+# A page that isn't there: an answer, and no address in it.
+cra://debug?exitIPURL=${ORIGIN}/no-such-lookup.json
+cra://debug?matchTimeZone=on
+expect-log exit ip .*: no address \(HTTP 404\), 1 in a row, again in 60 s
+wait 1.5   # nobody asks a second time meanwhile
+cra://debug?exitIPLookups=both
+expect-log exit ip lookups both: 1 for 1 ways out of 2 profiles
+# A page that answers with an address: both profiles have it.
+cra://debug?exitIPURL=${ORIGIN}/exit-ip.json
+until-log cra://debug?exitIP=show&profile=Second exit ip Profile .*: known 203\.0\.113\.7 JP Asia/Tokyo tz=Asia/Tokyo
+cra://debug?exitIPLookups=answered
+expect-log exit ip lookups answered: 2 for 1 ways out of 2 profiles

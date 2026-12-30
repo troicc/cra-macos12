@@ -2195,9 +2195,40 @@ private:
 // so without this every such link failed with ERR_UNKNOWN_URL_SCHEME. Allowing it hands
 // the link to Chrome's ExternalProtocolHandler, which blocks dangerous schemes and asks
 // "Open <app>?" with "Always allow" like Chrome and Arc.
+//
+// And hears of files the site itself holds back from the page on screen (CraCore's HeldBackFiles).
 class CraContentBlockingHandler : public CefResourceRequestHandler {
 public:
-    explicit CraContentBlockingHandler(bool external = true) : external_(external) {}
+    explicit CraContentBlockingHandler(bool external = true, CraBrowser* page = nil) : external_(external), page_(page) {}
+
+    /// The files a page can't do without.
+    static bool IsPartOfPage(cef_resource_type_t type) { return type == RT_STYLESHEET || type == RT_SCRIPT || type == RT_XHR; }
+    /// The page on screen answers a form that was sent: loading it again would send that again.
+    std::atomic<bool> posted{false};
+
+    // Every answer comes by here, so for almost all of them the status alone decides.
+    bool OnResourceResponse(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request,
+                            CefRefPtr<CefResponse> response) override {
+        const int status = response->GetStatus();
+        const cef_resource_type_t type = request->GetResourceType();
+        const bool refused = status == 403 || status == 429 || status == 503;
+        if (type == RT_MAIN_FRAME) {
+            // The whole page is the question: it goes on by itself once it is answered.
+            page_asks_ = refused && IsQuestion(response);
+            watches_ = false;
+        } else if (refused && !page_asks_ && IsPartOfPage(type) && frame && frame->IsMain() && IsOfSite(request, frame) && IsQuestion(response)) {
+            watches_ = true;
+            __weak CraBrowser* page = page_;
+            NSString* url = NSStringFromCef(request->GetURL());
+            const bool sent = posted;
+            dispatch_async(dispatch_get_main_queue(), ^{ [page siteHeldBackFile:url posted:sent]; });
+        } else if (watches_ && status == 200 && IsCheck(request)) {
+            watches_ = false;
+            __weak CraBrowser* page = page_;
+            dispatch_async(dispatch_get_main_queue(), ^{ [page sitePassedCheck]; });
+        }
+        return false;
+    }
     // A blocked frame is cancelled and stays empty: failing it would draw Chromium's
     // "blocked" error page where the ad was.
     ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame,
@@ -2234,7 +2265,26 @@ private:
         return cra_blocker::ShouldBlock(requestHost, pageHost);
     }
 
+    /// Cloudflare's word for an answer that is a question (HeldBackFiles.isHeldBack).
+    static bool IsQuestion(CefRefPtr<CefResponse> response) {
+        NSString* mitigated = NSStringFromCef(response->GetHeaderByName("cf-mitigated"));
+        return [[mitigated stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] caseInsensitiveCompare:@"challenge"] == NSOrderedSame;
+    }
+    /// The page's own file, or its site's: another site's question isn't answered by this one's check.
+    static bool IsOfSite(CefRefPtr<CefRequest> request, CefRefPtr<CefFrame> frame) {
+        std::string file = cra_blocker::WebHost(request->GetURL().ToString()), page = cra_blocker::WebHost(frame->GetURL().ToString());
+        return !file.empty() && (file == page || (!cra_blocker::IsIPLiteral(file) && cra_blocker::Site(file) == cra_blocker::Site(page)));
+    }
+    /// The check the site runs in the page sends its result here.
+    static bool IsCheck(CefRefPtr<CefRequest> request) {
+        return request->GetMethod() == "POST" && request->GetURL().ToString().find("/cdn-cgi/challenge-platform/") != std::string::npos;
+    }
+
     const bool external_;
+    __weak CraBrowser* const page_;
+    // Chromium's IO thread only.
+    bool page_asks_ = false;
+    bool watches_ = false;
     IMPLEMENT_REFCOUNTING(CraContentBlockingHandler);
 };
 
@@ -2347,7 +2397,7 @@ public:
     /// Cra closed this page (-[CraBrowser close]). Kept here rather than read from the owner:
     /// the CraBrowser can be gone before Chromium asks.
     void SetCloseRequested() { close_requested_ = true; }
-    explicit CraClient(CraBrowser* owner) : windowless_(owner.isAgent), owner_(owner), ownerless_(owner == nil), blocker_(new CraContentBlockingHandler(!owner.isAgent)) { CraClientRegistry().insert(static_cast<const void*>(static_cast<CefClient*>(this))); }
+    explicit CraClient(CraBrowser* owner) : windowless_(owner.isAgent), owner_(owner), ownerless_(owner == nil), blocker_(new CraContentBlockingHandler(!owner.isAgent, owner)) { CraClientRegistry().insert(static_cast<const void*>(static_cast<CefClient*>(this))); }
     ~CraClient() override { CraClientRegistry().erase(static_cast<const void*>(static_cast<CefClient*>(this))); }
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -2894,7 +2944,8 @@ public:
         CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> request, bool is_navigation,
         bool is_download, const CefString& request_initiator, bool& disable_default_handling) override {
         if (is_download) return nullptr;
-        if (!is_navigation && !cra_blocker::Enabled().load(std::memory_order_relaxed)) return nullptr;
+        if (!is_navigation && !cra_blocker::Enabled().load(std::memory_order_relaxed)
+            && !CraContentBlockingHandler::IsPartOfPage(request->GetResourceType())) return nullptr;
         return blocker_;
     }
 
@@ -2903,6 +2954,7 @@ public:
         FinishAgentPermission();
         CraBrowser* o = owner_;
         if (!o || !frame->IsMain()) return false;
+        blocker_->posted = request->GetMethod() == "POST";
         // The boost gallery's and a shared easel's Open in Cra (cra-boost:, cra-easel:) in a same-tab link: Cra asks about the boost
         // itself (BoostInstall) instead of Chrome's "Open Cra?" handing it to whichever Cra macOS picks.
         std::string target = request->GetURL().ToString();
@@ -3501,7 +3553,7 @@ private:
     // The pop-ups the page asked for without a click, oldest first (HoldsBackPopup).
     std::vector<std::pair<int, std::string>> blocked_popups_;
     int next_blocked_popup_ = 0;
-    CefRefPtr<CefResourceRequestHandler> blocker_;
+    CefRefPtr<CraContentBlockingHandler> blocker_;
     IMPLEMENT_REFCOUNTING(CraClient);
 };
 
@@ -4197,6 +4249,8 @@ static BOOL g_makingSpare = NO;
 
 - (void)mainFrameAt:(NSString*)url index:(NSInteger)index count:(NSInteger)count after:(NSString*)before newDocument:(BOOL)newDocument {}
 - (void)mainFrameChanged {}
+- (void)siteHeldBackFile:(NSString*)url posted:(BOOL)posted {}
+- (void)sitePassedCheck {}
 - (void)mainFrameStayed:(NSString*)url {}
 - (BOOL)linkWantsTab:(NSString*)url inBackground:(BOOL)background { return NO; }
 - (void)historyWasCut {

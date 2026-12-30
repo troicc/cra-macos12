@@ -25,6 +25,14 @@ static StubAnswer g_answer;
 }
 - (void)loadURL:(NSString *)url { [g_log addObject:[@"load " stringByAppendingString:url]]; }
 - (void)goBack { [g_log addObject:@"goBack"]; }
+- (void)reload { [g_log addObject:@"reload"]; }
+- (BOOL)isLoading { return NO; }
+- (BOOL)isClosed { return NO; }
+- (BOOL)isIncognito { return NO; }
+- (BOOL)isAudible { return NO; }
+- (BOOL)isCapturingMedia { return NO; }
+- (void)siteHeldBackFile:(NSString *)url posted:(BOOL)posted {}
+- (void)sitePassedCheck {}
 - (void)goForward { [g_log addObject:@"goForward"]; }
 - (void)takeSpareWithURL:(NSString *)url history:(NSDictionary<NSString *, id> *)history {
     [g_log addObject:history ? @"spare with history" : @"spare"];

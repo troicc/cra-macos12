@@ -12,6 +12,7 @@ enum PageScript { static let world = "cra" }
     static func taken() {}
 }
 extension CraBrowser { @MainActor var pageInputView: NSView { NSView() } }
+enum CraLog { static func note(_ line: String) { StubEngine.log.add("note " + line) } }
 
 @main
 @MainActor
@@ -50,8 +51,35 @@ enum StockPageTests {
         whatNobodyAnswers()
         sound()
         reasonsToStayAwake()
+        filesHeldBack()
         print(failures == 0 ? "StockPage: all passed" : "StockPage: \(failures) failed")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// Cloudflare lets a new visitor's page through and holds back its style sheets until its check in the page has run: a log-in
+    /// form stood there bare in every incognito window. When it helps, and only then, the page is loaded once more.
+    static func filesHeldBack() {
+        var used = false
+        StubEngine.answer = { method, _ in method == "Runtime.evaluate" ? "{\"result\":{\"value\":\(used)}}" : "{}" }
+        func visit(_ site: String, posted: Bool = false, inUse: Bool = false, leaves: Bool = false) -> Bool {
+            let p = page("https://\(site)/login")
+            StubEngine.commit("https://\(site)/login", in: p, started: true, back: false, forward: false)
+            spin(0.05)
+            StubEngine.log.removeAllObjects()
+            used = inUse
+            p.siteHeldBackFile("https://\(site)/form.css", posted: posted)
+            p.siteHeldBackFile("https://\(site)/form.js", posted: posted)
+            if !posted { p.sitePassedCheck() }
+            if leaves { StubEngine.commit("https://\(site)/", in: p, started: true, back: true, forward: false) }
+            spin(posted || leaves ? 1.6 : 30, until: { StubEngine.log.contains { ($0 as? String)?.hasPrefix("note") == true } })
+            return StubEngine.log.contains("reload")
+        }
+        expect(visit("a.example"), "a page without its style sheets is loaded again once the site's check is passed")
+        expect(StubEngine.log.contains("note page a.example: the site held back 2 of its files, loads again"), "and the log says why")
+        expect(!visit("b.example", inUse: true), "not under the hands of someone who has clicked or typed in it")
+        expect(!visit("c.example", posted: true), "not the answer to a form, which would be sent again")
+        expect(!visit("d.example", leaves: true), "not when another page is on screen since")
+        expect(visit("a.example") && !visit("a.example"), "a site that goes on refusing is left alone after two loads")
     }
 
     static func backAfterARelaunch() {

@@ -28,6 +28,11 @@ typedef NS_ENUM(NSInteger, CraProxySignInOutcome) {
 - (void)mainFrameChanged;
 /// A main-frame load of `url` ended without another page: a download, a stop, an address Cra took itself.
 - (void)mainFrameStayed:(NSString *)url;
+/// The page's site answered one of its style sheets, scripts or requests with Cloudflare's question for a whole page (HeldBackFiles):
+/// the page stands there without it. `posted`: the page itself is the answer to a form.
+- (void)siteHeldBackFile:(NSString *)url posted:(BOOL)posted;
+/// The check such a site runs in the page has sent its result, and the site took it.
+- (void)sitePassedCheck;
 /// A clicked link wants a tab of its own (a ⌘-click, a middle click, ⇧⌘). NO leaves it to the delegate's
 /// `requestsNewTabWithURL:`.
 - (BOOL)linkWantsTab:(NSString *)url inBackground:(BOOL)background;

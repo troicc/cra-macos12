@@ -1,0 +1,16 @@
+# A site behind Cloudflare gives a new visitor its page and holds back the style sheets until its check in the page has run
+# (HeldBackFiles): a log-in form stood there bare, or a page without its buttons, most often in an incognito window, whose session is
+# new every time (redpocket.com, 30 Dec 2026). Once the check is passed the page is loaded once more.
+requires engine cef the page class of a stock CEF does this (StockPage)
+budget rss=1000 stalls50=30
+cra://open?url=${ORIGIN}/held/page?v=one
+expect-log held style v=one: 403
+expect-log page 127\.0\.0\.1: the site held back 1 of its files, loads again
+expect-log held style v=one: 200
+cra://debug?cdp=Runtime.evaluate&params={"expression":"'colour:'.concat(getComputedStyle(document.body).backgroundColor)"}
+expect-log Cra cdp Runtime.evaluate .*"value":"colour:rgb\(1, 2, 3\)"
+# In an incognito window too, whose log names no site.
+cra://debug?incognitoWindow=${ORIGIN}/held/page?v=two
+expect-log held style v=two: 403
+expect-log page \(incognito\): the site held back 1 of its files, loads again
+expect-log held style v=two: 200

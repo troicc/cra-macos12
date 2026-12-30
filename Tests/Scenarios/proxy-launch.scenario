@@ -6,6 +6,8 @@
 # exit's zone for the Mac's in every process.
 budget rss=900 stalls50=20
 env CRA_TEST_PROXY_SIGN_IN=Default ${ORIGIN} cra:fixture
+cra://open?url=${ORIGIN}/proxy-asks?cra:fixture
+expect-log "GET /proxy-asks\?cra:fixture HTTP/1\.1" 200
 cra://debug?matchTimeZone=on
 cra://debug?exitIPURL=http://exit-ip.auth.test/json
 cra://debug?proxy=${ORIGIN}&proxyUser=cra:fixture

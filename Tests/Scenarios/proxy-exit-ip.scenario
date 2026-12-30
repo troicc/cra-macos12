@@ -58,6 +58,8 @@ expect-log exit ip Default: known 203\.0\.113\.7
 # A proxy that asks for a password. Pages' challenges go to Chrome's own sign-in prompt in Chrome-style
 # CEF, so Cra signs the profile in first, by a request to a name that never exists: only the proxy hears of
 # it. Chromium keeps the sign-in for the whole profile: the page goes straight through, no prompt.
+cra://open?url=${ORIGIN}/proxy-asks?cra:fixture
+expect-log "GET /proxy-asks\?cra:fixture HTTP/1\.1" 200
 cra://debug?proxy=${ORIGIN}&proxyUser=cra:fixture
 expect-log proxy now: http://127\.0\.0\.1:[0-9]+
 expect-log "CONNECT sign-in\.invalid:443 HTTP/1\.1" 407
@@ -69,9 +71,11 @@ reject-log "GET http://cra\.auth\.test/ HTTP/1\.1" 407
 # A password typed wrong and then right. The proxy is the same, so its pref doesn't change: Chromium forgets the sign-in it
 # was given, and Cra makes the new one.
 cra://debug?proxy=${ORIGIN}&proxyUser=cra:wrong
-wait 1
+# The proxy says no, and Cra asks. The right one, set meanwhile, takes the question back.
+until-log cra://debug?proxyAsk=wrong proxy ask wrong: notTaken for .* shown=1 waiting=1
 cra://debug?proxy=${ORIGIN}&proxyUser=cra:fixture
-wait 1
+until-log cra://debug?proxyAsk=right proxy ask right: none
+expect-log proxy sign-in Default: accepted
 cra://open?url=http://again.auth.test/
 expect-log "GET http://again\.auth\.test/ HTTP/1\.1" 200
 reject-log "GET http://again\.auth\.test/ HTTP/1\.1" 407
