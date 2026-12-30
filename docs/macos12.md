@@ -24,6 +24,8 @@ The port is made to be merged again and again, so it changes upstream's files as
      layer was set back to nothing. Cra's views no longer do either. Only the layer's mask changes: AppKit 12's own flag
      also bounds `visibleRect`, and with it every hover area.
    - An infinite frame (`insetBy` with nothing left) raised an exception.
+   - An exception nobody catches ends the app through an instance's `_crashOnException:`, not the class's: a crash report said
+     nothing about it (`ExceptionDiagnostics.m` takes over whichever is there).
    - `NSImage` reads no SVG: a picture written in the code as one ended Cra (the Remove button of a folder's icon picker), and a
      site with only an SVG icon had none. AppKit's own drawing of SVG, for symbols, is handed to it (`CraSVGRep`).
 4. **What stock CEF does differently.** A page's Chrome window is made taller than a title bar, or Chromium draws the page
@@ -125,6 +127,7 @@ serve: they aren't shown.
 | A copy that reloads itself (`extension-reload-location`) | It came back turned off. | Developer mode is on in chrome://extensions while Cra loads extensions of its own; then it stays on. |
 | Quitting while an extension's hidden page holds a database another one waits for (`cra-feature-observer-after-performance-manager`) | Chromium stops on a check of its own at the very end. | Nothing: Cra has written its own files by then. |
 | **Safety and Chrome's own** | | |
+| A focus change AppKit calls an error, `_newFirstResponderAfterResigning` (in upstream's bridge, not a patch) | Chromium makes every exception fatal: a text field in a popover or panel giving up focus as another window took the keyboard ended Cra. | The port's bridge drops it as upstream's does (`CraDropFirstResponderAfterResigningException`). |
 | Passkeys (`webauthn-keychain-access-group`) | Touch ID passkeys need a signature this build doesn't have, and macOS 12 gives browsers none of its own. | Settings says so. |
 | Safe Browsing (`safe-browsing-update-interval`) | The lists need a key from Google. | Nothing: there is no warning before a dangerous site. |
 | The Keychain item (`keychain-service-name`) | Cookies and passwords are locked with "Chromium Safe Storage", which other browsers made from Chromium share. | Nothing: they are encrypted all the same. |

@@ -51,6 +51,9 @@ jobs:
       - run: scripts/test-stock-page.sh
       # A proxy's password over an update of Cra, which macOS takes for another program.
       - run: scripts/test-proxy-keychain.sh
+      # A Peek's card on its way under scrolling fingers, and a crash report's name for the exception that ended Cra.
+      - run: scripts/test-peek-card-motion.sh
+      - run: scripts/test-exception-diagnostics.sh
       - if: failure()
         run: grep -E "✘|error:|failed" core.log | sort -u | cut -c1-300 | head -150
       - uses: actions/cache/save@v4

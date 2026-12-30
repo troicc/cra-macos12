@@ -1420,20 +1420,30 @@ enum PageScrollCount {
 @MainActor
 enum SyntheticScroll {
     /// A sideways two-finger swipe's first events at `point` (window coordinates), each handed to `window`: may begin,
-    /// began and the changes under the 6 pt the space swipe's monitor waits for before it takes the gesture. The events
-    /// have no window of their own, so their location in the window is the one given here. Returns how many were sent.
+    /// began and the changes under the 6 pt the space swipe's monitor waits for before it takes the gesture. Returns how
+    /// many were sent.
     static func sideways(at point: NSPoint, in window: NSWindow) -> Int {
+        send([(0, 128), (-1, 1), (-2, 2), (-2, 2)], across: true, at: point, in: window)
+    }
+
+    /// Two fingers down the page at `point`, the whole gesture: 30 pt, let go at rest.
+    static func down(at point: NSPoint, in window: NSWindow) -> Int {
+        send([(0, 128), (-10, 1), (-10, 2), (-10, 2), (0, 4)], across: false, at: point, in: window)
+    }
+
+    /// CG's phases: may begin 128, began 1, changed 2, ended 4. The events have no window of their own, so their location in
+    /// the window is the one given here.
+    private static func send(_ steps: [(delta: Int32, phase: Int64)], across: Bool, at point: NSPoint, in window: NSWindow) -> Int {
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
-        // CG's phases: may begin 128, began 1, changed 2.
-        let steps: [(dx: Int32, phase: Int64)] = [(0, 128), (-1, 1), (-2, 2), (-2, 2)]
         var sent = 0
         for s in steps {
-            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: s.dx, wheel3: 0)
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                                   wheel1: across ? 0 : s.delta, wheel2: across ? s.delta : 0, wheel3: 0)
             else { continue }
             cg.location = CGPoint(x: point.x, y: primaryTop - point.y)
             cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
             cg.setIntegerValueField(CGEventField(rawValue: 99)!, value: s.phase)
-            cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(s.dx))
+            cg.setIntegerValueField(across ? .scrollWheelEventPointDeltaAxis2 : .scrollWheelEventPointDeltaAxis1, value: Int64(s.delta))
             guard let event = NSEvent(cgEvent: cg) else { continue }
             window.sendEvent(event)
             sent += 1

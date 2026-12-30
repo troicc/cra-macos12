@@ -50,6 +50,7 @@ final class PeekInWindowHost: NSView {
     /// the link would land on whatever its page has there. Scrolling goes to the page all the same, a gesture whole or not at all.
     var isOnItsWay = false
     private weak var underPointer: NSView?
+    private var handsScrollDown = false
 
     /// Clicks go where they went with windows: none to a transition's pictures, none while the panel lets them through or
     /// can't be seen, and none to the clear room round the buttons.
@@ -65,8 +66,13 @@ final class PeekInWindowHost: NSView {
     override func mouseDown(with event: NSEvent) { if !isOnItsWay { super.mouseDown(with: event) } }
     override func rightMouseDown(with event: NSEvent) { if !isOnItsWay { super.rightMouseDown(with: event) } }
     override func otherMouseDown(with event: NSEvent) { if !isOnItsWay { super.otherMouseDown(with: event) } }
+    /// A view with no use for a scroll hands it up, so one handed down to it comes back here (a Peek's page has no view of its
+    /// own yet as its card sets out): it goes on up then, as at rest. Handed down again it went round until Cra crashed.
     override func scrollWheel(with event: NSEvent) {
-        if isOnItsWay, let underPointer { underPointer.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
+        guard isOnItsWay, !handsScrollDown, let underPointer else { return super.scrollWheel(with: event) }
+        handsScrollDown = true
+        defer { handsScrollDown = false }
+        underPointer.scrollWheel(with: event)
     }
 
     /// Into `window`, in its place among the hosts. One that is in already stays: Chromium hides a page whose view leaves

@@ -1,0 +1,24 @@
+# promise: crash-peek-scroll-while-opening
+# A link clicked with two fingers still scrolling: the Peek's card comes under them, and moves before its page has a view of its
+# own. On its way the card hands a scroll down to what is under the pointer. That had no use for it and handed it back up, to
+# the card, which handed it down again, until the stack ran out: Cra crashed three times in five days (24, 26 and 28 Dec 2026).
+# It goes on up from the card now, once, as it does at rest (scripts/test-peek-card-motion.sh), and a page that is there gets it.
+budget rss=900 stalls50=40
+pace 0.5
+seed settings.json {"hasSeenImportPrompt": true, "toolbarDefaultMigrated": true, "showToolbar": false, "peekInEveryTab": true}
+cra://debug?peekOpening=4
+cra://open?url=${PAGE}?n=under
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?cdp=Runtime.evaluate&params={"expression":"String(!!window.open('${PAGE}?n=peek'))","userGesture":true}
+expect-log peek: from
+cra://debug?peekScroll=no-page-yet&empty=1
+expect-log peek scroll no-page-yet: sent=5 page=0 moves=card$
+cra://debug?peekScroll=on-its-way
+expect-log peek scroll on-its-way: sent=5 page=5 moves=card$
+
+expect-log peek lands$
+cra://debug?peekScroll=landed
+expect-log peek scroll landed: sent=5 page=5 moves=nothing$
+until-log cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"'scrolled '+(scrollY>0)"} "value":"scrolled true"
+reject-log fault:

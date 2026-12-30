@@ -626,6 +626,19 @@ extension LittleWindowController {
         return "state=\(swipe.state) travel=\(String(format: "%.0f", swipe.travelX)) tug=\(String(format: "%.1f", swipe.tug)) look=\(look) card=\(window.map { $0.alphaValue > 0 ? "shown" : "hidden" } ?? "-") open=\(closingPeek ? 0 : 1)"
     }
 
+    /// `cra://debug?peekScroll=<label>`: two fingers down the card's middle, through the browser window as AppKit hands them on,
+    /// how many events the page's view got of them, and what moves. `empty`: with that view hidden, as while Chromium has none.
+    func debugScroll(empty: Bool) -> String {
+        guard let card = window as? LittleWindow, let host = card.host, let root = host.window else { return "no card" }
+        let moves: String = transition == nil ? "nothing" : transition is PeekCardMotion ? "card" : "pictures"
+        let middle = host.convert(NSPoint(x: host.bounds.midX, y: host.bounds.midY), to: nil)
+        let view = empty ? browser?.pageInputView : nil
+        view?.isHidden = true
+        defer { view?.isHidden = false }
+        let (sent, page) = PageScrollCount.counting { SyntheticScroll.down(at: middle, in: root) }
+        return "sent=\(sent) page=\(page) moves=\(moves)"
+    }
+
     /// `cra://debug?peekNow=<label>`: what moves (the card itself, pictures of it, nothing); the card as it is drawn, its width
     /// against its own at rest, its corner and how far its shadow is off it; and where its page draws.
     func nowReadout() -> String {

@@ -5466,10 +5466,33 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
 @interface CraApplication () <CefAppProtocol>
 @end
 
+// AppKit raises "-_newFirstResponderAfterResigning is not a valid message outside of a responder's implementation of
+// -resignFirstResponder" when a text field in a popover or panel gives up focus while another window takes the key window
+// (crash-first-responder-after-resigning). Chromium makes an uncaught exception fatal, so Cra quit on it. It's caught where
+// it's raised, as upstream's bridge does (engine/chromium/cra/bridge.mm): the method answers nil (no new first responder)
+// and the focus change goes on. Every other exception still reaches Chromium's handling.
+static void CraDropFirstResponderAfterResigningException() {
+    SEL sel = NSSelectorFromString(@"_newFirstResponderAfterResigning");
+    Method method = class_getInstanceMethod([NSWindow class], sel);
+    if (!method || strcmp(method_getTypeEncoding(method), "@16@0:8") != 0) return;
+    auto original = reinterpret_cast<id (*)(id, SEL)>(method_getImplementation(method));
+    method_setImplementation(method, imp_implementationWithBlock(^id(NSWindow* window) {
+        @try {
+            return original(window, sel);
+        } @catch (NSException* exception) {
+            if (![exception.name isEqualToString:NSInternalInconsistencyException]) @throw;
+            NSLog(@"Cra: AppKit exception dropped: %@", exception.reason);
+            return nil;
+        }
+    }));
+}
+
 @implementation CraApplication {
     BOOL _handlingSendEvent;
     NSHashTable<NSEvent*>* _forwardedKeyEvents;
 }
+
++ (void)load { CraDropFirstResponderAfterResigningException(); }
 
 - (BOOL)isHandlingSendEvent { return _handlingSendEvent; }
 - (void)setHandlingSendEvent:(BOOL)handlingSendEvent { _handlingSendEvent = handlingSendEvent; }

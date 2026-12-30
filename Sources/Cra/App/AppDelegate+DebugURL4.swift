@@ -860,6 +860,14 @@ extension AppDelegate {
             CraLog.note("peek now \(label): \(peek?.nowReadout() ?? "no Peek")")
             return true
         }
+        // peekScroll=<label>[&empty=1]: two fingers down the middle of the front window's Peek card, wherever the card is on its
+        // way, with empty=1 before its page has a view: "peek scroll <label>: sent=5 page=5 moves=card|pictures|nothing"
+        // (crash-peek-scroll-while-opening).
+        if let label = dict["peekScroll"] {
+            let peek = littleWindows.first { $0.isPeek && !$0.isParked && $0.peekParent === main }
+            CraLog.note("peek scroll \(label): \(peek?.debugScroll(empty: dict["empty"] == "1") ?? "no Peek")")
+            return true
+        }
         // peekControls=<label>: "peek controls <label>: fill=… ink=…, …", the round buttons beside the Peek, top first (#1869).
         if let label = dict["peekControls"] {
             let peek = littleWindows.first { $0.isPeek && !$0.isParked && $0.peekParent === main }

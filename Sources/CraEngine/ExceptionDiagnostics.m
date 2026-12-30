@@ -1,9 +1,9 @@
 // What a crash report says when AppKit stops Cra on an Objective-C exception (crash-window-layout-exception).
 //
 // Chrome makes every uncaught exception fatal (NSApplicationCrashOnExceptions, content/app/mac_init.mm), and AppKit
-// ends the app through +[NSApplication _crashOnException:]. macOS 27 also catches an exception a view throws in
-// -layout and calls that method from inside its catch, after the stack that threw is gone: those reports had no
-// exception name, no reason and no backtrace, so nothing said which view or why.
+// ends the app through +[NSApplication _crashOnException:], an instance method on macOS 12. macOS 27 also catches an
+// exception a view throws in -layout and calls that method from inside its catch, after the stack that threw is gone:
+// those reports had no exception name, no reason and no backtrace, so nothing said which view or why.
 //
 // Cra now ends the app itself there, with the exception's name, reason and the frames it was thrown from as the
 // process's termination reason (abort_with_reason). macOS puts that text in the report's `termination.reasons`, which
@@ -100,8 +100,10 @@ static void CraCrashOnException(id self, SEL _cmd, NSException *exception) {
 
 BOOL CraInstallExceptionDiagnostics(void) {
   if (craOriginalCrashOnException) return YES;
-  Method method = class_getClassMethod([NSApplication class], NSSelectorFromString(@"_crashOnException:"));
-  // AppKit's private method, (void)+_crashOnException:(NSException *): left alone if it is gone or changed.
+  // AppKit's private method, (void)+_crashOnException:(NSException *), an instance's on macOS 12: left alone if it is gone
+  // or changed.
+  SEL crash = NSSelectorFromString(@"_crashOnException:");
+  Method method = class_getClassMethod([NSApplication class], crash) ?: class_getInstanceMethod([NSApplication class], crash);
   if (!method || strcmp(method_getTypeEncoding(method), "v24@0:8@16") != 0) return NO;
   craOriginalCrashOnException = method_setImplementation(method, (IMP)CraCrashOnException);
   return YES;

@@ -9,11 +9,23 @@ enum PeekCardMotionTests {
     /// A page in the card: it counts how often it is laid out for another size, and what reaches it.
     private final class Page: NSView {
         var sized = 0, presses = 0, scrolls = 0
+        /// It has no use for a scroll and hands it up, as the empty view a page starts out with does.
+        var handsScrollsUp = false
         override func setFrameSize(_ newSize: NSSize) {
             if newSize != frame.size { sized += 1 }
             super.setFrameSize(newSize)
         }
         override func mouseDown(with event: NSEvent) { presses += 1 }
+        override func scrollWheel(with event: NSEvent) {
+            scrolls += 1
+            // Past 50 it is going round: enough to tell, before the stack runs out.
+            if handsScrollsUp, scrolls < 50 { super.scrollWheel(with: event) }
+        }
+    }
+
+    /// The window's content: what no view in the card had a use for ends up here.
+    private final class Root: NSView {
+        var scrolls = 0
         override func scrollWheel(with event: NSEvent) { scrolls += 1 }
     }
 
@@ -28,7 +40,7 @@ enum PeekCardMotionTests {
         init() {
             window = NSWindow(contentRect: NSRect(x: -4000, y: -4000, width: 1000, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let root = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 600)), origin = window.frame.origin
+            let root = Root(frame: NSRect(x: 0, y: 0, width: 1000, height: 600)), origin = window.frame.origin
             root.wantsLayer = true
             window.contentView = root
             func panel(at f: CGRect) -> NSPanel {
@@ -102,6 +114,7 @@ enum PeekCardMotionTests {
         turnsRoundAndAway()
         followsTwoFingers()
         takesNoPressOnItsWay()
+        handsAScrollDownOnce()
         isThereAtOnceWhenItsPlaceMoves()
         staysPutWithReduceMotion()
         print("The Peek's own card: \(checks) checks passed")
@@ -242,6 +255,32 @@ enum PeekCardMotionTests {
         motion.remove()
         press()
         expect(stage.page.presses == 2, "landed, a press is the page's again")
+        stage.window.close()
+    }
+
+    /// A scroll over the card on its way whose page has no use for it yet goes on up, once, as it does at rest. It went from
+    /// the card to the page and back until the stack ran out: Cra crashed on a link opened with the fingers still scrolling.
+    @MainActor
+    private static func handsAScrollDownOnce() {
+        let stage = Stage(), root = stage.window.contentView as! Root, at = NSPoint(x: 600, y: 300)
+        stage.page.handsScrollsUp = true
+        func scroll() {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -10, wheel2: 0, wheel3: 0),
+                  let e = NSEvent(cgEvent: cg) else { return }
+            root.hitTest(at)?.scrollWheel(with: e)
+        }
+        scroll()
+        expect(stage.page.scrolls == 1 && root.scrolls == 1, "at rest it goes up from the page")
+        let motion = stage.motion()
+        motion.open {}
+        scroll()
+        expect(stage.page.scrolls == 2 && root.scrolls == 2, "on its way too, once: \(stage.page.scrolls - 1) and \(root.scrolls - 1)")
+        scroll()
+        expect(stage.page.scrolls == 3 && root.scrolls == 3, "and so does the next")
+        stage.page.handsScrollsUp = false
+        scroll()
+        expect(stage.page.scrolls == 4 && root.scrolls == 3, "a page that has a use for it keeps it")
+        motion.remove()
         stage.window.close()
     }
 

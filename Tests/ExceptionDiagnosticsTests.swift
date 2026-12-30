@@ -25,8 +25,10 @@ enum ExceptionDiagnosticsTests {
     }
 
     private static func installTakesOverAppKitsCrashOnException() {
-        let method = class_getClassMethod(NSApplication.self, NSSelectorFromString("_crashOnException:"))
-        expect(method != nil, "AppKit still has +[NSApplication _crashOnException:]")
+        // macOS 12's is an instance method.
+        let crash = NSSelectorFromString("_crashOnException:")
+        let method = class_getClassMethod(NSApplication.self, crash) ?? class_getInstanceMethod(NSApplication.self, crash)
+        expect(method != nil, "AppKit still has NSApplication's _crashOnException:")
         let before = method.map(method_getImplementation)
         expect(craInstallExceptionDiagnostics(), "Cra's version goes in")
         expect(method.map(method_getImplementation) != before, "AppKit's method now runs Cra's")

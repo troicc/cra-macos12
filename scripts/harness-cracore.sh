@@ -108,4 +108,18 @@ EOF
   [ -z "${CRA_TEST_KEEP:-}" ] || cp "$live/libCraCore.dylib" "$CRA_TEST_KEEP/"
 }
 
-cracore_build
+# The macOS 12 build's CraCore has the Perception package under it (docs/macos12.md), which a plain swiftc doesn't find: it comes
+# from the package's own build then, the one `swift test` leaves.
+cracore_package() {
+  local root built modules objects=() t o
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  built="$root/Packages/CraCore/.build/debug"
+  [ -e "$built/CraCore.build" ] || swift build --package-path "$root/Packages/CraCore" -Xswiftc -suppress-warnings >/dev/null || return 1
+  modules="$built/Modules"; [ -d "$modules" ] || modules="$built"
+  for t in CraCore Perception PerceptionCore IssueReporting IssueReportingPackageSupport; do
+    while IFS= read -r o; do objects+=("$o"); done < <(find -L "$built/$t.build" -name '*.o' 2>/dev/null)
+  done
+  CRACORE=(-j "${CRA_SWIFTC_JOBS:-$(sysctl -n hw.ncpu)}" -I "$modules" "$root/Sources/Cra/App/CraCoreExports.swift" "${objects[@]}")
+}
+
+if grep -q swift-perception "$(dirname "${BASH_SOURCE[0]}")/../Packages/CraCore/Package.swift"; then cracore_package; else cracore_build; fi
