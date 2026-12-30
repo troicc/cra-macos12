@@ -40,8 +40,22 @@ struct ProxySignInTests {
         #expect(plan(nil, memory(.unanswered)) == .ask)
         // It changed its mind: a page met its 407.
         var m = memory(.notAsked)
-        m.pageWasAsked(server: key)
+        m.wasAsked(by: key)
         #expect(plan(nil, m) == .ask)
+    }
+
+    /// Not Now, and the password typed into Chrome's prompt: Chromium sends it along then, and the proxy has no reason to ask Cra.
+    /// Taken for a proxy that lets everybody in, it brought Chrome's prompt back at the next launch.
+    @Test func aProxyThatAskedOnceIsNotOpenBecauseItLetsCraThrough() throws {
+        var m = memory(.unanswered)
+        m.wasAsked(by: key)
+        m.note(.notAsked, server: key, account: account)
+        #expect(plan(nil, m) == .ask)
+        // At the next launch it says so again, or it doesn't ask any more.
+        var next = try JSONDecoder().decode(ProxySignIn.Memory.self, from: JSONEncoder().encode(m))
+        #expect(next.asks == [key: true])
+        next.note(.notAsked, server: key, account: account)
+        #expect(plan(nil, next) == .none)
     }
 
     /// A provider's new password: the saved one is turned away, and handing it over again would bring Chrome's prompt each time.
@@ -66,7 +80,8 @@ struct ProxySignInTests {
     @Test func keepsWhatItSawAndNoSecrets() throws {
         let m = memory(.accepted, .turnedAway)
         let data = try JSONEncoder().encode(m)
-        #expect(try JSONDecoder().decode(ProxySignIn.Memory.self, from: data) == m)
+        let back = try JSONDecoder().decode(ProxySignIn.Memory.self, from: data)
+        #expect(back.asks == m.asks && back.turnedAway == m.turnedAway)
         #expect(try JSONDecoder().decode(ProxySignIn.Memory.self, from: Data("{}".utf8)) == ProxySignIn.Memory())
         #expect(try JSONDecoder().decode(ProxySignIn.Memory.self, from: Data(#"{"asks":{"a:1":true},"later":1}"#.utf8)).asks == ["a:1": true])
     }

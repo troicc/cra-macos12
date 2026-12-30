@@ -88,12 +88,18 @@ X、Instagram、Reddit 上的 MP4 都放不了。
 - 支持 HTTP、HTTPS、SOCKS4、SOCKS5，并识别代理商常给的几种写法：
   `socks5://host:port`、`http://user:pass@host:port`、`user:pass@host:port`、`host:port`、`host:port:user:pass`。
 - 设置写入这个 profile 自己的 Chromium 偏好，下次启动时在第一个页面加载前就已生效。
+- **新建的 profile 可以先设代理、再打开第一个网页**：在设置里选中它就行，不需要先开一个页面。
 - **代理断了就断网**：页面直接失败（`ERR_PROXY_CONNECTION_FAILED`），不会退回直连而暴露真实 IP。
   只有本机回环地址不经过代理，这是 Chromium 的固定行为。
 - **代理密码存在 macOS 钥匙串**（服务名 `Cra Proxy`），不写进任何配置文件或日志。
   Cra 会先用自己的一次请求登录代理；因为 Chromium 的代理登录缓存是整个 profile 共用的，之后网页直接通过，
   不会弹 Chrome 的登录框。启动时恢复的标签页和无痕窗口的第一个页面会等这次登录，最多 3 秒。
   代理比 Cra 晚启动时，Cra 每 10 秒再试一次，连上后自动登录。
+- **只填了地址、没填密码也没关系**：代理需要密码时，Cra 自己问一次，等代理确认接受后存进钥匙串，
+  以后启动和无痕窗口都不再询问。填错了会说明原因并再问；代理商换了密码，Cra 会发现旧密码失效并请你输入新的。
+  选了 **Not Now** 就不再打扰，直到下次启动。设置里的 **Password** 一行随时能看到有没有存密码、是否还有效。
+- **更新 Cra 之后密码还在**：没有开发者签名的构建，在 macOS 眼里每次更新都是另一个程序，读旧密码前系统会问一次。
+  不同意也没关系，Cra 会再问你一次并重新保存。
 - **不只是普通标签页**：这个 profile 的容器标签页、用 Safari 引擎打开的页面、搜索建议和站点图标都走同一个代理。
   Safari 引擎接不了的代理（HTTPS、SOCKS4、PAC 脚本），页面就留在 Chromium 里打开。由扩展设置的代理也算这个 profile 的代理。
 - 同一个 profile 下的所有 Space 共用一个代理和一个环境。要不同身份，就把 Space 放到不同的 profile 上。
@@ -115,8 +121,10 @@ X、Instagram、Reddit 上的 MP4 都放不了。
 
 - 菜单栏显示当前 Space 所属 profile 的出口：国旗 + IP。点开可以看到位置、网络（ASN）、时区、当前代理、
   WebRTC 状态，并能复制 IP、立即重新检测。
-- 查询**通过这个 profile 自己的代理**发出，看到的就是网站看到的地址。每分钟查一次，代理或网络一变立即再查。
-  连续两次查不到，图标变红。
+- 查询**通过这个 profile 自己的代理**发出，看到的就是网站看到的地址。菜单栏显示时每 5 分钟查一次，
+  只用于匹配时区时每 15 分钟一次；代理或网络一变立即再查。走同一条线路的几个 profile 只查一次、共用结果。
+- 查不到时间隔逐步拉长，最长一小时；查询服务说“问得太多”（HTTP 429）时，一开始就等 15 分钟。
+  连续两次完全没有回应，图标才变红；查询服务有回应但不给结果，说明线路是通的，图标保持不变，菜单里会写明原因和下次查询的时间。
 - 查询服务可选 ipinfo.io（默认）、ipapi.co、ipwho.is、ifconfig.co、ipify。查询服务只能看到出口 IP，
   这个地址每个网站本来就看得到。
 - 日志里只记录"出口变了 / 查询失败"，不写 IP 本身。
@@ -137,6 +145,15 @@ X、Instagram、Reddit 上的 MP4 都放不了。
 - 按一下 **Check**，列出网站能从当前 Space 看出什么：出口 IP 和位置、代理是否真的在用、时区、首选语言、WebRTC、DNS。
 - 每一项都有结论。对不上的那一项旁边有按钮，按一下就去改；首选语言不是当地的常用语只算提示，不算错误。
 - 只在按下按钮时查一次，用的就是上面的出口 IP 查询服务。30 秒没有回应就如实写“没有回应”。
+
+### 网站扣下的文件自动补齐
+
+有些网站用 Cloudflare 防护：新访客的页面放行，样式表和脚本却先扣下，等页面里的校验通过才给。
+页面因此没有排版或缺按钮，而它自己不会再去要。无痕窗口每次都是新访客，最容易遇到。
+
+- Cra 看到这种回应（`cf-mitigated: challenge`），会等网站自己的校验通过，再把页面重新加载一次。
+- 已经在页面里点过或输入过、页面是提交表单得到的、正在放声音或录制时，不会重新加载。
+- 同一个网站 10 分钟内最多两次。一直不放行的网站就保持原样。Cra 不替你回答任何校验。
 
 ### 已知限制
 
@@ -164,13 +181,17 @@ X、Instagram、Reddit 上的 MP4 都放不了。
 ## 测试
 
 - **CraCore 单元测试**：CI 在构建之后运行，包括新增的 `ProxySettingTests`（代理解析、WebRTC 策略判断）和
-  `ExitIPTests`（各查询服务的返回解析、离线判断、时区选择）。
+  `ExitIPTests`（各查询服务的返回解析、离线判断、时区选择、查询的频率和退避）、`ProxySignInTests`（什么时候登录、
+  什么时候询问密码）和 `HeldBackFilesTests`（被扣下文件的页面什么时候重新加载）。
+- **钥匙串**：`scripts/test-proxy-keychain.sh` 用两个签名不同的程序模拟更新前后的 Cra，在临时钥匙串里检查密码的保存、读取和删除。
 - **场景测试**：用已构建的 App 在本机跑，不需要屏幕录制权限：
 
       CRA_APP=/path/to/Cra.app scripts/scenario.sh proxy-exit-ip
 
   `proxy-exit-ip` 把测试用的本地服务器当成 HTTP 代理，从头到尾验证一遍：WebRTC 策略切换、页面经过代理、
   通过代理查出口 IP、时区覆盖、代理密码登录，以及代理断开时页面失败而不是直连。
+  同类的还有 `proxy-password`（询问、填错、无痕、重新启动）、`proxy-new-profile`、`proxy-launch`、`proxy-every-request`、
+  `exit-ip-one-lookup`、`privacy-check`、`held-back-files` 和 `held-back-files-limits`。
 - **macOS 12 专项检查**：GitHub 没有 macOS 12 的机器，只有在这个系统上才看得出来的问题用一条命令在本机检查，约一分钟：
 
       scripts/macos12/check.sh /path/to/Cra.app

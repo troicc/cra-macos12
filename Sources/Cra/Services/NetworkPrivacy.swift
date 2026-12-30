@@ -6,14 +6,14 @@ import Perception
 import Security
 import WebKit
 
-/// Settings ▸ Profiles ▸ Proxy's user names and passwords, in the login Keychain (service
-/// "Cra Proxy", account "<profile folder> <host>:<port>"), never in a pref or settings.json.
+/// Settings ▸ Profiles ▸ Proxy's user names and passwords, in the login Keychain (ProxyKeychain, account
+/// "<profile folder> <host>:<port>"), never in a pref or settings.json.
 /// Chromium asks from its IO thread, so this keeps a copy in memory behind a lock and reads the
-/// Keychain once, before Chromium starts: a Keychain prompt (an ad-hoc signed build asks after
-/// each update) must not hold up the network.
+/// Keychain once, before Chromium starts: a Keychain prompt (macOS asks once for what an earlier
+/// build saved) must not hold up the network.
 final class ProxyCredentialStore: @unchecked Sendable {
     static let shared = ProxyCredentialStore()
-    static let service = "Cra Proxy"
+    private let keychain = ProxyKeychain(keychain: ProxyCredentialStore.testKeychain)
 
     private let lock = NSLock()
     private var cache: [String: ProxyCredentials] = [:]
@@ -64,13 +64,7 @@ final class ProxyCredentialStore: @unchecked Sendable {
         cache[account] = credentials
         lock.unlock()
         guard persist, !Self.isScripted else { return true }
-        let match = Self.item(account)
-        SecItemDelete(match as CFDictionary)
-        guard let credentials, let data = try? JSONEncoder().encode([credentials.user, credentials.password]) else { return true }
-        let value: [String: Any] = [kSecValueData as String: data, kSecAttrLabel as String: "Cra proxy \(server.credentialKey)"]
-        var status = SecItemAdd(match.merging(value) { $1 } as CFDictionary, nil)
-        // The old one stayed: another build of Cra made it, and macOS guards it for that one.
-        if status == errSecDuplicateItem { status = SecItemUpdate(match as CFDictionary, value as CFDictionary) }
+        let status = keychain.save(credentials, for: account)
         if status != errSecSuccess { CraLog.note("proxy: Keychain refused the password (\(status))") }
         return status == errSecSuccess
     }
@@ -81,30 +75,34 @@ final class ProxyCredentialStore: @unchecked Sendable {
         if let known = credentials(profilePath: profilePath, host: server.host, port: server.port) { return known }
         guard !Self.isScripted else { return nil }
         let account = account(profilePath: profilePath, server: server)
-        guard let found = Self.read(account) else { return nil }
+        guard let found = read(account) else { return nil }
         lock.lock()
         cache[account] = found
         lock.unlock()
         return found
     }
 
-    private static func item(_ account: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    private func read(_ account: String) -> ProxyCredentials? {
+        let found = keychain.read(account, asking: true)
+        if found.credentials == nil, found.status != errSecItemNotFound { CraLog.note("proxy: Keychain didn't hand the password out (\(found.status))") }
+        return found.credentials
     }
 
-    private static func read(_ account: String) -> ProxyCredentials? {
-        var data: CFTypeRef?
-        let one = item(account).merging([kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
-        let status = SecItemCopyMatching(one as CFDictionary, &data)
-        guard status == errSecSuccess, let d = data as? Data, let pair = try? JSONDecoder().decode([String].self, from: d), pair.count == 2 else {
-            if status != errSecItemNotFound { CraLog.note("proxy: Keychain didn't hand the password out (\(status))") }
+    /// A scripted copy of Cra (scenarios) keeps out of the Keychain, where the passwords are the person's own, unless the
+    /// scenario brings one to use instead (`proxy-keychain`).
+    private static let isScripted = ProcessInfo.processInfo.environment["CRA_COMMAND_FILE"] != nil && testKeychain == nil
+
+    /// Only a scripted copy takes one.
+    private static let testKeychain: SecKeychain? = {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["CRA_COMMAND_FILE"] != nil, let path = environment["CRA_TEST_PROXY_KEYCHAIN"] else { return nil }
+        var keychain: SecKeychain?
+        guard SecKeychainOpen(path, &keychain) == errSecSuccess, SecKeychainUnlock(keychain, 4, "test", true) == errSecSuccess else {
+            CraLog.fault("the test keychain can't be opened")
             return nil
         }
-        return ProxyCredentials(user: pair[0], password: pair[1])
-    }
-
-    /// A scripted copy of Cra (scenarios) keeps out of the Keychain, where the passwords are the person's own.
-    private static let isScripted = ProcessInfo.processInfo.environment["CRA_COMMAND_FILE"] != nil
+        return keychain
+    }()
 
     /// The saved items of the proxies in use, read into memory. Called once from main.swift before Chromium starts. A scripted copy has the one
     /// its CRA_TEST_PROXY_SIGN_IN names: "<profile folder> http://<host>:<port> <user>:<password>".
@@ -118,16 +116,12 @@ final class ProxyCredentialStore: @unchecked Sendable {
             lock.unlock()
             return
         }
-        let list: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
-                                   kSecMatchLimit as String: kSecMatchLimitAll, kSecReturnAttributes as String: true]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(list as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
         var loaded: [String: ProxyCredentials] = [:]
-        for account in items.compactMap({ $0[kSecAttrAccount as String] as? String }) {
+        for account in keychain.accounts() {
             // "Profile 6AA6… 203.0.113.7:7277": the folder's name can have a space, the proxy's address can't.
             guard let space = account.lastIndex(of: " ") else { continue }
             guard Self.isInUse(server: String(account[account.index(after: space)...]), folder: String(account[..<space])) else { continue }
-            loaded[account] = Self.read(account)
+            loaded[account] = read(account)
         }
         lock.lock()
         cache.merge(loaded) { current, _ in current }
@@ -452,6 +446,8 @@ final class NetworkPrivacy {
     private func askForPassword(profilePath: String?, proxyJSON: String, attempt: Int, answer: @escaping ([String]?) -> Void) -> (() -> Void)? {
         guard case .server(let server) = ProxySetting(prefJSON: proxyJSON) else { answer(nil); return nil }
         let account = ProxyCredentialStore.shared.account(profilePath: profilePath, server: server)
+        signIns.wasAsked(by: server.credentialKey)
+        saveSignIns()
         let reason: ProxyPasswordPrompt.Reason = attempt > 1 || signIns.turnedAway.contains(account) && typed.contains(account) ? .notTaken
             : signIns.turnedAway.contains(account) ? .noLongerTaken : .wanted
         return ask(account, server: server, profilePath: profilePath, reason: reason) { [self] credentials in
@@ -470,7 +466,7 @@ final class NetworkPrivacy {
     func typePassword(profilePath: String?) {
         guard case .server(let server) = proxy(profilePath: profilePath) else { return }
         let account = ProxyCredentialStore.shared.account(profilePath: profilePath, server: server)
-        ask(account, server: server, profilePath: profilePath, reason: .change) { [self] credentials in
+        _ = ask(account, server: server, profilePath: profilePath, reason: .change) { [self] credentials in
             guard let credentials else { return }
             keep(credentials, profilePath: profilePath, server: server)
             CraEngineRuntime.signInToProxies(holdingPages: true)
@@ -486,7 +482,6 @@ final class NetworkPrivacy {
         CraEngineRuntime.signInToProxies(holdingPages: false)
     }
 
-    @discardableResult
     private func ask(_ account: String, server: ProxyServer, profilePath: String?, reason: ProxyPasswordPrompt.Reason,
                      then: @escaping (ProxyCredentials?) -> Void) -> () -> Void {
         let user = ProxyCredentialStore.shared.credentials(profilePath: profilePath, host: server.host, port: server.port)?.user
@@ -528,8 +523,8 @@ final class NetworkPrivacy {
         switch known {
         case .accepted:
             reloadTurnedAway(profilePath, incognito)
-            // Its lookups met the proxy's 407 until now.
-            if case .known = states[Self.key(profilePath)] {} else { checkAll() }
+            // With a user name it is another way out (ExitRoute): asked about now, where the lookups met the proxy's 407 so far.
+            checkDue()
         case .turnedAway:
             // The next one asks (ProxySignIn.plan). On the next turn: this one is still being put away.
             DispatchQueue.main.async { CraEngineRuntime.signInToProxies(holdingPages: true) }
@@ -539,8 +534,8 @@ final class NetworkPrivacy {
 
     /// BrowserManager: a page stands at the proxy's 407, under Chrome's prompt.
     private func pageTurnedAway(profilePath: String?) {
-        guard case .server(let server) = proxyInUse(profilePath: profilePath), signIns.asks[server.credentialKey] != true else { return }
-        signIns.pageWasAsked(server: server.credentialKey)
+        guard case .server(let server) = proxyInUse(profilePath: profilePath) else { return }
+        signIns.wasAsked(by: server.credentialKey)
         saveSignIns()
         proxyGeneration += 1
     }

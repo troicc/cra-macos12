@@ -49,6 +49,11 @@ public enum ProxySignIn {
         public private(set) var asks: [String: Bool] = [:]
         /// The accounts ("<profile folder> host:port") whose saved password the proxy no longer takes.
         public private(set) var turnedAway: Set<String> = []
+        /// The proxies that have asked since Cra started. One that lets Cra through after that has been given a password meanwhile,
+        /// in Chrome's prompt: it still asks.
+        private var askedNow: Set<String> = []
+
+        private enum CodingKeys: String, CodingKey { case asks, turnedAway }
 
         public init() {}
 
@@ -61,18 +66,22 @@ public enum ProxySignIn {
         public mutating func note(_ outcome: Outcome, server: String, account: String) {
             switch outcome {
             case .accepted:
-                asks[server] = true
+                wasAsked(by: server)
                 turnedAway.remove(account)
             case .turnedAway:
-                asks[server] = true
+                wasAsked(by: server)
                 turnedAway.insert(account)
-            case .notAsked: asks[server] = false
+            case .notAsked:
+                if !askedNow.contains(server) { asks[server] = false }
             case .unanswered: break
             }
         }
 
-        /// A page got the proxy's 407: it asks, whatever it did before.
-        public mutating func pageWasAsked(server: String) { asks[server] = true }
+        /// The proxy asked, whatever it did before: a page got its 407, or the person was shown the question.
+        public mutating func wasAsked(by server: String) {
+            asks[server] = true
+            askedNow.insert(server)
+        }
 
         /// Another password was typed for the account: whether the proxy takes that one isn't known.
         public mutating func passwordChanged(account: String) { turnedAway.remove(account) }

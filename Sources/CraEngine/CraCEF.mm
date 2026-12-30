@@ -1474,8 +1474,9 @@ static NSString* ProxySignInPrefJSON(CefRefPtr<CefRequestContext> context) {
 /// On the main thread, but for GetAuthCredentials and what it sets (the atomics).
 class SignInClient : public CefURLRequestClient {
 public:
-    SignInClient(NSString* key, NSString* profilePath, NSString* proxy, NSDictionary<NSString*, id>* plan)
-        : key_([key copy]), profile_path_([profilePath copy]), proxy_([proxy copy]), identity_([plan[@"identity"] copy]),
+    /// `known`: Chromium was given these before and sends them along unasked.
+    SignInClient(NSString* key, NSString* profilePath, NSString* proxy, NSDictionary<NSString*, id>* plan, bool known)
+        : known_(known), key_([key copy]), profile_path_([profilePath copy]), proxy_([proxy copy]), identity_([plan[@"identity"] copy]),
           asks_([plan[@"asks"] boolValue]), patience_([plan[@"patience"] doubleValue]) {}
 
     /// `forgetFirst`: Chromium was given another user name or password, and would go on with those until Cra quits.
@@ -1552,6 +1553,8 @@ private:
         given_ = false;
         verifying_ = false;
         asking_ = true;
+        // Whatever opens now needs the answer too, also once the first pages have been let go.
+        if (!g_signingIn[key_]) g_signingIn[key_] = [NSMutableArray array];
         const int round = ++round_;
         CefRefPtr<SignInClient> me(this);
         CraWithdrawBlock withdraw = g_proxySignInAsker(profile_path_, IsIncognito(), proxy_, attempt, ^(NSArray<NSString*>* pair) {
@@ -1577,7 +1580,7 @@ private:
                                         || error == ERR_NETWORK_CHANGED || error == ERR_TIMED_OUT || error == ERR_CONNECTION_TIMED_OUT
                                         || error == ERR_ADDRESS_UNREACHABLE || error == ERR_CONNECTION_RESET || error == ERR_ABORTED);
         if (turned_away_) Finish(CraProxySignInTurnedAway, "password turned away");
-        else if (given_) Finish(CraProxySignInAccepted, "password taken");
+        else if (given_ || (known_ && !gone)) Finish(CraProxySignInAccepted, "password taken");
         else if (gone || round_ > 0) {
             // Also a proxy that hung up while the person was typing.
             Finish(CraProxySignInUnanswered, "not there");
@@ -1604,6 +1607,7 @@ private:
         if (g_signingIn[key_]) ProxySignInEnded(key_);
     }
 
+    const bool known_;
     NSString* const key_;
     NSString* const profile_path_;
     NSString* const proxy_;
@@ -1667,7 +1671,8 @@ static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, N
     if (before) before->Abandon();
     if (!g_signInGiven) g_signInGiven = [NSMutableDictionary dictionary];
     NSString* identity = plan[@"identity"];
-    const bool another = g_signInGiven[key] && ![g_signInGiven[key] isEqualToString:identity];
+    const bool known = identity && [g_signInGiven[key] isEqualToString:identity];
+    const bool another = g_signInGiven[key] && !known;
     g_signInGiven[key] = identity;
     if (!plan) {
         if (another) context->ClearHttpAuthCredentials(new ForgottenCallback(nil));
@@ -1677,7 +1682,7 @@ static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, N
     }
     if (!g_signingIn) g_signingIn = [NSMutableDictionary dictionary];
     if (holdsPages && !g_signingIn[key]) g_signingIn[key] = [NSMutableArray array];
-    CefRefPtr<SignInClient> client = new SignInClient(key, profilePath, proxy, plan);
+    CefRefPtr<SignInClient> client = new SignInClient(key, profilePath, proxy, plan, known);
     g_signIns[key.UTF8String] = client;
     client->Begin(context, another);
 }

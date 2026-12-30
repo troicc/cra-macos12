@@ -103,6 +103,7 @@ serve: they aren't shown.
 | A page with no background of its own ([cef#3891](https://github.com/chromiumembedded/cef/issues/3891)) | The first page of a tab is clear there. On screen Cra's colour shows through; a screenshot was black, and with it the toolbar over a white page and its card in ⌃Tab. | Such a screenshot is laid over that colour (`ClearPicture`). |
 | A hidden tab's picture (`cra-page-compositor`) | Its window keeps what it last drew in the GPU process. | Nothing: it goes when the tab sleeps. |
 | The window a page sees (upstream's later `cra-page-window-bounds`) | `outerWidth - innerWidth` was the sidebar's width, which Discord and others take for open DevTools: every other tab signed out. | A page is told of its own column (`CraColumnWindow`). |
+| A page whose site held files back (not a patch of upstream's) | Cloudflare gives a new visitor the page and holds back its style sheets and scripts until its check in the page has run; nothing asks for them again. An incognito window is a new visitor each time. | The page is loaded once more after the check (`HeldBackFiles`, `StockPage.siteHeldBackFile`), unless someone is using it. |
 | "Sign in with" by FedCM (`cra-fedcm-dialog`) | Its dialog hangs on a window an embedded page doesn't have: a crash. | FedCM is off; sites open their sign-in window. |
 | Speech recognition (`speech-on-device`) | Ends with a network error. | Nothing. |
 | Spare pages (`spare-pages`) | An extension that lists tabs sees one empty tab too many for each profile. | Nothing. |

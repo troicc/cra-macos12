@@ -171,6 +171,8 @@
 #                               chromium is Cra's own (engine/chromium), cef the macOS 12 build's (docs/macos12.md)
 #                               Tests/scenario-requires.tsv has these lines for upstream's scenarios
 #   requires alone <why>       runs by itself after the others in `all`, never beside them (runs_in_lane)
+#   proxy-keychain              a throwaway keychain for the passwords of profiles' proxies, over a relaunch too; without it
+#                               a scripted Cra keeps them in memory, and never in the person's own Keychain
 #   site-icon <file>           the server's /favicon.ico is that picture of Tests/Fixtures/Pages (else it has none)
 #   port <n>                   serve ${PAGE} on a fixed port (snapshots show the address)
 # Set as a profile's proxy (cra://debug?proxy=${ORIGIN}), the fixture server is an HTTP proxy too: see do_GET.
@@ -421,6 +423,12 @@ app_env=(env CRA_TEST_DOWNLOADS_DIR="$DATA/home/Downloads")
 app_env+=(CRA_STANDARD_POPUP_LISTS=)
 while read -r _ seed json; do echo "$json" > "$DATA/$seed"; done < <(grep '^seed ' "$FILE")
 while read -r _ kv; do app_env+=("$kv"); done < <(grep '^env ' "$FILE")
+PROXY_KEYCHAIN=""
+if grep -q '^proxy-keychain' "$FILE"; then
+  PROXY_KEYCHAIN="$DATA/proxy-test.keychain-db"
+  security create-keychain -p test "$PROXY_KEYCHAIN" || { echo "no throwaway keychain" >&2; exit 1; }
+  app_env+=(CRA_TEST_PROXY_KEYCHAIN="$PROXY_KEYCHAIN")
+fi
 # Hover follows a resting pointer (#1546), so wherever the real one rests on this Mac would hover the copy's toolbar
 # into a snapshot. A scenario that never moves it (no click or drag) gives the copy none; hoverPointer= still places one.
 # One that takes the screen (requires screen) drives the real pointer and keys by its own hooks (dividerCursor=, space
@@ -796,6 +804,7 @@ grep -q '^hold-fds' "$FILE" && exec 3<&- 4<&-
 PIDS+=("$PID")
 
 cleanup() {
+  [ -z "$PROXY_KEYCHAIN" ] || security delete-keychain "$PROXY_KEYCHAIN" 2>/dev/null
   [ -n "$LAUNCH_SLOT" ] && rmdir "$LAUNCH_SLOT" 2>/dev/null
   for p in "${PIDS[@]}"; do kill -KILL "$p" 2>/dev/null; done
   # Waited for, so bash reaps them quietly: unwaited, its "Terminated: 15" line came after the scenario's result.
@@ -1274,7 +1283,7 @@ while IFS= read -r raw || [ -n "$raw" ]; do
       fi
       rm -rf "$APP" && mv "$next" "$APP"
       echo "  Cra.app replaced by $version${2:+ on another Chrome}" ;;
-    fresh|requires|port|site-icon|seed|env|arg|extension|profile|home|home-file|data-symlink|crash-report|hold-fds|ends-a-page|info-plist-unreadable) ;;
+    fresh|requires|port|proxy-keychain|site-icon|seed|env|arg|extension|profile|home|home-file|data-symlink|crash-report|hold-fds|ends-a-page|info-plist-unreadable) ;;
     *) problem "unknown scenario line: $line" ;;
   esac
 done < "$FILE"

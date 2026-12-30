@@ -104,6 +104,7 @@ enum DialogTests {
         checkShareWarning(over: parent)
         checkExtensionInstallSheet(over: parent)
         checkPasswordSaveSheet(over: parent)
+        checkTwoFields(over: parent)
 
         let confirmation = AppDialog(title: "Quit Cra?", actions: [DialogAction("Quit"), .cancel])
         RunLoop.current.perform(inModes: [.modalPanel]) {
@@ -614,6 +615,42 @@ enum DialogTests {
     private static func expect(_ condition: @autoclosure () -> Bool, _ message: String) {
         guard condition() else { fatalError(message) }
         checks += 1
+    }
+
+    /// The question for a proxy's password (ProxyPasswordPrompt): a second field that hides what is typed, Tab between the two, and
+    /// Return from the password answers.
+    @MainActor
+    private static func checkTwoFields(over parent: NSWindow) {
+        let dialog = AppDialog(title: "Sign in to the proxy", actions: [DialogAction("Sign In"), DialogAction("Not Now", role: .cancel)],
+                               input: "", placeholder: "User name", requiresInput: true, icon: .passwordKey, secret: "", secretPlaceholder: "Password")
+        var answer: NSApplication.ModalResponse?
+        dialog.present(over: parent) { answer = $0 }
+        let window = sheet(over: parent)
+        var containers: [DialogInputContainer] = []
+        func walk(_ view: NSView?) {
+            if let container = view as? DialogInputContainer { containers.append(container) }
+            view?.subviews.forEach(walk)
+        }
+        walk(window.contentView)
+        guard containers.count == 2, let password = containers.first(where: { $0.field is NSSecureTextField })?.field,
+              let user = containers.first(where: { !($0.field is NSSecureTextField) })?.field else {
+            fatalError("a dialog with a secret has a plain field and a hidden one")
+        }
+        expect(user.nextKeyView === password && password.nextKeyView === user, "Tab and ⇧Tab go from one field to the other")
+        func type(_ text: String, in field: NSTextField) {
+            window.makeFirstResponder(field)
+            field.currentEditor()?.insertText(text)
+            NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: field)
+        }
+        type("s3cret", in: password)
+        window.sendEvent(key(36, window: window))
+        expect(answer == nil && window.isVisible, "a password without a user name answers nothing")
+        type("cra", in: user)
+        expect(dialog.input == "cra" && dialog.secret == "s3cret", "each field keeps its own text")
+        window.makeFirstResponder(password)
+        window.sendEvent(key(36, window: window))
+        expect(answer == .alertFirstButtonReturn && dialog.secret == "s3cret", "Return in the password signs in")
+        expect(parent.attachedSheet == nil, "and the sheet goes")
     }
 
     @MainActor
