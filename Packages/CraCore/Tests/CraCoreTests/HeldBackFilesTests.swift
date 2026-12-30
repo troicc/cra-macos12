@@ -57,13 +57,14 @@ struct HeldBackFilesTests {
 
     /// A site that goes on refusing isn't loaded for ever.
     @Test func givesUpOnASiteThatGoesOnRefusing() {
-        var b = HeldBackFiles.Budget()
-        #expect(b.take("a.example", now: at(0)))
-        #expect(b.take("a.example", now: at(10)))
-        #expect(!b.take("a.example", now: at(20)))
-        #expect(b.take("b.example", now: at(20)))
-        #expect(!b.take("a.example", now: at(599)))
-        #expect(b.take("a.example", now: at(601)))
-        #expect(!b.take("a.example", now: at(602)))
+        var budget = HeldBackFiles.Budget()
+        func mayLoad(_ site: String, at seconds: Double) -> Bool { budget.take(site, now: at(seconds)) }
+        #expect(mayLoad("a.example", at: 0))
+        #expect(mayLoad("a.example", at: 10))
+        #expect(!mayLoad("a.example", at: 20))
+        #expect(mayLoad("b.example", at: 20))
+        #expect(!mayLoad("a.example", at: 599))
+        #expect(mayLoad("a.example", at: 601))
+        #expect(!mayLoad("a.example", at: 602))
     }
 }

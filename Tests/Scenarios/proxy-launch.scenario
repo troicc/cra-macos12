@@ -1,7 +1,7 @@
 # A profile whose proxy wants a password, and the exit address's time zone, from the first page of a launch.
 #
 # A page that asks the proxy before Cra has signed the profile in shows Chrome's "Sign in" prompt, for a password Cra has
-# saved: the pages a launch brings back, and an incognito window's first. They wait for the sign-in, at most 3 s.
+# saved: the pages a launch brings back, and an incognito window's first. They wait for the sign-in, at most 10 s.
 # A frame from another site runs in a process of its own, which no page's time zone override reaches: Chromium takes the
 # exit's zone for the Mac's in every process.
 budget rss=900 stalls50=20

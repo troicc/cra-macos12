@@ -236,7 +236,10 @@ final class NetworkPrivacy {
         }
         PageEngines.webKitGoes = { WebKitStores.route(profilePath: $0, incognito: $1) != .chromiumOnly }
         SiteIconLoader.route = { ProfileRoute.session($0, profilePath: $1) }
-        SiteIconLoader.isUp = { CraEngineRuntime.loadState(ofProfile: $0) == 2 || !NetworkPrivacy.shared.hasOwnProxy(profilePath: $0) }
+        SiteIconLoader.isUp = {
+            !NetworkPrivacy.shared.hasOwnProxy(profilePath: $0)
+                || CraEngineRuntime.loadState(ofProfile: $0) == 2 && !CraEngineRuntime.asksForProxyPassword(ofProfile: $0)
+        }
         ProfileLoads.add { _ in
             SiteIconLoader.shared.profileCameUp()
             NetworkPrivacy.shared.profileCameUp()
@@ -487,7 +490,7 @@ final class NetworkPrivacy {
         let user = ProxyCredentialStore.shared.credentials(profilePath: profilePath, host: server.host, port: server.port)?.user
         let owner = owner(of: profilePath) ?? profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ProxyOwner.defaultFolder
         return ProxyPasswordPrompt.shared.ask(.init(account: account, server: server, profile: profileName(ofFolder: owner), reason: reason,
-                                                    user: user ?? ""), then: then)
+                                                    user: user ?? "", alsoIncognito: owner == ProxyOwner.defaultFolder), then: then)
     }
 
     private func profileName(ofFolder folder: String) -> String {
@@ -514,12 +517,15 @@ final class NetworkPrivacy {
         let name = incognito ? "incognito" : profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default"
         guard let known = ProxySignIn.Outcome(rawValue: outcome.rawValue) else {
             CraLog.note("proxy sign-in \(name): not now")
+            SiteIconLoader.shared.profileCameUp()
             return
         }
         CraLog.note("proxy sign-in \(name): \(known)")
         signIns.note(known, server: server.credentialKey, account: account)
         saveSignIns()
         proxyGeneration += 1
+        // The icons that waited for it.
+        SiteIconLoader.shared.profileCameUp()
         switch known {
         case .accepted:
             reloadTurnedAway(profilePath, incognito)

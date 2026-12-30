@@ -20,13 +20,14 @@ public enum ProxySignIn {
         return memory.asks[server.credentialKey] == false ? .none : .ask
     }
 
-    /// How long new pages wait for a sign-in. With a password at hand the proxy's own question is all it takes. A page that comes
-    /// before Cra has one gets Chrome's prompt, so a proxy that is known to want one is waited for, however slow (a chain of two
-    /// across an ocean took 5 s), and one Cra hasn't met yet a while, once.
+    /// How long new pages wait for a sign-in. With a password at hand the proxy's own question is all it takes: 5 s through a chain
+    /// of two across an ocean, and a page that went ahead after 3 had the same question to wait for on its own. One that isn't there
+    /// says so at once. A page that comes before Cra has a password gets Chrome's prompt, so a proxy that is known to want one is
+    /// waited for, however slow, and one Cra hasn't met yet a while, once.
     public static func patience(_ plan: Plan, server: String, memory: Memory) -> TimeInterval {
         switch plan {
         case .none: return 0
-        case .give: return 3
+        case .give: return 10
         case .ask: return memory.asks[server] == true ? 30 : 10
         }
     }

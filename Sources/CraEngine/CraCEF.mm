@@ -1494,6 +1494,8 @@ public:
         if (asks_) return [plan[@"asks"] boolValue] && (asking_ || verifying_ || !pages_gone_);
         return !pages_gone_ && [identity_ isEqualToString:plan[@"identity"]];
     }
+    /// Whether it may be waiting for a person.
+    bool asks() const { return asks_; }
     /// Another sign-in takes its place, or its profile goes. The pages that wait are the caller's.
     void Abandon() {
         if (!ended_) Close();
@@ -1503,6 +1505,7 @@ public:
                             CefRefPtr<CefAuthCallback> callback) override {
         if (!isProxy) return false;
         const int challenge = ++challenges_;
+        if (challenge == 1) answer_took_ = CFAbsoluteTimeGetCurrent() - sent_;
         CefRefPtr<SignInClient> me(this);
         if (asks_) {
             dispatch_async(dispatch_get_main_queue(), ^{ me->Ask(challenge, callback); });
@@ -1515,7 +1518,7 @@ public:
         // Chromium keeps the sign-in as it is handed over: a request made in the next line already had it. The pages go on; this
         // one stays to hear whether the proxy took it.
         After(0.02, ^{ if (!me->ended_) me->LetPagesGo("password given"); });
-        After(kVerdict, ^{ me->Finish(CraProxySignInAccepted, "password given"); });
+        After(kLongestVerdict, ^{ me->Finish(CraProxySignInAccepted, "password given"); });
         return true;
     }
     void OnRequestComplete(CefRefPtr<CefURLRequest> request) override {
@@ -1529,8 +1532,10 @@ public:
     void OnDownloadData(CefRefPtr<CefURLRequest> request, const void* data, size_t length) override {}
 
 private:
-    /// A proxy that turns a password away says so at once. One that takes it looks for the name, which can take its time.
-    static constexpr double kVerdict = 5;
+    /// A proxy that turns a password away says so in the time it took to ask for one. One that takes it looks for the name, which
+    /// can last: no word after a few times that is a yes. Behind a chain of proxies the question alone took 5 s.
+    static constexpr double kLongestVerdict = 20;
+    double Verdict() const { return MIN(kLongestVerdict, MAX(5, 3 * answer_took_ + 2)); }
 
     static void After(double seconds, void (^then)(void)) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), then);
@@ -1540,6 +1545,7 @@ private:
         CefRefPtr<CefRequest> request = CefRequest::Create();
         request->SetURL("https://sign-in.invalid/");
         request->SetFlags(UR_FLAG_DISABLE_CACHE | UR_FLAG_NO_RETRY_ON_5XX);
+        sent_ = CFAbsoluteTimeGetCurrent();
         if (!g_quitting) request_ = CefURLRequest::Create(request, this, context);
         if (!request_) Finish(CraProxySignInUnanswered, "not sent");
     }
@@ -1569,23 +1575,26 @@ private:
             me->given_ = true;
             me->verifying_ = true;
             callback->Continue(CefStringFromNS(pair[0]), CefStringFromNS(pair[1]));
-            After(kVerdict, ^{ if (me->round_ == round && !me->asking_) me->Finish(CraProxySignInAccepted, "password taken"); });
+            After(me->Verdict(), ^{ if (me->round_ == round && !me->asking_) me->Finish(CraProxySignInAccepted, "password taken"); });
         });
         if (asking_ && round_ == round) withdraw_ = [withdraw copy];
     }
     void Completed(int error, bool answered) {
         if (ended_) return;
-        // Nobody there, or the way to them is cut: what the proxy wants isn't known.
-        const bool gone = !answered && (error == ERR_PROXY_CONNECTION_FAILED || error == ERR_INTERNET_DISCONNECTED
-                                        || error == ERR_NETWORK_CHANGED || error == ERR_TIMED_OUT || error == ERR_CONNECTION_TIMED_OUT
-                                        || error == ERR_ADDRESS_UNREACHABLE || error == ERR_CONNECTION_RESET || error == ERR_ABORTED);
+        // Nobody there: asked again until there is. Or the way to them was cut: what the proxy wants isn't known, and one that
+        // always hangs up on a name that doesn't exist isn't asked for ever.
+        const bool absent = !answered && (error == ERR_PROXY_CONNECTION_FAILED || error == ERR_INTERNET_DISCONNECTED);
+        const bool gone = absent || (!answered && (error == ERR_NETWORK_CHANGED || error == ERR_TIMED_OUT || error == ERR_CONNECTION_TIMED_OUT
+                                                   || error == ERR_ADDRESS_UNREACHABLE || error == ERR_CONNECTION_RESET || error == ERR_ABORTED));
         if (turned_away_) Finish(CraProxySignInTurnedAway, "password turned away");
-        else if (given_ || (known_ && !gone)) Finish(CraProxySignInAccepted, "password taken");
-        else if (gone || round_ > 0) {
-            // Also a proxy that hung up while the person was typing.
+        else if (gone || (round_ > 0 && !given_)) {
+            // Also a proxy that hung up before it said whether it takes the password, or while the person was typing: that one asks
+            // them again.
+            const bool again = absent || (round_ > 0 && !given_);
             Finish(CraProxySignInUnanswered, "not there");
-            SignInOnceItIsThere(key_);
-        } else Finish(CraProxySignInNotAsked, "not asked");
+            if (again) SignInOnceItIsThere(key_);
+        } else if (given_ || known_) Finish(CraProxySignInAccepted, "password taken");
+        else Finish(CraProxySignInNotAsked, "not asked");
     }
     void Finish(CraProxySignInOutcome outcome, const char* how) {
         if (ended_) return;
@@ -1622,6 +1631,8 @@ private:
     bool ended_ = false;
     int round_ = 0;
     int challenges_ = 0;  // Chromium's IO thread only
+    std::atomic<double> sent_{0};
+    std::atomic<double> answer_took_{0};  // from the request to the proxy's question
     std::atomic<bool> given_{false};
     std::atomic<bool> turned_away_{false};
     IMPLEMENT_REFCOUNTING(SignInClient);
@@ -4966,6 +4977,10 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
 + (void)setProxySignInResolver:(NSDictionary<NSString*, id>* (^)(NSString*, NSString*))resolver { g_proxySignIn = [resolver copy]; }
 + (void)setProxySignInAsker:(CraWithdrawBlock (^)(NSString*, BOOL, NSString*, NSInteger, void (^)(NSArray<NSString*>*)))asker {
     g_proxySignInAsker = [asker copy];
+}
++ (BOOL)asksForProxyPasswordOfProfile:(NSString*)profilePath {
+    auto it = g_signIns.find((profilePath ?: @"").UTF8String);
+    return it != g_signIns.end() && it->second->asks();
 }
 + (void)setProxySignInOutcomeHandler:(void (^)(NSString*, BOOL, NSString*, CraProxySignInOutcome))handler {
     g_proxySignInOutcome = [handler copy];

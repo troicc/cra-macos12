@@ -63,6 +63,8 @@ typedef NS_ENUM(NSInteger, CraProxySignInOutcome) {
 /// for not now. `attempt` is 2 and up when the proxy didn't take the last ones. Returns a block that takes the question back;
 /// `answer` does nothing then. `incognito`: for the incognito session, whose proxy is Default's.
 + (void)setProxySignInAsker:(nullable CraWithdrawBlock _Nullable (^)(NSString * _Nullable profilePath, BOOL incognito, NSString *proxyJSON, NSInteger attempt, void (^answer)(NSArray<NSString *> * _Nullable pair)))asker;
+/// Whether the profile's sign-in is under way with no password to give: a request of Cra's own would come back with the proxy's 407.
++ (BOOL)asksForProxyPasswordOfProfile:(nullable NSString *)profilePath NS_SWIFT_NAME(asksForProxyPassword(ofProfile:));
 /// What each sign-in came to, on the main thread, before the pages that waited for it go on.
 + (void)setProxySignInOutcomeHandler:(nullable void (^)(NSString * _Nullable profilePath, BOOL incognito, NSString *proxyJSON, CraProxySignInOutcome outcome))handler;
 @end

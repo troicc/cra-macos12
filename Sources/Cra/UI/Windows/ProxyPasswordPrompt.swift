@@ -26,6 +26,8 @@ final class ProxyPasswordPrompt {
         var reason: Reason
         /// Filled in: the user name that was saved or typed last.
         var user: String
+        /// Incognito windows go by the default profile's proxy, and by no other's.
+        var alsoIncognito: Bool
     }
 
     private final class Entry {
@@ -96,7 +98,8 @@ final class ProxyPasswordPrompt {
 
     private static func dialog(_ q: Question) -> AppDialog {
         let address = "\(q.server.host):\(q.server.port)"
-        let kept = L10n.tr("They stay in your Keychain. Cra signs in with them from now on, in incognito windows too.")
+        let kept = q.alsoIncognito ? L10n.tr("They stay in your Keychain. Cra signs in with them from now on, in incognito windows too.")
+            : L10n.tr("They stay in your Keychain. Cra signs in with them from now on.")
         let message: String
         switch q.reason {
         case .wanted: message = L10n.tr("“\(q.profile)” goes through \(address), which asks for a user name and a password.") + " " + kept

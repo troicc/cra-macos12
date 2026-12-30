@@ -71,7 +71,8 @@ struct ProxySignInTests {
 
     @Test func pagesWaitAsLongAsTheAnswerIsWorth() {
         #expect(ProxySignIn.patience(.none, server: key, memory: .init()) == 0)
-        #expect(ProxySignIn.patience(.give, server: key, memory: .init()) == 3)
+        // Longer than the slowest proxy seen took to ask (5 s).
+        #expect(ProxySignIn.patience(.give, server: key, memory: .init()) == 10)
         #expect(ProxySignIn.patience(.ask, server: key, memory: .init()) == 10)
         #expect(ProxySignIn.patience(.ask, server: key, memory: memory(.accepted)) == 30)
     }

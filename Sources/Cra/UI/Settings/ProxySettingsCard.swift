@@ -13,6 +13,7 @@ struct ProxySettingsCard: View {
     @State private var editing = false
     @State private var text = ""
     @State private var error: String?
+    @FocusState private var typing: Bool
 
     private enum Choice: Hashable { case system, direct, server, other }
 
@@ -45,6 +46,8 @@ struct ProxySettingsCard: View {
                         TextField(L10n.tr("Proxy server"), text: $text, prompt: Text(L10n.tr("socks5://203.0.113.7:1080 or host:port:user:password")))
                             .textFieldStyle(.roundedBorder)
                             .font(.system(size: Design.TypeSize.tooltip))
+                            .focused($typing)
+                            .onAppear { typing = true }
                             .onSubmit { apply() }
                     } trailing: {
                         Button(L10n.tr("Cancel")) { editing = false; error = nil }
@@ -104,7 +107,8 @@ struct ProxySettingsCard: View {
 
     private func passwordText(_ state: NetworkPrivacy.PasswordState) -> String {
         switch state {
-        case .saved(let user): return L10n.tr("Signs in as \(user), in incognito windows too.")
+        // Incognito windows go by the default profile's proxy, and by no other's.
+        case .saved(let user): return profilePath == nil ? L10n.tr("Signs in as \(user), in incognito windows too.") : L10n.tr("Signs in as \(user).")
         case .turnedAway(let user): return L10n.tr("The proxy no longer takes \(user)’s password. Type the new one.")
         case .onlyUntilQuit(let user): return L10n.tr("Signs in as \(user) until Cra quits: the Keychain didn’t take the password.")
         case .wanted: return L10n.tr("Not saved, and this proxy asks for one.")
