@@ -194,11 +194,21 @@ enum PeekCardMotionTests {
         stage.setClock(200.3)
         let home = stage.card.layer!.presentation()!
         expect(far(home.frame, elsewhere) < 0.01 && home.opacity == 0, "into the link, and stays there unseen: \(home.frame) \(home.opacity)")
-        stage.clock.speed = 1
-        turn(until: { !ends.isEmpty })
-        turn(until: { false }, 0.05)
-        expect(ends == ["second"], "one end: \(ends)")
+        motion.remove()
         stage.window.close()
+
+        // In real time, for who hears of the end. No turn of the run loop between the two ways home: on a slow Mac the first
+        // would be over before the second began.
+        let live = Stage(), again = live.motion()
+        again.open {}
+        turn(until: { false }, 0.05)
+        ends = []
+        again.close(to: .link(Stage.link)) { ends.append("first") }
+        again.close(to: .link(elsewhere)) { ends.append("second") }
+        turn(until: { !ends.isEmpty })
+        turn(until: { false }, 0.3)
+        expect(ends == ["second"], "one end: \(ends)")
+        live.window.close()
     }
 
     /// Two fingers have the whole card at once, over its buttons; let go, it settles and they are beside it again.

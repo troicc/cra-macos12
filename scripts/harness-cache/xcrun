@@ -238,6 +238,14 @@ def mirror(source, target):
                 else os.remove(os.path.join(target, name))
 
 
+def file_hashing():
+    """Swift 6.2's: a file has changed when its bytes have, not its date. The macOS 12 build is made with 6.1, which stops at
+    the flag (scripts/macos12/xcode.sh)."""
+    flag = ["-enable-incremental-file-hashing"]
+    known = subprocess.run([XCRUN, "swiftc"] + flag + ["--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return flag if known.returncode == 0 else []
+
+
 def incremental(args, out):
     """A miss compiled incrementally: in build/harness-inc/<its arguments>, which keeps each source's object and what it
     depends on, so after a change only what it reaches compiles again (a change to SidebarStore.swift missed seven
@@ -309,8 +317,8 @@ def incremental(args, out):
         with open(os.path.join(folder, "map.json"), "w") as f:
             json.dump(outputs, f, indent=1)
         built = os.path.join(folder, "out", os.path.basename(out))
-        code = subprocess.run([XCRUN, "swiftc"] + final + ["-incremental", "-enable-incremental-file-hashing",
-                                                             "-output-file-map", os.path.join(folder, "map.json")]).returncode
+        code = subprocess.run([XCRUN, "swiftc"] + final + ["-incremental"] + file_hashing()
+                              + ["-output-file-map", os.path.join(folder, "map.json")]).returncode
         if code == 0:
             clone(built, out)
         os.utime(folder)  # scripts/suites.py drops a folder no run has used for 14 days
