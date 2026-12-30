@@ -38,6 +38,8 @@ jobs:
     name: CraCore tests
     runs-on: macos-15-intel
     timeout-minutes: 30
+    # The harnesses below take CraCore as `swift test` left it (scripts/harness-cracore.sh).
+    env: { CRA_CRACORE_BUILT: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4

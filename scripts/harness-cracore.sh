@@ -109,12 +109,15 @@ EOF
 }
 
 # The macOS 12 build's CraCore has the Perception package under it (docs/macos12.md), which a plain swiftc doesn't find: it comes
-# from the package's own build then, the one `swift test` leaves.
+# from the package's own build then, brought up to date first, as `swift test` makes it (one build at a time: SwiftPM's others
+# wait). CRA_CRACORE_BUILT=1: it is up to date, as on GitHub after CraCore's tests.
 cracore_package() {
   local root built modules objects=() t o
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   built="$root/Packages/CraCore/.build/debug"
-  [ -e "$built/CraCore.build" ] || swift build --package-path "$root/Packages/CraCore" -Xswiftc -suppress-warnings >/dev/null || return 1
+  if [ "${CRA_CRACORE_BUILT:-}" != 1 ] || [ ! -e "$built/CraCore.build" ]; then
+    swift build --package-path "$root/Packages/CraCore" -Xswiftc -suppress-warnings >/dev/null || return 1
+  fi
   modules="$built/Modules"; [ -d "$modules" ] || modules="$built"
   for t in CraCore Perception PerceptionCore IssueReporting IssueReportingPackageSupport; do
     while IFS= read -r o; do objects+=("$o"); done < <(find -L "$built/$t.build" -name '*.o' 2>/dev/null)
