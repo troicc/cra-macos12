@@ -130,7 +130,7 @@ static NSTimeInterval CraLastPressInPage(CraBrowser* o, NSEventModifierFlags* mo
     return inPage && g_lastPressTime >= 0 ? NSProcessInfo.processInfo.systemUptime - g_lastPressTime : -1;
 }
 
-// Downloads whose save panel was cancelled (#190): cancelled on their next update, never shown.
+// Downloads whose save panel was cancelled (#190): cancelled at once, or on their first update, never shown.
 static std::set<uint32_t> g_cancelledDownloads;
 static void (^g_parkedDownloadHandler)(CraDownloadInfo*, id<CraBrowserDelegate>, BOOL) = nil;
 // Each download in progress, to pause, resume or cancel from its row (#272). Chromium's callback
@@ -142,6 +142,18 @@ static void (^g_processEventHandler)(NSString*, NSString*, NSString*) = nil;
 static void (^g_saveAsDestinationHandler)(NSString*, NSString*, BOOL, void (^)(NSString*)) = nil;
 /// When the page's menu last ran one of its Save … As commands: CEF hands their download over like any other.
 static NSTimeInterval g_saveAsAskedAt = 0;
+/// The downloads those commands started, by id: the app is told, and doesn't list one before its panel is answered (#2321).
+static std::set<uint32_t> g_saveAsDownloads;
+
+/// Whether the page's menu asked a place for this download: the first new one after the command. Chromium reports a download
+/// before it asks where it goes, so whichever of the two comes first calls this before the download is known.
+static bool CraIsSaveAsDownload(uint32_t identifier) {
+    if (g_saveAsAskedAt > 0 && !g_downloadCallbacks.count(identifier)) {
+        if (NSProcessInfo.processInfo.systemUptime - g_saveAsAskedAt < 30) g_saveAsDownloads.insert(identifier);
+        g_saveAsAskedAt = 0;
+    }
+    return g_saveAsDownloads.count(identifier) > 0;
+}
 static void (^g_pageEndedHandler)(CraBrowser*, NSString*, NSInteger) = nil;
 
 static NSString* NSStringFromCef(const CefString& s) {
@@ -3397,8 +3409,7 @@ public:
         NSString* name = NSStringFromCef(suggested_name);
         if (name.length == 0) name = @"download";
         // Cra picks the profile's folder, or asks with a save panel; the callback waits for it.
-        BOOL saveAs = g_saveAsAskedAt > 0 && NSProcessInfo.processInfo.systemUptime - g_saveAsAskedAt < 30;
-        g_saveAsAskedAt = 0;
+        BOOL saveAs = CraIsSaveAsDownload(download_item->GetId());
         void (^handler)(NSString*, NSString*, void (^)(NSString*)) = g_downloadDestinationHandler;
         if (auto withSaveAs = g_saveAsDestinationHandler)
             handler = ^(NSString* profile, NSString* suggested, void (^done)(NSString*)) { withSaveAs(profile, suggested, saveAs, done); };
@@ -3410,8 +3421,16 @@ public:
             handler(profile, name, ^(NSString* path) {
                 if (!cb) return;
                 if (path.length) cb->Continue(CefStringFromNS(path), false);
-                // Dropping the callback unanswered cancels in CEF; the next update makes sure.
-                else g_cancelledDownloads.insert(downloadID);
+                else {
+                    g_cancelledDownloads.insert(downloadID);
+                    // Ended here and now. Its next update did that, and a file that was all here had none any more: it stayed
+                    // in progress for good, quitting asked about it, and its bytes lay in Downloads as a hidden file.
+                    if (auto it = g_downloadCallbacks.find(downloadID); it != g_downloadCallbacks.end()) {
+                        // Its own reference: Cancel reports the end before it returns, which takes it out of the map.
+                        CefRefPtr<CefDownloadItemCallback> item = it->second;
+                        item->Cancel();
+                    }
+                }
                 cb = nullptr;
             });
             return true;
@@ -3447,6 +3466,7 @@ public:
             g_cancelledDownloads.erase(item->GetId());  // its row hears of the end below
         }
         if (IsStoreInstall(item)) return;
+        const bool saveAs = CraIsSaveAsDownload(item->GetId());
         if (item->IsInProgress()) g_downloadCallbacks[item->GetId()] = callback;
         else g_downloadCallbacks.erase(item->GetId());
         if (!o) return;
@@ -3459,6 +3479,7 @@ public:
         info.receivedBytes = item->GetReceivedBytes();
         info.totalBytes = item->GetTotalBytes();
         info.percent = item->GetPercentComplete();
+        info.saveAs = saveAs;
         if (item->IsComplete()) info.state = CraDownloadStateComplete;
         else if (refused || item->IsCanceled()) info.state = CraDownloadStateCancelled;
         else if (item->IsInterrupted()) info.state = CraDownloadStateInterrupted;

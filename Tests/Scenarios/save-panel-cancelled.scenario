@@ -1,0 +1,36 @@
+# A save panel answered with Cancel ends its download there and then. A stock CEF ends one with its next report, and a file that
+# was all here had none any more: Save Image As… and Cancel left a row that ran for good, "downloads in progress" at every quit,
+# and the picture as a hidden file in the download folder (30 Dec 2026). While the panel asks, nothing is listed (#2321).
+requires engine cef the bridge of a stock CEF ends it (CraCEF.mm)
+budget rss=900 stalls50=30
+home
+env CRA_TEST_HOLD_DOWNLOAD_DESTINATION=1
+cra://open?url=${ORIGIN}/copy-image.html
+expect-log loaded 127\.0\.0\.1 \(HTTP 200\)
+wait 1
+cra://debug?nextPageMenuCommand=IDC_CONTENT_CONTEXT_SAVEIMAGEAS
+expect-log Cra next page menu command IDC_CONTENT_CONTEXT_SAVEIMAGEAS: set
+cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mousePressed","x":200,"y":200,"button":"right","clickCount":1}
+cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mouseReleased","x":200,"y":200,"button":"right","clickCount":1}
+expect-log download save panel held: opens in .*/Downloads$
+until-log cra://debug?downloadLeftovers=asking download leftovers asking: 1$
+cra://debug?downloadState=asking
+expect-log download state asking: running=false progress=none rows=\[\] bin=none
+cra://debug?downloadDestination=cancel
+until-log cra://debug?downloadLeftovers=cancelled download leftovers cancelled: 0$
+cra://debug?downloadState=cancelled
+expect-log download state cancelled: running=false progress=none rows=\[\] bin=none
+cra://debug?downloadGuards=cancelled
+expect-log download guards cancelled: quit=none autoUpdate=none installAndRelaunch=none$
+
+# Saved, it is listed as any download, under the name it was given.
+cra://debug?nextPageMenuCommand=IDC_CONTENT_CONTEXT_SAVEIMAGEAS
+cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mousePressed","x":200,"y":200,"button":"right","clickCount":1}
+cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mouseReleased","x":200,"y":200,"button":"right","clickCount":1}
+until-log cra://debug?downloadLeftovers=again download leftovers again: 1$
+cra://debug?downloadDestination=save&path=${DATA}/home/Downloads/kept.png
+expect-log Download finished from a http: address
+until-log cra://debug?downloadLeftovers=saved download leftovers saved: 0$
+cra://debug?downloadState=saved
+expect-log download state saved: running=false .*finished=1
+reject-log fault:

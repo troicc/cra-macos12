@@ -53,6 +53,13 @@ extension AppDelegate {
             CraLog.note("peek pictures \(label): \(left.count)")
             return true
         }
+        // downloadLeftovers=<label>: "download leftovers <label>: 1", the hidden files in the download folder: Chromium keeps a
+        // download in one until it has its place, and until a cancelled one is ended.
+        if let label = dict["downloadLeftovers"] {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: DownloadDestinations.downloadsFolder.path)) ?? []
+            CraLog.note("download leftovers \(label): \(names.filter { $0.hasPrefix(".") && ![".DS_Store", ".localized"].contains($0) }.count)")
+            return true
+        }
         // littlePage=<label>: "little page <label>: embedded=1 off=0 page=1180x720" for the newest Little Window or Peek: whether
         // its page is in its card, and how far the picture is from the view that takes the clicks. What Cra's own look at the
         // page finds (#848) is said after it, by the same command.
