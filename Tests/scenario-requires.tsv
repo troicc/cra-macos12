@@ -238,6 +238,7 @@ quit-file-stream-guard	engine chromium	sets its case up with a debug hook of the
 system-profile-downloads	engine chromium	sets its case up with a debug hook of the engine's own
 command-bar-search-shortcut	engine chromium	the scenario saves the shortcut as Chromium 159's settings page does (null for a new one); 150's page sends a number, and null ends it
 # A newer macOS
+appkit-first-responder-exception	macos 13	macOS 12's AppKit misspells the method in the exception's text (-_newFirstResponderAfterResigining), which the scenario looks for; the guard goes by the method and drops it all the same
 window-drawn-shadow	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
 window-drawn-shadow-menu-bar	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)
 window-drawn-shadow-screen	macos 14	the shadow Cra draws itself; below macOS 14 a window keeps the system's (WindowShadow.drawsShadow)

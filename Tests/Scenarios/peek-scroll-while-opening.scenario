@@ -20,5 +20,5 @@ expect-log peek scroll on-its-way: sent=5 page=5 moves=card$
 expect-log peek lands$
 cra://debug?peekScroll=landed
 expect-log peek scroll landed: sent=5 page=5 moves=nothing$
-until-log cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"'scrolled '+(scrollY>0)"} "value":"scrolled true"
+until-log cra://debug?target=little&cdp=Runtime.evaluate&params={"expression":"'scrolled:'+(scrollY>0)"} "value":"scrolled:true"
 reject-log fault:
