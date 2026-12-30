@@ -173,12 +173,12 @@
 "Not saved, and this proxy asks for one." = "尚未保存，而这个代理需要密码。";
 "None saved. Cra asks for one if the proxy wants it." = "没有保存密码。如果代理需要，Cra 会询问。";
 "Sign in to the proxy" = "登录代理";
-"They stay in your Keychain. Cra signs in with them from now on, in incognito windows too." = "它们会保存在你的钥匙串中。之后 Cra 会自动用它们登录，无痕窗口也一样。";
-"They stay in your Keychain. Cra signs in with them from now on." = "它们会保存在你的钥匙串中。之后 Cra 会自动用它们登录。";
-"“%@” goes through %@, which asks for a user name and a password." = "“%@”使用的代理 %@ 需要用户名和密码。";
+"“%@” goes through %@, which asks for a user name and a password. They stay in your Keychain. Cra signs in with them from now on, in incognito windows too." = "“%@”使用的代理 %@ 需要用户名和密码。它们会保存在你的钥匙串中，之后 Cra 会自动用它们登录，无痕窗口也一样。";
+"“%@” goes through %@, which asks for a user name and a password. They stay in your Keychain. Cra signs in with them from now on." = "“%@”使用的代理 %@ 需要用户名和密码。它们会保存在你的钥匙串中，之后 Cra 会自动用它们登录。";
 "%@ didn’t take that user name or password. Check them with your provider and try again." = "%@ 没有接受这组用户名和密码。请向代理服务商核对后重试。";
 "%@ no longer takes the saved user name and password. Your provider may have changed them." = "%@ 不再接受已保存的用户名和密码，可能是代理服务商更改了它们。";
-"For “%@”, which goes through %@." = "用于“%@”，它使用代理 %@。";
+"For “%@”, which goes through %@. They stay in your Keychain. Cra signs in with them from now on, in incognito windows too." = "用于“%@”，它使用代理 %@。用户名和密码会保存在你的钥匙串中，之后 Cra 会自动用它们登录，无痕窗口也一样。";
+"For “%@”, which goes through %@. They stay in your Keychain. Cra signs in with them from now on." = "用于“%@”，它使用代理 %@。用户名和密码会保存在你的钥匙串中，之后 Cra 会自动用它们登录。";
 "The lookup service gave no answer (HTTP %lld). Cra asks again at %@." = "查询服务没有给出结果（HTTP %lld）。Cra 会在 %@ 再次查询。";
 "Pages follow macOS’s proxy settings (a proxy is on)." = "网页跟随 macOS 的代理设置（代理已打开）。";
 "Pages follow macOS’s proxy settings (none is set)." = "网页跟随 macOS 的代理设置（未设置代理）。";

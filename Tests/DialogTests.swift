@@ -651,6 +651,18 @@ enum DialogTests {
         window.sendEvent(key(36, window: window))
         expect(answer == .alertFirstButtonReturn && dialog.secret == "s3cret", "Return in the password signs in")
         expect(parent.attachedSheet == nil, "and the sheet goes")
+
+        // Asked again with the user name filled in, the keys go to the password: typed over the selected name, it was gone.
+        for (name, secret) in [("", false), ("cra", true)] {
+            let dialog = AppDialog(title: "Sign in to the proxy", actions: [DialogAction("Sign In"), DialogAction("Not Now", role: .cancel)],
+                                   input: name, placeholder: "User name", requiresInput: true, icon: .passwordKey, secret: "", secretPlaceholder: "Password")
+            dialog.present(over: parent) { _ in }
+            let window = sheet(over: parent)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            let field = (window.firstResponder as? NSTextView)?.delegate as? NSTextField
+            expect(field != nil && (field is NSSecureTextField) == secret, "“\(name)” filled in: it starts in the \(secret ? "password" : "user name")")
+            dialog.close()
+        }
     }
 
     @MainActor

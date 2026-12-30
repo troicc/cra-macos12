@@ -98,14 +98,21 @@ final class ProxyPasswordPrompt {
 
     private static func dialog(_ q: Question) -> AppDialog {
         let address = "\(q.server.host):\(q.server.port)"
-        let kept = q.alsoIncognito ? L10n.tr("They stay in your Keychain. Cra signs in with them from now on, in incognito windows too.")
-            : L10n.tr("They stay in your Keychain. Cra signs in with them from now on.")
+        // Each in one piece: Chinese and Japanese put no space between two sentences.
         let message: String
-        switch q.reason {
-        case .wanted: message = L10n.tr("“\(q.profile)” goes through \(address), which asks for a user name and a password.") + " " + kept
-        case .notTaken: message = L10n.tr("\(address) didn’t take that user name or password. Check them with your provider and try again.")
-        case .noLongerTaken: message = L10n.tr("\(address) no longer takes the saved user name and password. Your provider may have changed them.")
-        case .change: message = L10n.tr("For “\(q.profile)”, which goes through \(address).") + " " + kept
+        switch (q.reason, q.alsoIncognito) {
+        case (.wanted, true):
+            message = L10n.tr("“\(q.profile)” goes through \(address), which asks for a user name and a password. They stay in your Keychain. Cra signs in with them from now on, in incognito windows too.")
+        case (.wanted, false):
+            message = L10n.tr("“\(q.profile)” goes through \(address), which asks for a user name and a password. They stay in your Keychain. Cra signs in with them from now on.")
+        case (.change, true):
+            message = L10n.tr("For “\(q.profile)”, which goes through \(address). They stay in your Keychain. Cra signs in with them from now on, in incognito windows too.")
+        case (.change, false):
+            message = L10n.tr("For “\(q.profile)”, which goes through \(address). They stay in your Keychain. Cra signs in with them from now on.")
+        case (.notTaken, _):
+            message = L10n.tr("\(address) didn’t take that user name or password. Check them with your provider and try again.")
+        case (.noLongerTaken, _):
+            message = L10n.tr("\(address) no longer takes the saved user name and password. Your provider may have changed them.")
         }
         return AppDialog(title: L10n.tr("Sign in to the proxy"), message: message,
                          actions: [DialogAction(L10n.tr("Sign In")), DialogAction(q.reason == .change ? L10n.tr("Cancel") : L10n.tr("Not Now"), role: .cancel)],

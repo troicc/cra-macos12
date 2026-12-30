@@ -262,6 +262,9 @@ extension AppDialog {
 private struct AppDialogView: View {
     @Perception.Bindable var dialog: AppDialog
 
+    /// With the plain field filled in, what is missing is the hidden one's.
+    private var startsInSecret: Bool { dialog.secret?.isEmpty == true && dialog.input?.isEmpty == false }
+
     var body: some View { WithPerceptionTracking {
         VStack(alignment: .leading, spacing: 0) {
             DialogScrollContent(width: dialog.width - 2 * dialog.inset, maximumHeight: max(140, (NSScreen.main?.visibleFrame.height ?? 800) - 250)) {
@@ -273,6 +276,7 @@ private struct AppDialogView: View {
                     placeholder: dialog.placeholder,
                     width: dialog.width - 2 * dialog.inset,
                     ink: NSColor(dialog.palette.fieldText),
+                    startsHere: !startsInSecret,
                     fields: dialog.fields
                 )
                 .modifier(DialogFieldBox(palette: dialog.palette))
@@ -285,6 +289,7 @@ private struct AppDialogView: View {
                     width: dialog.width - 2 * dialog.inset,
                     ink: NSColor(dialog.palette.fieldText),
                     isSecret: true,
+                    startsHere: startsInSecret,
                     fields: dialog.fields
                 )
                 .modifier(DialogFieldBox(palette: dialog.palette))
@@ -562,12 +567,13 @@ private struct DialogInputField: NSViewRepresentable {
     let width: CGFloat
     var ink = NSColor.white
     var isSecret = false
+    let startsHere: Bool
     let fields: DialogFields
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> DialogInputContainer {
-        let container = DialogInputContainer(placeholder: placeholder, width: width, ink: ink, isSecret: isSecret)
+        let container = DialogInputContainer(placeholder: placeholder, width: width, ink: ink, isSecret: isSecret, startsHere: startsHere)
         container.field.delegate = context.coordinator
         container.field.stringValue = text
         fields.add(container.field, isSecret: isSecret)
@@ -598,12 +604,12 @@ private struct DialogInputField: NSViewRepresentable {
 @MainActor
 final class DialogInputContainer: NSView {
     let field: NSTextField
-    /// The first field takes the keys as the dialog opens, never the one under it.
+    /// One field takes the keys as the dialog opens, the other never.
     private var didAutoFocus: Bool
 
-    init(placeholder: String, width: CGFloat, ink: NSColor = .white, isSecret: Bool = false) {
+    init(placeholder: String, width: CGFloat, ink: NSColor = .white, isSecret: Bool = false, startsHere: Bool = true) {
         field = isSecret ? NSSecureTextField() : NSTextField()
-        didAutoFocus = isSecret
+        didAutoFocus = !startsHere
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 37))
         field.isBordered = false
         field.drawsBackground = false
