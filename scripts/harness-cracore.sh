@@ -112,7 +112,7 @@ EOF
 # from the package's own build then, brought up to date first, as `swift test` makes it (one build at a time: SwiftPM's others
 # wait). CRA_CRACORE_BUILT=1: it is up to date, as on GitHub after CraCore's tests.
 cracore_package() {
-  local root built modules objects=() t o
+  local root built modules objects=() plugin t o
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   built="$root/Packages/CraCore/.build/debug"
   if [ "${CRA_CRACORE_BUILT:-}" != 1 ] || [ ! -e "$built/CraCore.build" ]; then
@@ -123,6 +123,9 @@ cracore_package() {
     while IFS= read -r o; do objects+=("$o"); done < <(find -L "$built/$t.build" -name '*.o' 2>/dev/null)
   done
   CRACORE=(-j "${CRA_SWIFTC_JOBS:-$(sysctl -n hw.ncpu)}" -I "$modules" "$root/Sources/Cra/App/CraCoreExports.swift" "${objects[@]}")
+  # @Perceptible is a macro: swiftc runs the plug-in SwiftPM built for it.
+  plugin="$(find -L "$root/Packages/CraCore/.build" -path '*/debug/PerceptionMacros-tool' -type f 2>/dev/null | head -1)"
+  [ -z "$plugin" ] || CRACORE+=(-Xfrontend -load-plugin-executable -Xfrontend "$plugin#PerceptionMacros")
 }
 
 if grep -q swift-perception "$(dirname "${BASH_SOURCE[0]}")/../Packages/CraCore/Package.swift"; then cracore_package; else cracore_build; fi

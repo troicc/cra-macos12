@@ -227,16 +227,22 @@ enum PeekCardMotionTests {
                    "tug \(tug): the buttons go their own way, under the card: \(d.buttons) at \(d.z)")
             expect(motion.swipeMoment == want, "what the fingers did last")
         }
-        var settled = false
-        motion.settle(from: -3) { settled = true }
+        motion.settle(from: -3) {}
         CATransaction.flush()
         expect(motion.swipeMoment == nil && stage.drawn.card.width > Stage.rest.width, "it settles from where it was")
-        stage.clock.speed = 1
-        turn(until: { settled })
         motion.remove()
-        CATransaction.flush()
-        expect(settled && stage.isAtRest && stage.drawn.card == Stage.rest && stage.drawn.z == stage.buttons.layer!.zPosition, "and is home, its buttons over all")
         stage.window.close()
+
+        // In real time, home and done.
+        let live = Stage(), again = live.motion(from: .zero)
+        var settled = false
+        again.follow(PeekSwipe.moment(card: Stage.rest, column: Stage.column, tug: -3))
+        again.settle(from: -3) { settled = true }
+        turn(until: { settled })
+        again.remove()
+        CATransaction.flush()
+        expect(settled && live.isAtRest && live.drawn.card == Stage.rest && live.drawn.z == live.buttons.layer!.zPosition, "and is home, its buttons over all")
+        live.window.close()
     }
 
     /// The second press of a double click on the link meets the card on its way: it is nobody's. Scrolling is the page's.

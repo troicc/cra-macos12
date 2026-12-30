@@ -611,9 +611,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         # /held/page?v=<visitor>: a page behind Cloudflare as a new visitor gets it (HeldBackFiles). The page comes, its style sheet
         # is answered with "cf-mitigated: challenge" until the check the page runs has been sent (do_POST), and comes from then on.
-        # &never=1: the site goes on refusing. The style sheet's own answers are logged ("held style v=1: 403").
+        # &never=1: the site goes on refusing. &after=<ms>: the check comes that late (400). The style sheet's own answers are
+        # logged ("held style v=1: 403").
         if self.path.startswith("/held/"):
             visitor = (re.search(r"[?&]v=([^&]+)", self.path) or [None, ""])[1]
+            after = (re.search(r"[?&]after=([0-9]+)", self.path) or [None, "400"])[1]
             never = "never=1" in self.path
             if self.path.startswith("/held/style"):
                 ok = visitor in getattr(Handler, "checked", set()) and not never
@@ -630,7 +632,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.send_header("Content-Type", "text/html")
                 body = (f"<!doctype html><title>held {visitor}</title><link rel=stylesheet href='/held/style?v={visitor}{'&never=1' if never else ''}'>"
                         "<input id=name autofocus><script>setTimeout(() => fetch('/cdn-cgi/challenge-platform/h/g/jsd/oneshot/1?v="
-                        f"{visitor}', {{method: 'POST', body: 'x'}}), 400)</script>").encode()
+                        f"{visitor}', {{method: 'POST', body: 'x'}}), {after})</script>").encode()
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

@@ -1,8 +1,10 @@
 # When a page whose site held files back (HeldBackFiles) is left as it is: someone is typing in it, or the site goes on refusing.
 requires engine cef the page class of a stock CEF does this (StockPage)
 budget rss=900 stalls50=30
-cra://open?url=${ORIGIN}/held/page?v=typed
+cra://open?url=${ORIGIN}/held/page?v=typed%26after=5000
 expect-log held style v=typed: 403
+# Chromium hands a page no press before its first frame, and then nobody is typing in it.
+until-log cra://debug?cdp=Runtime.evaluate&params={"expression":"'painted:'+performance.getEntriesByName('first-paint').length"} "value":"painted:1"
 cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mousePressed","x":60,"y":20,"button":"left","clickCount":1}
 cra://debug?cdp=Input.dispatchMouseEvent&params={"type":"mouseReleased","x":60,"y":20,"button":"left","clickCount":1}
 expect-log page 127\.0\.0\.1: the site held back 1 of its files, left as it is: in use
