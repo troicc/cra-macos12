@@ -1,0 +1,46 @@
+name: Journeys on Apple silicon
+on:
+  push:
+    branches: [macos12-check]
+permissions: { contents: read, actions: read }
+jobs:
+  journeys:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    name: Arm ${{ matrix.shard }}/12
+    runs-on: macos-15
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - name: The app as it is delivered
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p build got && gh run download 52684253388 -n Cra-macOS12-arm64 -D got
+          ditto -x -k "$(find got -name '*.zip' | head -1)" build && plutil -extract CFBundleVersion raw build/Cra.app/Contents/Info.plist
+          for f in Tests/Scenarios/*.scenario; do grep -qx "$(basename "$f" .scenario)" arm-list.txt || rm -f "$f"; done; ls Tests/Scenarios/*.scenario | wc -l
+      - run: scripts/virtual-display.sh
+      - name: Journeys
+        timeout-minutes: 60
+        env:
+          CRA_TEST_SCREEN: Cra Test Display
+          CRA_SCENARIO_SCREEN: "1"
+          CRA_SCENARIO_VM: "1"
+          CRA_TEST_REDUCE: "off"
+          CRA_BUDGETS: report
+          CRA_SCENARIO_SHARD: ${{ matrix.shard }}/12
+          CRA_LANES: "2"
+        run: |
+          scripts/scenario.sh solid-spaces > /dev/null 2>&1 || true
+          scripts/scenario.sh all 2>&1 | tee scenarios.log | grep -E "✗|Failed|passed" | cut -c1-220 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scenarios-${{ matrix.shard }}
+          path: |
+            scenarios.log
+            build/scenarios/**/*.txt
+            build/scenarios/**/cra*.log
+          if-no-files-found: ignore
+          retention-days: 7
