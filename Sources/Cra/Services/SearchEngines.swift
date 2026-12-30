@@ -93,8 +93,9 @@ final class SearchEngines {
     }
 
     /// Turns `blocker` off in the profile, in every profile it is shared with when it is shared (one switch turns
-    /// them all), then makes `engine` the profile's default (#1987).
-    func turnOff(_ blocker: ExtensionStore.Entry, andPick engine: ChromiumSearchEngine, profileID: UUID?, store: SidebarStore) {
+    /// them all), then makes `engine` the profile's default (#1987). `picked` once that is done.
+    func turnOff(_ blocker: ExtensionStore.Entry, andPick engine: ChromiumSearchEngine, profileID: UUID?, store: SidebarStore,
+                 picked: @escaping @MainActor () -> Void = {}) {
         let path = store.profilePath(profile: profileID)
         let extensions = ExtensionStore.shared
         if ExtensionStore.canShareData, extensions.shares.isShared(blocker.extensionID) {
@@ -103,7 +104,21 @@ final class SearchEngines {
             return CraLog.note("search engine: \(blocker.extensionID) couldn't be turned off")
         }
         CraLog.note("search engine: turned \(blocker.extensionID) off for \(engine.keyword)")
-        setDefault(engine, profileID: profileID, store: store)
+        pick(engine, onceOff: blocker.extensionID, profileID: profileID, store: store, picked: picked)
+    }
+
+    /// `engine` becomes the default once `extensionID` no longer sets it. A stock CEF turns an extension off a moment after it
+    /// was asked to (chrome://extensions does it, docs/macos12.md), and the profile refuses every pick until then. After five
+    /// seconds the pick is made all the same, and the log says so if the profile still refuses.
+    private func pick(_ engine: ChromiumSearchEngine, onceOff extensionID: String, profileID: UUID?, store: SidebarStore,
+                      picked: @escaping @MainActor () -> Void, tries: Int = 50) {
+        guard tries > 0, controllingExtension(profileID: profileID, store: store)?.extensionID == extensionID else {
+            setDefault(engine, profileID: profileID, store: store)
+            return picked()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.pick(engine, onceOff: extensionID, profileID: profileID, store: store, picked: picked, tries: tries - 1)
+        }
     }
 
     /// Kagi's private session link on the profile's Kagi engine, or off it when `token` is nil (#1284). Chromium takes

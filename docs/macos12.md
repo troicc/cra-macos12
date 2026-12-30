@@ -116,7 +116,7 @@ serve: they aren't shown.
 | A button of an extension that is off (`extension-trigger-action-null-checks`) | Chromium crashed, and Cra with it. | Cra looks at Chromium's own settings right before every click. |
 | Manifest V2 (`extensions-manifest-v2`) | Chromium 150 refuses it. | uBlock Origin and the extensions in Cra's own folder are on Chromium's list of exceptions (`ManifestV2Exceptions`). Another old package doesn't install. |
 | After an install (`extension-install-ui-null-tab`) | Cra crashed: Chrome comes back to the window it opens to say "added", which the bridge had closed. And CEF took the store's package for one of the user's downloads. | The window stays, unseen, until Chrome is done with it. The package is left to Chrome's installer. |
-| Turning one on and off | Only on chrome://extensions. | Cra asks that page, out of sight. Remove in the button's menu opens it. |
+| Turning one on and off | Only on chrome://extensions. | Cra asks that page, out of sight, and it is done a moment later: a search engine picked in place of an extension's waits for that. Remove in the button's menu opens it. |
 | One extension for several profiles, copies for some profiles (`extension-profiles`) | Needs Chrome's policy. | Sharing isn't offered, and a copy imported from Arc or Dia runs in every profile. |
 | A tab an extension opens (`extension-tabs-create`) | Chrome opened a window for it. | Cra opens the page as a tab and closes that window: the extension's own handle on the tab is dead. |
 | Windows (`extensions-normal-windows`) | To an extension each tab is a pop-up window of its own: no tab groups, no `chrome.action.openPopup`. | Nothing. |

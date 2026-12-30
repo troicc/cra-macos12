@@ -71,7 +71,7 @@ struct SearchEnginePicker: View {
         alert.addButton(withTitle: L10n.tr("Cancel"))
         alert.beginSheetModal(for: window) { response in
             if response == .alertFirstButtonReturn {
-                SearchEngines.shared.turnOff(blocker, andPick: engine, profileID: profileID, store: store)
+                SearchEngines.shared.turnOff(blocker, andPick: engine, profileID: profileID, store: store) { reload() }
             }
             reload()
         }
