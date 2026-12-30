@@ -63,6 +63,8 @@ final class TabRuntime {
     var titleSinceDocumentStarted = true
     /// Whether a title the page sets now names the tab: not the error page's (ErrorPageTitle).
     var errorPageTitle = ErrorPageTitle()
+    /// The page is the proxy's 407 (reloadTurnedAway).
+    var turnedAwayByProxy = false
     /// The toolbar's colour as read off the page (ToolbarSampler), "" until read.
     var themeColor: String = ""
     /// The page finished a load that hasn't been read for the toolbar yet: it loaded behind,
@@ -2756,6 +2758,18 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
     static var boostFor: ((_ url: String, _ engineTints: Bool) -> (css: String, js: String, tint: String?)?)?
     /// Chrome's Delete browsing data was confirmed on a page (NetworkPrivacy).
     static var browsingDataCleared: () -> Void = {}
+    /// A page of the profile (nil is Default, incognito too) stands at its proxy's "sign in first" (NetworkPrivacy).
+    static var proxyTurnedPageAway: (_ profilePath: String?) -> Void = { _ in }
+
+    /// The profile has signed in to its proxy since: the pages that were turned away load, and Chrome's prompt goes with them.
+    func reloadTurnedAway(profilePath: String?, incognito: Bool) {
+        for rt in runtimes.values where rt.turnedAwayByProxy && !rt.discarded && !rt.browser.isClosed
+            && rt.browser.isIncognito == incognito && (incognito || rt.browser.profilePath == profilePath) {
+            rt.turnedAwayByProxy = false
+            log(rt.tabID, "loads again: signed in to the proxy")
+            rt.browser.reload()
+        }
+    }
 
     /// Every page on `host` gets its boost again (the editor's changes, live).
     func reapplyBoosts(host: String) {
@@ -2782,6 +2796,9 @@ final class BrowserManager: NSObject, @preconcurrency CraBrowserDelegate, WebKit
         browser.mainDocumentFinished()
         if wasShowingLoad != browser.showsPageLoading { delegate?.browserManagerDidUpdate(id) }
         log(id, "loaded \(site(url, id, browser)) (HTTP \(statusCode))")
+        // Only a proxy answers 407.
+        runtimes[id]?.turnedAwayByProxy = statusCode == 407
+        if statusCode == 407 { Self.proxyTurnedPageAway(browser.profilePath) }
         probeReader(id, browser)
         runtimes[id]?.historyTitle.finished(at: clock.now, visit: url)
         if statusCode != 0 { runtimes[id]?.extensionPageRetries = 0 }

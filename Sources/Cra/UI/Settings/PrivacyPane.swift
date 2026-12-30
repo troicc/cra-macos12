@@ -101,7 +101,7 @@ struct PrivacyPane: View {
                                   isOn: $store.settings.webRTCAlwaysProxied)
                 SettingsCardDivider()
                 SettingsToggleRow("Show the exit IP in the menu bar",
-                                  detail: "The address sites see, with its country, looked up through the space’s proxy once a minute.",
+                                  detail: "The address sites see, with its country, looked up through the space’s proxy every five minutes.",
                                   isOn: $store.settings.exitIPInMenuBar) {
                     Picker("Lookup service", selection: $store.settings.exitIPLookupURL) {
                         ForEach(0..<ExitIPLookup.services.count, id: \.self) { i in

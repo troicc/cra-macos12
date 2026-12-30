@@ -627,11 +627,12 @@ CRA_EXPORT @interface CraEngineRuntime : NSObject
 /// clean profile), nil for a profile, and "" when that profile has to load first: the folder's pages wait, and it is asked
 /// again. Asked on the main thread as a folder loads, before its first page, and for every loaded one whenever a proxy changes.
 + (void)setFollowedProxyResolver:(nullable NSString * _Nullable (^)(NSString *path))resolver;
-/// The user name and password saved for the profile's proxy (its `proxy` pref as JSON), as one text that is another when they
-/// are, or nil. A profile that has them signs in to its proxy as it loads and when the proxy changes, on the main thread, and
-/// its first pages wait for that (3 s at most): Chrome-style CEF shows Chrome's own prompt for a page's challenge, and
-/// Chromium keeps a sign-in for the whole profile once it has one.
-+ (void)setProxySignInResolver:(nullable NSString * _Nullable (^)(NSString * _Nullable proxyJSON, NSString * _Nullable profilePath))resolver;
+/// What to do about a profile's proxy (its `proxy` pref as JSON), before its first page: @{@"identity": one text for the user name
+/// and password saved for it, another when they are} to sign in with them, @{@"asks": @YES} when there are none the proxy takes
+/// (Cra knocks, and asks the person if the proxy wants some), and @"patience" beside either, how many seconds new pages wait. Nil
+/// when there is nothing to do. Asked on the main thread as a profile loads and when its proxy changes. Chrome-style CEF shows
+/// Chrome's own prompt for a page's challenge, and Chromium keeps a sign-in for the whole profile once it has one.
++ (void)setProxySignInResolver:(nullable NSDictionary<NSString *, id> * _Nullable (^)(NSString * _Nullable proxyJSON, NSString * _Nullable profilePath))resolver;
 /// The sign-in again for every loaded profile and the incognito session: another password was saved, Chrome forgot the one it
 /// had (Delete browsing data), or the network wasn't up. Chromium forgets a sign-in that is no longer the saved one first,
 /// and sites' own HTTP sign-ins with it. `holdsPages`: new pages wait for it.

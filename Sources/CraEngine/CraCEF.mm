@@ -1419,12 +1419,23 @@ static bool AnswerProxySignIn(NSString* profilePath, const CefString& host, int 
 // A page's proxy challenge goes to Chrome's own prompt, never to Cra (ChromeContentBrowserClientCef::CreateLoginDelegate).
 // Chromium keeps a proxy's sign-in for the whole profile, though, as soon as it is given one, so one request of Cra's own
 // answers for every page. It has to come first: the pages a launch brings back, and an incognito window's, showed the prompt.
+// With no password saved the same request finds out whether the proxy wants one, and the person is asked once, by Cra, which
+// keeps it: Chrome's prompt tells nobody, and came up again at every launch and in every incognito window.
 
-/// The user name and password saved for the profile's proxy (its pref as JSON), as one text that is another when they are;
-/// nil when none are (CraCore's ProxySetting, the app's Keychain items).
-static NSString* (^g_proxySignIn)(NSString* proxyJSON, NSString* profilePath) = nil;
-/// The sign-ins under way, each with the pages that wait for it: "" is Default, else a profile's path or kIncognitoKey.
+/// What to do about the profile's proxy (its pref as JSON), CraCore's ProxySignIn.plan: "identity", one text for the user name
+/// and password saved for it that is another when they are; or "asks" (YES) when Cra has none the proxy takes; and "patience",
+/// how many seconds new pages wait. Nil: nothing to do.
+static NSDictionary<NSString*, id>* (^g_proxySignIn)(NSString* proxyJSON, NSString* profilePath) = nil;
+/// Asks the person for them, on the main thread; `attempt` is 2 and up once the proxy didn't take the last ones. Returns a block
+/// that takes the question back.
+static CraWithdrawBlock (^g_proxySignInAsker)(NSString* profilePath, BOOL incognito, NSString* proxyJSON, NSInteger attempt,
+                                              void (^answer)(NSArray<NSString*>* pair)) = nil;
+static void (^g_proxySignInOutcome)(NSString* profilePath, BOOL incognito, NSString* proxyJSON, CraProxySignInOutcome outcome) = nil;
+
+/// The pages that wait for a sign-in under way: "" is Default, else a profile's path or kIncognitoKey.
 static NSMutableDictionary<NSString*, NSMutableArray<CraBrowser*>*>* g_signingIn = nil;
+/// The identity Chromium was last handed, by the same keys.
+static NSMutableDictionary<NSString*, NSString*>* g_signInGiven = nil;
 static bool g_incognitoSignInAsked = false;
 
 class ForgottenCallback : public CefCompletionCallback {
@@ -1454,88 +1465,220 @@ static void SignInOnceItIsThere(NSString* key) {
     });
 }
 
+static NSString* ProxySignInPrefJSON(CefRefPtr<CefRequestContext> context) {
+    CefRefPtr<CefValue> proxy = context ? context->GetPreference("proxy") : nullptr;
+    return proxy ? NSStringFromCef(CefWriteJSON(proxy, JSON_WRITER_DEFAULT)) : nil;
+}
+
 /// The sign-in request: to a name that never exists, so the proxy asks for the password and no site hears of it.
+/// On the main thread, but for GetAuthCredentials and what it sets (the atomics).
 class SignInClient : public CefURLRequestClient {
 public:
-    SignInClient(NSString* key, NSString* profilePath, bool holdsPages)
-        : key_([key copy]), profile_key_(key_), profile_path_([profilePath copy]), holds_pages_(holdsPages) {}
+    SignInClient(NSString* key, NSString* profilePath, NSString* proxy, NSDictionary<NSString*, id>* plan)
+        : key_([key copy]), profile_path_([profilePath copy]), proxy_([proxy copy]), identity_([plan[@"identity"] copy]),
+          asks_([plan[@"asks"] boolValue]), patience_([plan[@"patience"] doubleValue]) {}
+
     /// `forgetFirst`: Chromium was given another user name or password, and would go on with those until Cra quits.
     void Begin(CefRefPtr<CefRequestContext> context, bool forgetFirst) {
-        // A proxy that is slow or gone holds the pages no longer than this. The request itself goes on: a late answer still
-        // signs the profile in.
         CefRefPtr<SignInClient> me(this);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ me->LetPagesGo("no answer yet"); });
+        // A proxy that is slow or gone holds the pages no longer than this. The request itself goes on: a late answer still
+        // signs the profile in. A person who is typing is waited for.
+        After(patience_, ^{ if (!me->ended_ && !me->asking_ && !me->verifying_) me->LetPagesGo("no answer yet"); });
         if (forgetFirst) context->ClearHttpAuthCredentials(new ForgottenCallback(^{ me->Send(context); })); else Send(context);
     }
+    /// Whether this one still does what `plan` for `proxy` wants done. One that has let its pages go is over for new ones,
+    /// unless a person is at it: what they typed isn't taken away.
+    bool Serves(NSString* proxy, NSDictionary<NSString*, id>* plan) {
+        if (ended_ || ![proxy_ isEqualToString:proxy]) return false;
+        if (asks_) return [plan[@"asks"] boolValue] && (asking_ || verifying_ || !pages_gone_);
+        return !pages_gone_ && [identity_ isEqualToString:plan[@"identity"]];
+    }
+    /// Another sign-in takes its place, or its profile goes. The pages that wait are the caller's.
+    void Abandon() {
+        if (!ended_) Close();
+    }
+
     bool GetAuthCredentials(bool isProxy, const CefString& host, int port, const CefString& realm, const CefString& scheme,
                             CefRefPtr<CefAuthCallback> callback) override {
-        if (!isProxy || answered_) return false;
-        answered_ = AnswerProxySignIn(profile_path_, host, port, callback);
-        // Chromium keeps the sign-in as it is handed over: a request made in the next line already had it. Nothing else is
-        // wanted of this one.
+        if (!isProxy) return false;
+        const int challenge = ++challenges_;
         CefRefPtr<SignInClient> me(this);
-        if (answered_) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ me->End("password given"); });
-        return answered_;
+        if (asks_) {
+            dispatch_async(dispatch_get_main_queue(), ^{ me->Ask(challenge, callback); });
+            return true;
+        }
+        // Asked again: the proxy doesn't take what is saved.
+        if (challenge > 1) { turned_away_ = true; return false; }
+        if (!AnswerProxySignIn(profile_path_, host, port, callback)) return false;
+        given_ = true;
+        // Chromium keeps the sign-in as it is handed over: a request made in the next line already had it. The pages go on; this
+        // one stays to hear whether the proxy took it.
+        After(0.02, ^{ if (!me->ended_) me->LetPagesGo("password given"); });
+        After(kVerdict, ^{ me->Finish(CraProxySignInAccepted, "password given"); });
+        return true;
     }
     void OnRequestComplete(CefRefPtr<CefURLRequest> request) override {
         CefRefPtr<SignInClient> me(this);
-        const bool gone = request->GetRequestError() == ERR_PROXY_CONNECTION_FAILED;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            me->End(me->answered_ ? "password given" : gone ? "not there" : "not asked");
-            if (gone) SignInOnceItIsThere(me->profile_key_);
-        });
+        const int error = request->GetRequestError();
+        const bool answered = request->GetResponse() && request->GetResponse()->GetStatus() > 0;
+        dispatch_async(dispatch_get_main_queue(), ^{ me->Completed(error, answered); });
     }
     void OnUploadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
     void OnDownloadProgress(CefRefPtr<CefURLRequest> request, int64_t current, int64_t total) override {}
     void OnDownloadData(CefRefPtr<CefURLRequest> request, const void* data, size_t length) override {}
 
 private:
+    /// A proxy that turns a password away says so at once. One that takes it looks for the name, which can take its time.
+    static constexpr double kVerdict = 5;
+
+    static void After(double seconds, void (^then)(void)) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), then);
+    }
     void Send(CefRefPtr<CefRequestContext> context) {
+        if (ended_) return;
         CefRefPtr<CefRequest> request = CefRequest::Create();
         request->SetURL("https://sign-in.invalid/");
         request->SetFlags(UR_FLAG_DISABLE_CACHE | UR_FLAG_NO_RETRY_ON_5XX);
         if (!g_quitting) request_ = CefURLRequest::Create(request, this, context);
-        if (!request_) End("not sent");
+        if (!request_) Finish(CraProxySignInUnanswered, "not sent");
     }
-    void End(const char* how) {
-        CefRefPtr<CefURLRequest> request = request_;
-        request_ = nullptr;
-        if (request && request->GetRequestStatus() == UR_IO_PENDING) request->Cancel();
+    void Ask(int attempt, CefRefPtr<CefAuthCallback> callback) {
+        if (ended_ || g_quitting || !g_proxySignInAsker) {
+            callback->Cancel();
+            Finish(CraProxySignInUnanswered, "nobody to ask");
+            return;
+        }
+        // The last answer, if there was one, wasn't taken.
+        given_ = false;
+        verifying_ = false;
+        asking_ = true;
+        const int round = ++round_;
+        CefRefPtr<SignInClient> me(this);
+        CraWithdrawBlock withdraw = g_proxySignInAsker(profile_path_, IsIncognito(), proxy_, attempt, ^(NSArray<NSString*>* pair) {
+            if (me->round_ != round || !me->asking_) return;
+            me->asking_ = false;
+            me->withdraw_ = nil;
+            if (pair.count != 2) {
+                callback->Cancel();
+                me->Finish(CraProxySignInDeclined, "not now");
+                return;
+            }
+            me->given_ = true;
+            me->verifying_ = true;
+            callback->Continue(CefStringFromNS(pair[0]), CefStringFromNS(pair[1]));
+            After(kVerdict, ^{ if (me->round_ == round && !me->asking_) me->Finish(CraProxySignInAccepted, "password taken"); });
+        });
+        if (asking_ && round_ == round) withdraw_ = [withdraw copy];
+    }
+    void Completed(int error, bool answered) {
+        if (ended_) return;
+        // Nobody there, or the way to them is cut: what the proxy wants isn't known.
+        const bool gone = !answered && (error == ERR_PROXY_CONNECTION_FAILED || error == ERR_INTERNET_DISCONNECTED
+                                        || error == ERR_NETWORK_CHANGED || error == ERR_TIMED_OUT || error == ERR_CONNECTION_TIMED_OUT
+                                        || error == ERR_ADDRESS_UNREACHABLE || error == ERR_CONNECTION_RESET || error == ERR_ABORTED);
+        if (turned_away_) Finish(CraProxySignInTurnedAway, "password turned away");
+        else if (given_) Finish(CraProxySignInAccepted, "password taken");
+        else if (gone || round_ > 0) {
+            // Also a proxy that hung up while the person was typing.
+            Finish(CraProxySignInUnanswered, "not there");
+            SignInOnceItIsThere(key_);
+        } else Finish(CraProxySignInNotAsked, "not asked");
+    }
+    void Finish(CraProxySignInOutcome outcome, const char* how) {
+        if (ended_) return;
+        CefRefPtr<SignInClient> me(this);  // the map lets go of it in Close
+        Close();
+        if (g_proxySignInOutcome && !g_quitting) g_proxySignInOutcome(profile_path_, IsIncognito(), proxy_, outcome);
+        // What was typed is saved by now: Chromium has it already.
+        if (asks_ && outcome == CraProxySignInAccepted && g_proxySignIn) g_signInGiven[key_] = g_proxySignIn(proxy_, profile_path_)[@"identity"];
         LetPagesGo(how);
     }
+    void Close();
+    bool IsIncognito() const { return [key_ isEqualToString:kIncognitoKey]; }
+    /// Every page that waits by now, also one that came after the first were let go.
     void LetPagesGo(const char* how) {
-        if (!key_) return;
-        NSString* key = key_;
-        key_ = nil;
         // A proxy that stays away is a line once, not one every ten seconds.
-        if (holds_pages_ || strcmp(how, "not there")) NSLog(@"CraCEF: proxy of %@: %s", key.length ? key.lastPathComponent : @"Default", how);
-        if (holds_pages_) ProxySignInEnded(key);
+        if (!pages_gone_ && (g_signingIn[key_] || strcmp(how, "not there")))
+            NSLog(@"CraCEF: proxy of %@: %s", key_.length ? key_.lastPathComponent : @"Default", how);
+        pages_gone_ = true;
+        if (g_signingIn[key_]) ProxySignInEnded(key_);
     }
-    NSString* key_;   // nil once the pages have been let go
-    NSString* const profile_key_;
-    NSString* profile_path_;
-    const bool holds_pages_;
+
+    NSString* const key_;
+    NSString* const profile_path_;
+    NSString* const proxy_;
+    NSString* const identity_;
+    const bool asks_;
+    const double patience_;
     CefRefPtr<CefURLRequest> request_;
-    bool answered_ = false;
+    CraWithdrawBlock withdraw_ = nil;
+    bool asking_ = false;     // the question is on screen
+    bool verifying_ = false;  // the proxy has the answer
+    bool pages_gone_ = false;
+    bool ended_ = false;
+    int round_ = 0;
+    int challenges_ = 0;  // Chromium's IO thread only
+    std::atomic<bool> given_{false};
+    std::atomic<bool> turned_away_{false};
     IMPLEMENT_REFCOUNTING(SignInClient);
 };
 
+/// The sign-in under way for each key.
+static std::map<std::string, CefRefPtr<SignInClient>> g_signIns;
+
+void SignInClient::Close() {
+    ended_ = true;
+    asking_ = false;
+    if (CraWithdrawBlock withdraw = withdraw_) {
+        withdraw_ = nil;
+        withdraw();
+    }
+    CefRefPtr<CefURLRequest> request = request_;
+    request_ = nullptr;
+    if (request && request->GetRequestStatus() == UR_IO_PENDING) request->Cancel();
+    auto it = g_signIns.find(key_.UTF8String);
+    if (it != g_signIns.end() && it->second.get() == this) g_signIns.erase(it);
+}
+
+/// The profile, the incognito session or Cra goes: whatever is asked or waited for goes with it.
+static void AbandonSignIn(NSString* key) {
+    auto it = g_signIns.find(key.UTF8String);
+    if (it == g_signIns.end()) return;
+    CefRefPtr<SignInClient> client = it->second;
+    client->Abandon();
+}
+static void AbandonSignIns() {
+    auto all = g_signIns;
+    for (auto& [key, client] : all) client->Abandon();
+    g_signIns.clear();
+}
+
 static void SignInToProxy(NSString* key, CefRefPtr<CefRequestContext> context, NSString* profilePath, bool holdsPages) {
     if (!context || !g_proxySignIn || g_quitting) return;
-    CefRefPtr<CefValue> proxy = context->GetPreference("proxy");
-    NSString* wanted = proxy ? g_proxySignIn(NSStringFromCef(CefWriteJSON(proxy, JSON_WRITER_DEFAULT)), profilePath) : nil;
-    static NSMutableDictionary<NSString*, NSString*>* given = [NSMutableDictionary dictionary];
+    NSString* proxy = ProxySignInPrefJSON(context);
+    NSDictionary<NSString*, id>* plan = proxy ? g_proxySignIn(proxy, profilePath) : nil;
+    auto it = g_signIns.find(key.UTF8String);
+    CefRefPtr<SignInClient> before = it == g_signIns.end() ? nullptr : it->second;
     // One under way is enough, unless the proxy or its password has changed since: the first try's proxy was a typing error.
-    if (g_signingIn[key] && [given[key] isEqualToString:wanted]) return;
-    bool another = given[key] && ![given[key] isEqualToString:wanted];
-    given[key] = wanted;
-    if (!wanted) {
+    if (before && plan && before->Serves(proxy, plan)) {
+        if (holdsPages && !g_signingIn[key]) g_signingIn[key] = [NSMutableArray array];
+        return;
+    }
+    if (before) before->Abandon();
+    if (!g_signInGiven) g_signInGiven = [NSMutableDictionary dictionary];
+    NSString* identity = plan[@"identity"];
+    const bool another = g_signInGiven[key] && ![g_signInGiven[key] isEqualToString:identity];
+    g_signInGiven[key] = identity;
+    if (!plan) {
         if (another) context->ClearHttpAuthCredentials(new ForgottenCallback(nil));
+        // Those that waited for the one before.
+        if (g_signingIn[key]) ProxySignInEnded(key);
         return;
     }
     if (!g_signingIn) g_signingIn = [NSMutableDictionary dictionary];
     if (holdsPages && !g_signingIn[key]) g_signingIn[key] = [NSMutableArray array];
-    CefRefPtr<SignInClient> client = new SignInClient(key, profilePath, holdsPages);
+    CefRefPtr<SignInClient> client = new SignInClient(key, profilePath, proxy, plan);
+    g_signIns[key.UTF8String] = client;
     client->Begin(context, another);
 }
 
@@ -4761,7 +4904,13 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
     g_proxyCredentialsHandler = [handler copy];
 }
 + (void)setFollowedProxyResolver:(NSString* (^)(NSString*))resolver { g_followedProxy = [resolver copy]; }
-+ (void)setProxySignInResolver:(NSString* (^)(NSString*, NSString*))resolver { g_proxySignIn = [resolver copy]; }
++ (void)setProxySignInResolver:(NSDictionary<NSString*, id>* (^)(NSString*, NSString*))resolver { g_proxySignIn = [resolver copy]; }
++ (void)setProxySignInAsker:(CraWithdrawBlock (^)(NSString*, BOOL, NSString*, NSInteger, void (^)(NSArray<NSString*>*)))asker {
+    g_proxySignInAsker = [asker copy];
+}
++ (void)setProxySignInOutcomeHandler:(void (^)(NSString*, BOOL, NSString*, CraProxySignInOutcome))handler {
+    g_proxySignInOutcome = [handler copy];
+}
 + (void)signInToProxiesHoldingPages:(BOOL)holdsPages { SignInToProxiesEverywhere(holdsPages); }
 + (void)setTimeZoneOverride:(NSString*)timeZone forProfile:(NSString*)profilePath {
     if (!g_timeZoneOverrides) g_timeZoneOverrides = [NSMutableDictionary dictionary];
@@ -4952,6 +5101,7 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
 + (void)quitMessageLoop { CraQuitMessageLoop(); }
 + (void)shutdown {
     g_quitting = true;
+    AbandonSignIns();
     g_incognitoContext = nullptr;
     g_profileContexts.clear();
     g_extensionSettingsObservers.clear();
@@ -4962,6 +5112,7 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
 
 + (void)closeAllBrowsersAndQuit {
     g_quitting = true;
+    AbandonSignIns();
     if (g_strayClient) g_strayClient->CloseWindows();
     NSArray<CraBrowser*>* all = [g_allBrowsers allObjects];
     if ((all.count == 0 && g_parkedBrowsers.count == 0) || g_liveBrowsers <= 0) {
@@ -4998,7 +5149,14 @@ static void RunOnExtensionsPage(CraBrowser* page, NSString* params, int tries) {
     });
 }
 
-+ (void)endIncognitoSession { g_incognitoContext = nullptr; g_incognitoReady = false; g_incognitoSignInAsked = false; }
++ (void)endIncognitoSession {
+    AbandonSignIn(kIncognitoKey);
+    [g_signingIn removeObjectForKey:kIncognitoKey];
+    [g_signInGiven removeObjectForKey:kIncognitoKey];
+    g_incognitoContext = nullptr;
+    g_incognitoReady = false;
+    g_incognitoSignInAsked = false;
+}
 + (NSString*)chromiumVersion {
     return [NSString stringWithFormat:@"%d.%d.%d.%d", CHROME_VERSION_MAJOR, CHROME_VERSION_MINOR,
             CHROME_VERSION_BUILD, CHROME_VERSION_PATCH];

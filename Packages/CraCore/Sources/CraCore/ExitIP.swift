@@ -127,8 +127,7 @@ public enum ExitIPLookup {
         ("ifconfig.co", "https://ifconfig.co/json"),
         ("ipify (address only)", "https://api.ipify.org"),
     ]
-    /// A check a minute while the menu shows the address; one at once when the proxy or the
-    /// network changes.
+    /// How often Cra looks whether a check is due (ExitIPSchedule says when one is).
     public static let interval: TimeInterval = 60
     /// How long an answer is waited for. A distant proxy takes a few seconds.
     public static let patience: TimeInterval = 30
@@ -144,6 +143,86 @@ public enum ExitIPLookup {
     }
 }
 
+/// The way a profile's pages leave. Profiles that leave the same way have the same exit address, so Cra asks once for all of them.
+public enum ExitRoute: Hashable, Sendable {
+    /// macOS's own settings (Surge, Clash), or none.
+    case system
+    /// No proxy, even when macOS has one.
+    case direct
+    /// A server, and who signs in to it: with many providers the user name picks the exit.
+    case server(String, user: String?)
+    /// What an extension or a script decides, which only the profile's own Chromium can tell.
+    case own(profile: String)
+
+    public init(proxy: ProxySetting, user: String?, profile: String) {
+        switch proxy {
+        case .system: self = .system
+        case .direct: self = .direct
+        case .server(let s): self = .server(s.chromiumServer, user: user)
+        case .other: self = .own(profile: profile)
+        }
+    }
+}
+
+/// When the address of each way out is asked for again. Until 30 Dec 2026 every loaded profile asked every minute, answered or not:
+/// three of them used up ipinfo.io's free day before noon, and Cra went on asking 180 times an hour while it was told 429.
+public struct ExitIPSchedule: Sendable {
+    /// The menu bar shows the address: 288 checks a day, where the services that need no key allow about a thousand.
+    public static let shown: TimeInterval = 5 * 60
+    /// Only the time zone goes by it.
+    public static let unshown: TimeInterval = 15 * 60
+    /// After a first failure, a slow answer or a network that blinked; each further one doubles it.
+    public static let firstRetry: TimeInterval = 60
+    /// The service said it was asked too often: it won't answer in a minute either.
+    public static let firstRetryTurnedDown: TimeInterval = 15 * 60
+    public static let longestWait: TimeInterval = 60 * 60
+
+    private var next: [ExitRoute: Date] = [:]
+    private var failures: [ExitRoute: Int] = [:]
+
+    public init() {}
+
+    /// The routes to ask now, each once, in the order given: those never asked, and those whose time has come.
+    public func due(_ routes: [ExitRoute], now: Date) -> [ExitRoute] {
+        var seen: Set<ExitRoute> = []
+        return routes.filter { seen.insert($0).inserted && (next[$0] ?? now) <= now }
+    }
+
+    /// The service answered with an address, or it didn't: `status` is what HTTP said, 0 without an answer. How long until the
+    /// next check.
+    @discardableResult
+    public mutating func asked(_ route: ExitRoute, found: Bool, status: Int, shown: Bool, now: Date) -> TimeInterval {
+        failures[route] = found ? 0 : failuresInARow(route) + 1
+        let wait = Self.wait(failuresInARow: failuresInARow(route), status: status, shown: shown)
+        next[route] = now.addingTimeInterval(wait)
+        return wait
+    }
+
+    public func failuresInARow(_ route: ExitRoute) -> Int { failures[route] ?? 0 }
+
+    /// The menu bar shows the address now, or no longer: a check that was going well comes sooner then. One the service turned
+    /// down keeps its time.
+    public mutating func shownChanged(_ shown: Bool, now: Date) {
+        guard shown else { return }
+        for (route, date) in next where failuresInARow(route) == 0 { next[route] = min(date, now.addingTimeInterval(Self.shown)) }
+    }
+
+    /// A proxy, the network or the service changed: everything is asked again at once.
+    public mutating func startOver() {
+        next = [:]
+        failures = [:]
+    }
+
+    static func wait(failuresInARow: Int, status: Int, shown: Bool) -> TimeInterval {
+        guard failuresInARow > 0 else { return shown ? Self.shown : unshown }
+        let first = isTurnedDown(status) ? firstRetryTurnedDown : firstRetry
+        return min(longestWait, first * pow(2, Double(min(failuresInARow, 10) - 1)))
+    }
+
+    /// 429, and what services without a key say instead (402, 403).
+    public static func isTurnedDown(_ status: Int) -> Bool { [402, 403, 429].contains(status) }
+}
+
 /// One profile's exit address as the menu bar shows it.
 public enum ExitIPState: Equatable, Sendable {
     case unknown
@@ -153,8 +232,9 @@ public enum ExitIPState: Equatable, Sendable {
     case failed(last: ExitIPInfo?)
 
     /// The state after a lookup. A first failure keeps the address (a slow answer), the second
-    /// in a row says the profile is offline.
-    public static func after(_ previous: ExitIPState, result: ExitIPInfo?, failuresInARow: Int) -> ExitIPState {
+    /// in a row says the profile is offline. Not when the service `answered`, without an address (429, an error of its own):
+    /// the way out works then, and the last address stands.
+    public static func after(_ previous: ExitIPState, result: ExitIPInfo?, failuresInARow: Int, answered: Bool = false) -> ExitIPState {
         if let result = result { return .known(result) }
         let last: ExitIPInfo?
         switch previous {
@@ -162,7 +242,7 @@ public enum ExitIPState: Equatable, Sendable {
         case .failed(let info): last = info
         case .unknown, .checking: last = nil
         }
-        if failuresInARow < ExitIPLookup.failuresBeforeOffline, let last = last { return .known(last) }
+        if answered || failuresInARow < ExitIPLookup.failuresBeforeOffline, let last = last { return .known(last) }
         return .failed(last: last)
     }
 

@@ -4,6 +4,18 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Takes back what was asked of the person.
+typedef void (^CraWithdrawBlock)(void);
+
+/// What a sign-in to a profile's proxy came to (CraCore's ProxySignIn.Outcome, by the same numbers, and the person's "not now").
+typedef NS_ENUM(NSInteger, CraProxySignInOutcome) {
+    CraProxySignInAccepted = 0,
+    CraProxySignInTurnedAway = 1,
+    CraProxySignInNotAsked = 2,
+    CraProxySignInUnanswered = 3,
+    CraProxySignInDeclined = 4,
+};
+
 @interface CraBrowser (StockCEF)
 // What the bridge calls; these do nothing by themselves.
 
@@ -42,6 +54,12 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)setPanelPageStartScript:(NSString *)script;
 /// Has Chromium load the profile in that folder, as a page in it would. Once it has, loadStateOfProfile: is 2.
 + (void)loadProfile:(NSString *)profilePath;
+/// Asks the person for the proxy's user name and password, on the main thread: call `answer` once with @[user, password], or nil
+/// for not now. `attempt` is 2 and up when the proxy didn't take the last ones. Returns a block that takes the question back;
+/// `answer` does nothing then. `incognito`: for the incognito session, whose proxy is Default's.
++ (void)setProxySignInAsker:(nullable CraWithdrawBlock _Nullable (^)(NSString * _Nullable profilePath, BOOL incognito, NSString *proxyJSON, NSInteger attempt, void (^answer)(NSArray<NSString *> * _Nullable pair)))asker;
+/// What each sign-in came to, on the main thread, before the pages that waited for it go on.
++ (void)setProxySignInOutcomeHandler:(nullable void (^)(NSString * _Nullable profilePath, BOOL incognito, NSString *proxyJSON, CraProxySignInOutcome outcome))handler;
 @end
 
 NS_ASSUME_NONNULL_END

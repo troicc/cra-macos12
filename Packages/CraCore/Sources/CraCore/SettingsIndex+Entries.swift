@@ -248,7 +248,7 @@ extension SettingsIndex {
         SettingsEntry(tab: .privacy, section: "Connection security", title: "Always use secure connections", detail: "Load pages over HTTPS, with a warning when a site can’t.", marked: true),
         SettingsEntry(tab: .privacy, section: "", title: "Exit IP", detail: "", marked: true),
         SettingsEntry(tab: .privacy, section: "Exit IP", title: "Keep WebRTC behind the proxy", detail: "On by itself behind a proxy Cra knows. Turn it on for one in your router. Calls that need UDP may then fail.", marked: true),
-        SettingsEntry(tab: .privacy, section: "Exit IP", title: "Show the exit IP in the menu bar", detail: "The address sites see, with its country, looked up through the space’s proxy once a minute.", marked: true),
+        SettingsEntry(tab: .privacy, section: "Exit IP", title: "Show the exit IP in the menu bar", detail: "The address sites see, with its country, looked up through the space’s proxy every five minutes.", marked: true),
         SettingsEntry(tab: .privacy, section: "Exit IP", title: "Lookup service", detail: "", marked: false),
         SettingsEntry(tab: .privacy, section: "Exit IP", title: "Match the time zone to the exit IP", detail: "Pages go by the clock of the address they come from, not this Mac’s. Not in Safari’s engine.", marked: true),
         SettingsEntry(tab: .privacy, section: "", title: "Passkeys", detail: "", marked: true),

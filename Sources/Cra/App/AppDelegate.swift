@@ -761,6 +761,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let privacy = NetworkPrivacy.shared
         privacy.frontProfile = { [unowned self] in self.frontProfilePath() }
         privacy.openPrivacySettings = { [unowned self] in self.showSettingsWindow(on: SettingsPlace(.privacy)) }
+        privacy.reloadTurnedAway = { [unowned self] path, incognito in
+            for w in self.mainWindows { w.browsers.reloadTurnedAway(profilePath: path, incognito: incognito) }
+        }
         privacy.start(clock: composition.clock)
         observeChanges(of: { [unowned self] in self.frontProfilePath() }) { _ in NetworkPrivacy.shared.frontChanged() }
     }
@@ -1337,6 +1340,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             DragPasteboardPromises.dropBeforeQuit()
             return .terminateNow
         }
+        // "Quit Cra?" hangs on the same window as the question about the proxy's password, which would keep it off.
+        ProxyPasswordPrompt.shared.putAway()
         let source = quitSource()
         switch MenuBarMode.outcome(enabled: store.settings.keepInMenuBar, source: source, appsOpen: InstalledAppLaunchers.shared.count > 0) {
         case .stayInMenuBar:

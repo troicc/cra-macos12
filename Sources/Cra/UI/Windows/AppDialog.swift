@@ -38,6 +38,14 @@ final class AppDialog {
 
     let placeholder: String
 
+    /// A second field under the first that doesn't show what is typed: the password of a profile's proxy.
+    var secret: String?
+
+    let secretPlaceholder: String
+
+    /// Tab goes from one field to the other.
+    fileprivate let fields = DialogFields()
+
     let requiresInput: Bool
 
     let suppressionTitle: String?
@@ -65,7 +73,7 @@ final class AppDialog {
          input: String? = nil, placeholder: String = "", requiresInput: Bool = false, suppressionTitle: String? = nil,
          icon: Icon = .mark, list: ListBox? = nil, messageSpacing: CGFloat? = nil, width: CGFloat = 450, buttonSpacing: CGFloat = 38,
          buttonOutset: CGFloat = 10.5, older: Bool = false, top: CGFloat? = nil, inputSpacing: CGFloat = 18,
-         needsClick: Bool = false) {
+         needsClick: Bool = false, secret: String? = nil, secretPlaceholder: String = "") {
         self.title = title
         self.message = message
         self.actions = DialogActions(actions, needsClick: needsClick)
@@ -80,6 +88,8 @@ final class AppDialog {
         self.inputSpacing = inputSpacing
         self.input = input
         self.placeholder = placeholder
+        self.secret = secret
+        self.secretPlaceholder = secretPlaceholder
         self.requiresInput = requiresInput
         self.suppressionTitle = suppressionTitle
     }
@@ -262,12 +272,23 @@ private struct AppDialogView: View {
                     text: Binding(get: { dialog.input ?? "" }, set: { dialog.input = $0 }),
                     placeholder: dialog.placeholder,
                     width: dialog.width - 2 * dialog.inset,
-                    ink: NSColor(dialog.palette.fieldText)
+                    ink: NSColor(dialog.palette.fieldText),
+                    fields: dialog.fields
                 )
-                .frame(height: 37)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(dialog.palette.fieldFill)))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(dialog.palette.fieldEdge), lineWidth: 1))
+                .modifier(DialogFieldBox(palette: dialog.palette))
                 .padding(.top, dialog.inputSpacing)
+            }
+            if dialog.secret != nil {
+                DialogInputField(
+                    text: Binding(get: { dialog.secret ?? "" }, set: { dialog.secret = $0 }),
+                    placeholder: dialog.secretPlaceholder,
+                    width: dialog.width - 2 * dialog.inset,
+                    ink: NSColor(dialog.palette.fieldText),
+                    isSecret: true,
+                    fields: dialog.fields
+                )
+                .modifier(DialogFieldBox(palette: dialog.palette))
+                .padding(.top, 10)
             }
             // Arc's extra choice ("Quit, and don’t ask again") sits at the card's left edge, the rest at its right.
             HStack(spacing: 7) {
@@ -507,6 +528,32 @@ struct DialogCheckbox: View {
     } }
 }
 
+/// The box around a dialog's text field.
+private struct DialogFieldBox: ViewModifier {
+    let palette: DialogPalette
+
+    func body(content: Content) -> some View {
+        content
+            .frame(height: 37)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color(palette.fieldFill)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(palette.fieldEdge), lineWidth: 1))
+    }
+}
+
+/// A dialog's two fields, each the other's next for Tab and ⇧Tab.
+@MainActor
+final class DialogFields {
+    private(set) weak var input: NSTextField?
+    private(set) weak var secret: NSTextField?
+
+    func add(_ field: NSTextField, isSecret: Bool) {
+        if isSecret { secret = field } else { input = field }
+        guard let input, let secret else { return }
+        input.nextKeyView = secret
+        secret.nextKeyView = input
+    }
+}
+
 /// Native AppKit text input for `AppDialog` so typing, clicking anywhere in the box,
 /// and Edit-menu shortcuts (`⌘V`, `⌘A`, `⌘C`, `⌘Z`) work reliably inside sheet `NSPanel`s.
 private struct DialogInputField: NSViewRepresentable {
@@ -514,13 +561,16 @@ private struct DialogInputField: NSViewRepresentable {
     let placeholder: String
     let width: CGFloat
     var ink = NSColor.white
+    var isSecret = false
+    let fields: DialogFields
 
     func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
 
     func makeNSView(context: Context) -> DialogInputContainer {
-        let container = DialogInputContainer(placeholder: placeholder, width: width, ink: ink)
+        let container = DialogInputContainer(placeholder: placeholder, width: width, ink: ink, isSecret: isSecret)
         container.field.delegate = context.coordinator
         container.field.stringValue = text
+        fields.add(container.field, isSecret: isSecret)
         return container
     }
 
@@ -547,10 +597,13 @@ private struct DialogInputField: NSViewRepresentable {
 
 @MainActor
 final class DialogInputContainer: NSView {
-    let field = NSTextField()
-    private var didAutoFocus = false
+    let field: NSTextField
+    /// The first field takes the keys as the dialog opens, never the one under it.
+    private var didAutoFocus: Bool
 
-    init(placeholder: String, width: CGFloat, ink: NSColor = .white) {
+    init(placeholder: String, width: CGFloat, ink: NSColor = .white, isSecret: Bool = false) {
+        field = isSecret ? NSSecureTextField() : NSTextField()
+        didAutoFocus = isSecret
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 37))
         field.isBordered = false
         field.drawsBackground = false

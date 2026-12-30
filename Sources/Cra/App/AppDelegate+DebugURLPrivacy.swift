@@ -28,6 +28,27 @@ extension AppDelegate {
             CraLog.note("proxy now: \(ok ? NetworkPrivacy.shared.proxy(profilePath: path).summary : "unchanged")")
             return true
         }
+        // proxyAsk=<label>: Cra's question for the proxy's password, if one is up. proxyAnswer=<user>:<password> or cancel
+        // answers it, proxyAdd=1 presses Settings' Add… for the front space's profile, proxyPassword=<label> is what the card says.
+        if let label = dict["proxyAsk"] { CraLog.note("proxy ask \(label): \(ProxyPasswordPrompt.shared.readout)"); return true }
+        if let text = dict["proxyAnswer"] { CraLog.note("proxy answered: \(ProxyPasswordPrompt.shared.debugAnswer(text) ? 1 : 0)"); return true }
+        // proxyRemove=1 presses Remove.
+        if dict["proxyAdd"] != nil { NetworkPrivacy.shared.typePassword(profilePath: store.profilePath(space: main.focusedSpaceID)); return true }
+        if dict["proxyRemove"] != nil { NetworkPrivacy.shared.removePassword(profilePath: store.profilePath(space: main.focusedSpaceID)); return true }
+        if let label = dict["proxyPassword"] {
+            let path = store.profilePath(space: main.focusedSpaceID)
+            if case .server(let server) = NetworkPrivacy.shared.proxy(profilePath: path) {
+                CraLog.note("proxy password \(label): \(NetworkPrivacy.shared.passwordState(profilePath: path, server: server).word)")
+            } else { CraLog.note("proxy password \(label): no server") }
+            return true
+        }
+        // loadProfile=<name>: Settings ▸ Profiles showing that profile's proxy, which loads it; profileLoaded=<name> says 0, 1 or 2.
+        if let name = dict["loadProfile"] ?? dict["profileLoaded"], let profile = store.profiles.first(where: { $0.name == name }) {
+            let path = store.profilePath(profile: profile.id)
+            if dict["loadProfile"] != nil { NetworkPrivacy.shared.load(profilePath: path) }
+            CraLog.note("profile \(name) loaded: \(CraEngineRuntime.loadState(ofProfile: path))")
+            return true
+        }
         // pref=<name>: a pref of the front space's profile as Chromium holds it (webrtc.ip_handling_policy, proxy).
         if let name = dict["pref"] {
             let path = store.profilePath(space: main.focusedSpaceID)
@@ -41,6 +62,8 @@ extension AppDelegate {
             if v == "check" { NetworkPrivacy.shared.check(path) } else { CraLog.note(NetworkPrivacy.shared.debugDescription(profilePath: path)) }
             return true
         }
+        // exitIPLookups=<label>: how many lookups Cra made, for how many ways out of how many profiles.
+        if let label = dict["exitIPLookups"] { CraLog.note("exit ip lookups \(label): \(NetworkPrivacy.shared.lookupsReadout)"); return true }
         if let v = dict["exitIPMenu"] { store.settings.exitIPInMenuBar = v == "on"; return true }
         if let v = dict["exitIPURL"] { store.settings.exitIPLookupURL = v; return true }
         if let v = dict["matchTimeZone"] { store.settings.matchTimeZoneToExitIP = v == "on"; return true }

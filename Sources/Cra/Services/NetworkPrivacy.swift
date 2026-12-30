@@ -47,32 +47,66 @@ final class ProxyCredentialStore: @unchecked Sendable {
         return cache[Self.account(folder: owners[folder] ?? folder, server: "\(host.lowercased()):\(port)")]
     }
 
-    func hasCredentials(profilePath: String?, server: ProxyServer) -> Bool {
-        credentials(profilePath: profilePath, host: server.host, port: server.port) != nil
+    /// The account a profile's password for `server` is kept under. A container's and an agent's is their profile's.
+    func account(profilePath: String?, server: ProxyServer) -> String {
+        let folder = Self.folder(profilePath)
+        lock.lock()
+        defer { lock.unlock() }
+        return Self.account(folder: owners[folder] ?? folder, server: server.credentialKey)
     }
 
-    /// Nil removes them. `persist: false` keeps them in memory only (cra://debug in a test copy).
-    func save(_ credentials: ProxyCredentials?, profilePath: String?, server: ProxyServer, persist: Bool = true) {
-        let account = Self.account(folder: Self.folder(profilePath), server: server.credentialKey)
+    /// Nil removes them. `persist: false` keeps them in memory only (cra://debug in a test copy). False when the Keychain
+    /// didn't take them: they work until Cra quits, and Settings says so.
+    @discardableResult
+    func save(_ credentials: ProxyCredentials?, profilePath: String?, server: ProxyServer, persist: Bool = true) -> Bool {
+        let account = account(profilePath: profilePath, server: server)
         lock.lock()
         cache[account] = credentials
         lock.unlock()
-        guard persist, !Self.isScripted else { return }
-        let match: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
-                                    kSecAttrAccount as String: account]
+        guard persist, !Self.isScripted else { return true }
+        let match = Self.item(account)
         SecItemDelete(match as CFDictionary)
-        guard let credentials, let data = try? JSONEncoder().encode([credentials.user, credentials.password]) else { return }
-        var add = match
-        add[kSecValueData as String] = data
-        add[kSecAttrLabel as String] = "Cra proxy \(server.credentialKey)"
-        let status = SecItemAdd(add as CFDictionary, nil)
+        guard let credentials, let data = try? JSONEncoder().encode([credentials.user, credentials.password]) else { return true }
+        let value: [String: Any] = [kSecValueData as String: data, kSecAttrLabel as String: "Cra proxy \(server.credentialKey)"]
+        var status = SecItemAdd(match.merging(value) { $1 } as CFDictionary, nil)
+        // The old one stayed: another build of Cra made it, and macOS guards it for that one.
+        if status == errSecDuplicateItem { status = SecItemUpdate(match as CFDictionary, value as CFDictionary) }
         if status != errSecSuccess { CraLog.note("proxy: Keychain refused the password (\(status))") }
+        return status == errSecSuccess
+    }
+
+    /// The Keychain's copy for an address set again after another one, when there is one (loadAll read only those in use). Asks
+    /// the Keychain, so on the main thread alone.
+    func recall(profilePath: String?, server: ProxyServer) -> ProxyCredentials? {
+        if let known = credentials(profilePath: profilePath, host: server.host, port: server.port) { return known }
+        guard !Self.isScripted else { return nil }
+        let account = account(profilePath: profilePath, server: server)
+        guard let found = Self.read(account) else { return nil }
+        lock.lock()
+        cache[account] = found
+        lock.unlock()
+        return found
+    }
+
+    private static func item(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account]
+    }
+
+    private static func read(_ account: String) -> ProxyCredentials? {
+        var data: CFTypeRef?
+        let one = item(account).merging([kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]) { $1 }
+        let status = SecItemCopyMatching(one as CFDictionary, &data)
+        guard status == errSecSuccess, let d = data as? Data, let pair = try? JSONDecoder().decode([String].self, from: d), pair.count == 2 else {
+            if status != errSecItemNotFound { CraLog.note("proxy: Keychain didn't hand the password out (\(status))") }
+            return nil
+        }
+        return ProxyCredentials(user: pair[0], password: pair[1])
     }
 
     /// A scripted copy of Cra (scenarios) keeps out of the Keychain, where the passwords are the person's own.
     private static let isScripted = ProcessInfo.processInfo.environment["CRA_COMMAND_FILE"] != nil
 
-    /// Every saved item, read into memory. Called once from main.swift before Chromium starts. A scripted copy has the one
+    /// The saved items of the proxies in use, read into memory. Called once from main.swift before Chromium starts. A scripted copy has the one
     /// its CRA_TEST_PROXY_SIGN_IN names: "<profile folder> http://<host>:<port> <user>:<password>".
     func loadAll() {
         if Self.isScripted {
@@ -89,19 +123,24 @@ final class ProxyCredentialStore: @unchecked Sendable {
         var result: CFTypeRef?
         guard SecItemCopyMatching(list as CFDictionary, &result) == errSecSuccess, let items = result as? [[String: Any]] else { return }
         var loaded: [String: ProxyCredentials] = [:]
-        for item in items {
-            guard let account = item[kSecAttrAccount as String] as? String else { continue }
-            let one: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
-                                      kSecAttrAccount as String: account, kSecReturnData as String: true,
-                                      kSecMatchLimit as String: kSecMatchLimitOne]
-            var data: CFTypeRef?
-            guard SecItemCopyMatching(one as CFDictionary, &data) == errSecSuccess, let d = data as? Data,
-                  let pair = try? JSONDecoder().decode([String].self, from: d), pair.count == 2 else { continue }
-            loaded[account] = ProxyCredentials(user: pair[0], password: pair[1])
+        for account in items.compactMap({ $0[kSecAttrAccount as String] as? String }) {
+            // "Profile 6AA6… 203.0.113.7:7277": the folder's name can have a space, the proxy's address can't.
+            guard let space = account.lastIndex(of: " ") else { continue }
+            guard Self.isInUse(server: String(account[account.index(after: space)...]), folder: String(account[..<space])) else { continue }
+            loaded[account] = Self.read(account)
         }
         lock.lock()
         cache.merge(loaded) { current, _ in current }
         lock.unlock()
+    }
+
+    /// Whether the profile's own files name this proxy. After an update of Cra macOS asks the person before it hands an item
+    /// out, and about a proxy left behind months ago nobody would know why.
+    private static func isInUse(server: String, folder: String) -> Bool {
+        let folder = AppPaths.chromiumCache.appendingPathComponent(folder, isDirectory: true)
+        let files = ProxySetting.preferencesFiles.compactMap { try? Data(contentsOf: folder.appendingPathComponent($0)) }
+        guard case .server(let now) = ProxySetting(preferencesFiles: files) else { return false }
+        return now.credentialKey == server
     }
 }
 
@@ -128,12 +167,25 @@ final class NetworkPrivacy {
     @PerceptionIgnored private var clock: Scheduler = LiveScheduler.shared
     @PerceptionIgnored private var checkTimer: ScheduledWork?
     @PerceptionIgnored private var systemProxyTimer: ScheduledWork?
-    @PerceptionIgnored private var failures: [String: Int] = [:]
-    /// The lookup under way for each profile, by number: an answer that comes after its time isn't that one's.
-    @PerceptionIgnored private var inFlight: [String: Int] = [:]
+    /// The lookup service turned Cra down, or has trouble of its own, for these profiles: what it said, and when Cra asks again.
+    private(set) var turnedDown: [String: (status: Int, next: Date)] = [:]
+    /// When each way out is asked about again.
+    @PerceptionIgnored private var schedule = ExitIPSchedule()
+    /// The lookup under way for each way out, by number: an answer that comes after its time isn't that one's.
+    @PerceptionIgnored private var inFlight: [ExitRoute: Int] = [:]
     @PerceptionIgnored private var lookups = 0
     /// Who else waits for a lookup under way (the privacy check).
-    @PerceptionIgnored private var waiting: [String: [(ExitIPInfo?) -> Void]] = [:]
+    @PerceptionIgnored private var waiting: [ExitRoute: [(ExitIPInfo?) -> Void]] = [:]
+    /// What Cra has seen of the proxies: which of them want a password, and which password they no longer take.
+    @PerceptionIgnored private lazy var signIns = Self.signInFile.load { ProxySignIn.Memory() }
+    /// Passwords typed since Cra started, by account: one that is turned away is a typing error, not an old password.
+    @PerceptionIgnored private var typed: Set<String> = []
+    /// The accounts the person said Not Now for. Left alone until Cra starts again or the proxy or its password is set anew.
+    @PerceptionIgnored private var declined: Set<String> = []
+    /// The accounts whose password the Keychain didn't take: it is gone when Cra quits.
+    private(set) var unsaved: Set<String> = []
+    /// Loads the pages again that stand at the proxy's "sign in first" (AppDelegate).
+    @PerceptionIgnored var reloadTurnedAway: (_ profilePath: String?, _ incognito: Bool) -> Void = { _, _ in }
     /// The proxies of profiles Chromium hasn't loaded, from their files.
     @PerceptionIgnored private var saved: [String: ProxySetting] = [:]
     /// The paths of the folders that go with a profile (ProxyOwner), as Chromium came to load them.
@@ -163,11 +215,13 @@ final class NetworkPrivacy {
             MainActor.assumeIsolated { NetworkPrivacy.shared.followedProxy(path: path) }
         }
         CraEngineRuntime.setProxySignInResolver { json, path in
-            MainActor.assumeIsolated {
-                guard case .server(let server) = ProxySetting(prefJSON: json),
-                      let saved = ProxyCredentialStore.shared.credentials(profilePath: path, host: server.host, port: server.port) else { return nil }
-                return [server.credentialKey, saved.user, saved.password].joined(separator: "\n")
-            }
+            MainActor.assumeIsolated { NetworkPrivacy.shared.signInPlan(proxyJSON: json, profilePath: path) }
+        }
+        CraEngineRuntime.setProxySignInAsker { path, incognito, json, attempt, answer in
+            MainActor.assumeIsolated { NetworkPrivacy.shared.askForPassword(profilePath: path, proxyJSON: json, attempt: attempt, answer: answer) }
+        }
+        CraEngineRuntime.setProxySignInOutcomeHandler { path, incognito, json, outcome in
+            MainActor.assumeIsolated { NetworkPrivacy.shared.signedIn(profilePath: path, incognito: incognito, proxyJSON: json, outcome: outcome) }
         }
         CraEngineRuntime.setProcessTimeZoneResolver {
             MainActor.assumeIsolated { NetworkPrivacy.shared.processTimeZone() }
@@ -189,7 +243,11 @@ final class NetworkPrivacy {
         PageEngines.webKitGoes = { WebKitStores.route(profilePath: $0, incognito: $1) != .chromiumOnly }
         SiteIconLoader.route = { ProfileRoute.session($0, profilePath: $1) }
         SiteIconLoader.isUp = { CraEngineRuntime.loadState(ofProfile: $0) == 2 || !NetworkPrivacy.shared.hasOwnProxy(profilePath: $0) }
-        ProfileLoads.add { _ in SiteIconLoader.shared.profileCameUp() }
+        ProfileLoads.add { _ in
+            SiteIconLoader.shared.profileCameUp()
+            NetworkPrivacy.shared.profileCameUp()
+        }
+        BrowserManager.proxyTurnedPageAway = { NetworkPrivacy.shared.pageTurnedAway(profilePath: $0) }
         SearchSuggestions.route = { ProfileRoute.session($0, profilePath: $1) }
         LinkSummaryImageFetch.route = { ProfileRoute.configuration($0, profilePath: $1) }
         BrowserManager.browsingDataCleared = { NetworkPrivacy.shared.signInAgainAfterClearing() }
@@ -204,7 +262,10 @@ final class NetworkPrivacy {
             CraEngineRuntime.refreshWebRTCPolicy()
             self?.proxyGeneration += 1
         }
-        observeChanges(of: { [store] in store.settings.exitIPInMenuBar }) { [weak self] on in self?.showMenuItem(on) }
+        observeChanges(of: { [store] in store.settings.exitIPInMenuBar }) { [weak self] on in
+            self?.showMenuItem(on)
+            self?.schedule.shownChanged(on, now: clock.now)
+        }
         observeChanges(of: { [store] in [store.settings.exitIPInMenuBar, store.settings.matchTimeZoneToExitIP] }) { [weak self] _ in
             self?.restartChecks()
         }
@@ -316,7 +377,8 @@ final class NetworkPrivacy {
     @discardableResult
     func setProxy(_ setting: ProxySetting, credentials: ProxyCredentials?, profilePath: String?, persistCredentials: Bool = true) -> Bool {
         if case .server(let server) = setting {
-            ProxyCredentialStore.shared.save(credentials, profilePath: profilePath, server: server, persist: persistCredentials)
+            declined.remove(ProxyCredentialStore.shared.account(profilePath: profilePath, server: server))
+            keep(credentials, profilePath: profilePath, server: server, persist: persistCredentials)
         }
         let before = CraEngineRuntime.preference(ProxySetting.pref, forProfile: profilePath)
         let ok: Bool
@@ -342,10 +404,173 @@ final class NetworkPrivacy {
         }
     }
 
-    /// Cra started before the network was up (a login item): the profiles' sign-in had no proxy to go to.
+    /// Cra started before the network was up (a login item): the profiles' sign-in had no proxy to go to, and nobody answered
+    /// where the address is.
     private func networkChanged(online: Bool) {
-        if online, !isOnline { CraEngineRuntime.signInToProxies(holdingPages: false) }
+        if online, !isOnline {
+            CraEngineRuntime.signInToProxies(holdingPages: false)
+            checkAll()
+        }
         isOnline = online
+    }
+
+    /// Chromium has loaded a profile: Settings can read and change its proxy, and its exit address is known or asked for.
+    private func profileCameUp() {
+        proxyGeneration += 1
+        checkDue()
+    }
+
+    /// Settings ▸ Profiles shows this profile's proxy, which only its loaded Chromium knows and changes. A new profile had to open
+    /// a page for that, by the way out it was about to be taken off.
+    func load(profilePath: String?) {
+        guard let profilePath, CraEngineRuntime.loadState(ofProfile: profilePath) == 0 else { return }
+        CraEngineRuntime.loadProfile(profilePath)
+    }
+
+    // MARK: Signing in to a proxy
+
+    private static let signInFile = JSONStore<ProxySignIn.Memory>("proxy-sign-in.json")
+
+    /// CraEngineRuntime.setProxySignInResolver, by ProxySignIn.plan.
+    private func signInPlan(proxyJSON: String?, profilePath: String?) -> [String: Any]? {
+        let proxy = ProxySetting(prefJSON: proxyJSON)
+        guard case .server(let server) = proxy else { return nil }
+        let account = ProxyCredentialStore.shared.account(profilePath: profilePath, server: server)
+        let saved = ProxyCredentialStore.shared.credentials(profilePath: profilePath, host: server.host, port: server.port)
+        let plan = ProxySignIn.plan(proxy: proxy, saved: saved != nil, account: account, memory: signIns)
+        let patience = ProxySignIn.patience(plan, server: server.credentialKey, memory: signIns)
+        switch plan {
+        case .none: return nil
+        case .give:
+            guard let saved else { return nil }
+            return ["identity": [server.credentialKey, saved.user, saved.password].joined(separator: "\n"), "patience": patience]
+        case .ask: return declined.contains(account) ? nil : ["asks": true, "patience": patience]
+        }
+    }
+
+    /// CraEngineRuntime.setProxySignInAsker: the proxy wants a password, and Cra has none it takes. Pages wait for the answer.
+    private func askForPassword(profilePath: String?, proxyJSON: String, attempt: Int, answer: @escaping ([String]?) -> Void) -> (() -> Void)? {
+        guard case .server(let server) = ProxySetting(prefJSON: proxyJSON) else { answer(nil); return nil }
+        let account = ProxyCredentialStore.shared.account(profilePath: profilePath, server: server)
+        let reason: ProxyPasswordPrompt.Reason = attempt > 1 || signIns.turnedAway.contains(account) && typed.contains(account) ? .notTaken
+            : signIns.turnedAway.contains(account) ? .noLongerTaken : .wanted
+        return ask(account, server: server, profilePath: profilePath, reason: reason) { [self] credentials in
+            guard let credentials else {
+                declined.insert(account)
+                // What the proxy has just turned away isn't kept.
+                if attempt > 1 { keep(nil, profilePath: profilePath, server: server) }
+                return answer(nil)
+            }
+            keep(credentials, profilePath: profilePath, server: server)
+            answer([credentials.user, credentials.password])
+        }
+    }
+
+    /// Settings ▸ Profiles ▸ Proxy's Add… and Change…. The proxy says whether it takes them (signedIn).
+    func typePassword(profilePath: String?) {
+        guard case .server(let server) = proxy(profilePath: profilePath) else { return }
+        let account = ProxyCredentialStore.shared.account(profilePath: profilePath, server: server)
+        ask(account, server: server, profilePath: profilePath, reason: .change) { [self] credentials in
+            guard let credentials else { return }
+            keep(credentials, profilePath: profilePath, server: server)
+            CraEngineRuntime.signInToProxies(holdingPages: true)
+        }
+    }
+
+    /// Remove beside it: Chromium forgets the sign-in, and Cra doesn't ask for another at once.
+    func removePassword(profilePath: String?) {
+        guard case .server(let server) = proxy(profilePath: profilePath) else { return }
+        keep(nil, profilePath: profilePath, server: server)
+        declined.insert(ProxyCredentialStore.shared.account(profilePath: profilePath, server: server))
+        CraLog.note("proxy: password removed")
+        CraEngineRuntime.signInToProxies(holdingPages: false)
+    }
+
+    @discardableResult
+    private func ask(_ account: String, server: ProxyServer, profilePath: String?, reason: ProxyPasswordPrompt.Reason,
+                     then: @escaping (ProxyCredentials?) -> Void) -> () -> Void {
+        let user = ProxyCredentialStore.shared.credentials(profilePath: profilePath, host: server.host, port: server.port)?.user
+        let owner = owner(of: profilePath) ?? profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ProxyOwner.defaultFolder
+        return ProxyPasswordPrompt.shared.ask(.init(account: account, server: server, profile: profileName(ofFolder: owner), reason: reason,
+                                                    user: user ?? ""), then: then)
+    }
+
+    private func profileName(ofFolder folder: String) -> String {
+        guard let store else { return folder }
+        return store.profileName(store.profiles.first { $0.directoryName == folder }?.id)
+    }
+
+    /// A password for the profile's proxy, or none any more: kept, and whether the proxy takes it isn't known.
+    private func keep(_ credentials: ProxyCredentials?, profilePath: String?, server: ProxyServer, persist: Bool = true) {
+        let account = ProxyCredentialStore.shared.account(profilePath: profilePath, server: server)
+        let saved = ProxyCredentialStore.shared.save(credentials, profilePath: profilePath, server: server, persist: persist)
+        if saved { unsaved.remove(account) } else { unsaved.insert(account) }
+        if credentials == nil { typed.remove(account) } else { typed.insert(account) }
+        if credentials != nil { declined.remove(account) }
+        signIns.passwordChanged(account: account)
+        saveSignIns()
+        proxyGeneration += 1
+    }
+
+    /// CraEngineRuntime.setProxySignInOutcomeHandler.
+    private func signedIn(profilePath: String?, incognito: Bool, proxyJSON: String, outcome: CraProxySignInOutcome) {
+        guard case .server(let server) = ProxySetting(prefJSON: proxyJSON) else { return }
+        let account = ProxyCredentialStore.shared.account(profilePath: profilePath, server: server)
+        let name = incognito ? "incognito" : profilePath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default"
+        guard let known = ProxySignIn.Outcome(rawValue: outcome.rawValue) else {
+            CraLog.note("proxy sign-in \(name): not now")
+            return
+        }
+        CraLog.note("proxy sign-in \(name): \(known)")
+        signIns.note(known, server: server.credentialKey, account: account)
+        saveSignIns()
+        proxyGeneration += 1
+        switch known {
+        case .accepted:
+            reloadTurnedAway(profilePath, incognito)
+            // Its lookups met the proxy's 407 until now.
+            if case .known = states[Self.key(profilePath)] {} else { checkAll() }
+        case .turnedAway:
+            // The next one asks (ProxySignIn.plan). On the next turn: this one is still being put away.
+            DispatchQueue.main.async { CraEngineRuntime.signInToProxies(holdingPages: true) }
+        case .notAsked, .unanswered: break
+        }
+    }
+
+    /// BrowserManager: a page stands at the proxy's 407, under Chrome's prompt.
+    private func pageTurnedAway(profilePath: String?) {
+        guard case .server(let server) = proxyInUse(profilePath: profilePath), signIns.asks[server.credentialKey] != true else { return }
+        signIns.pageWasAsked(server: server.credentialKey)
+        saveSignIns()
+        proxyGeneration += 1
+    }
+
+    private func saveSignIns() { Self.signInFile.saveNow(signIns) }
+
+    /// What the Proxy card says about the password.
+    enum PasswordState: Equatable {
+        case saved(user: String), turnedAway(user: String), onlyUntilQuit(user: String), wanted, none
+
+        /// For the log, which names nobody.
+        var word: String {
+            switch self {
+            case .saved: return "saved"
+            case .turnedAway: return "turned away"
+            case .onlyUntilQuit: return "only until quit"
+            case .wanted: return "wanted"
+            case .none: return "none"
+            }
+        }
+    }
+
+    func passwordState(profilePath: String?, server: ProxyServer) -> PasswordState {
+        _ = proxyGeneration
+        let account = ProxyCredentialStore.shared.account(profilePath: profilePath, server: server)
+        guard let saved = ProxyCredentialStore.shared.credentials(profilePath: profilePath, host: server.host, port: server.port) else {
+            return signIns.asks[server.credentialKey] == true ? .wanted : .none
+        }
+        if signIns.turnedAway.contains(account) { return .turnedAway(user: saved.user) }
+        return unsaved.contains(account) ? .onlyUntilQuit(user: saved.user) : .saved(user: saved.user)
     }
 
     /// Chrome's Delete browsing data was pressed: it says neither what it does to the proxy's sign-in nor when it is done.
@@ -365,8 +590,8 @@ final class NetworkPrivacy {
         checkTimer = nil
         applyTimeZones()
         guard checking else { return }
-        checkTimer = clock.every(ExitIPLookup.interval) { NetworkPrivacy.shared.checkAll() }
-        checkAll()
+        checkTimer = clock.every(ExitIPLookup.interval) { NetworkPrivacy.shared.checkDue() }
+        checkDue()
     }
 
     /// The tab containers and agents' clean profiles Chromium has loaded.
@@ -379,30 +604,56 @@ final class NetworkPrivacy {
         return [nil] + others
     }
 
+    /// The proxy, the network or the service changed: every way out is asked about now.
     func checkAll() {
-        guard checking else { return }
-        for path in loadedProfiles { check(path) }
+        schedule.startOver()
+        checkDue()
     }
 
+    /// The menu's Check Now, and a space whose address isn't known yet.
     func check(_ path: String?) {
         if checking { lookUp(path) }
     }
 
+    /// Asks about each way out whose time has come, once, however many profiles go by it (ExitIPSchedule).
+    private func checkDue() {
+        guard checking else { return }
+        let ways = loadedProfiles.map { (path: $0, route: route($0)) }
+        for due in schedule.due(ways.map(\.route), now: clock.now) {
+            if let first = ways.first(where: { $0.route == due }) { lookUp(first.path) }
+        }
+        // A profile that has come up since takes what the others on its way know.
+        for way in ways where states[Self.key(way.path)] == nil {
+            guard let known = ways.lazy.compactMap({ $0.route == way.route ? self.knownInfo(Self.key($0.path)) : nil }).first else { continue }
+            states[Self.key(way.path)] = .known(known)
+            Self.cache(known, key: Self.key(way.path))
+        }
+        applyTimeZones()
+    }
+
+    /// How the profile's pages leave.
+    private func route(_ path: String?) -> ExitRoute {
+        let proxy = proxyInUse(profilePath: path)
+        var user: String?
+        if case .server(let s) = proxy { user = ProxyCredentialStore.shared.credentials(profilePath: path, host: s.host, port: s.port)?.user }
+        return ExitRoute(proxy: proxy, user: user, profile: Self.key(path))
+    }
+
     private func lookUp(_ path: String?, then: ((ExitIPInfo?) -> Void)? = nil) {
-        let key = Self.key(path)
         guard let store, let url = ExitIPLookup.url(store.settings.exitIPLookupURL) else { then?(nil); return }
-        if let then { waiting[key, default: []].append(then) }
-        guard inFlight[key] == nil else { return }
+        let route = route(path)
+        if let then { waiting[route, default: []].append(then) }
+        guard inFlight[route] == nil else { return }
         lookups += 1
         let lookup = lookups
-        inFlight[key] = lookup
-        if states[key] == nil { states[key] = .checking }
+        inFlight[route] = lookup
+        if states[Self.key(path)] == nil { states[Self.key(path)] = .checking }
         menuItem?.update()
         CraEngineRuntime.fetchURL(url.absoluteString, headers: ["Accept": "application/json"], profilePath: path) { status, _, _, body in
-            MainActor.assumeIsolated { NetworkPrivacy.shared.finish(lookup, key: key, path: path, status: status, body: body) }
+            MainActor.assumeIsolated { NetworkPrivacy.shared.finish(lookup, route: route, path: path, status: status, body: body) }
         }
         // Once connected Chromium waits for an answer without end: the address and the check's button stood still with it.
-        clock.after(ExitIPLookup.patience) { NetworkPrivacy.shared.finish(lookup, key: key, path: path, status: 0, body: "") }
+        clock.after(ExitIPLookup.patience) { NetworkPrivacy.shared.finish(lookup, route: route, path: path, status: 0, body: "") }
     }
 
     /// The way out has changed: what is still asked went the old way, and its answer would stand for the new one until the next
@@ -410,31 +661,40 @@ final class NetworkPrivacy {
     private func forgetLookups() {
         inFlight = [:]
         waiting = [:]
+        turnedDown = [:]
         if identity?.isRunning == true { identity = nil }
     }
 
-    private func finish(_ lookup: Int, key: String, path: String?, status: Int, body: String) {
-        guard inFlight[key] == lookup else { return }
-        inFlight[key] = nil
+    private func finish(_ lookup: Int, route: ExitRoute, path: String?, status: Int, body: String) {
+        guard inFlight[route] == lookup else { return }
+        inFlight[route] = nil
         let info = (200..<300).contains(status) ? ExitIPInfo.parse(body) : nil
-        failures[key] = info == nil ? (failures[key] ?? 0) + 1 : 0
-        let old = knownInfo(key)
-        let next = ExitIPState.after(states[key] ?? .unknown, result: info, failuresInARow: failures[key] ?? 0)
-        if next != states[key] { states[key] = next }
+        let wait = schedule.asked(route, found: info != nil, status: status, shown: store?.settings.exitIPInMenuBar ?? false, now: clock.now)
+        let failures = schedule.failuresInARow(route)
+        // The proxy's own 407 is no word from the service.
+        let answered = status > 0 && status != 407
         let name = path.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "Default"
-        if let info {
+        if info == nil { CraLog.note("exit ip \(name): no address (HTTP \(status)), \(failures) in a row, again in \(Int(wait)) s") }
+        // Everyone who goes that way has this address.
+        for sharer in Set(loadedProfiles.filter { self.route($0) == route }.map(Self.key) + [Self.key(path)]) {
+            let old = knownInfo(sharer)
+            let next = ExitIPState.after(states[sharer] ?? .unknown, result: info, failuresInARow: failures, answered: answered)
+            if next != states[sharer] { states[sharer] = next }
+            turnedDown[sharer] = info == nil && answered ? (status: status, next: clock.now.addingTimeInterval(wait)) : nil
+            guard let info else { continue }
             if let change = ExitIPState.change(from: old, to: info) {
-                lastChange[key] = (change, clock.now)
-                CraLog.note("exit ip \(name): changed")
+                lastChange[sharer] = (change, clock.now)
+                CraLog.note("exit ip \(sharer.isEmpty ? "Default" : URL(fileURLWithPath: sharer).lastPathComponent): changed")
             }
-            Self.cache(info, key: key)
-        } else if case .failed = next {
-            CraLog.note("exit ip \(name): failed (HTTP \(status))")
+            Self.cache(info, key: sharer)
         }
         applyTimeZones()
         menuItem?.update()
-        waiting.removeValue(forKey: key)?.forEach { $0(info) }
+        waiting.removeValue(forKey: route)?.forEach { $0(info) }
     }
+
+    /// cra://debug?exitIPLookups=<label>: how many were made since Cra started, and for how many ways out.
+    var lookupsReadout: String { "\(lookups) for \(Set(loadedProfiles.map(route)).count) ways out of \(loadedProfiles.count) profiles" }
 
     func knownInfo(_ key: String) -> ExitIPInfo? {
         switch states[key] {
@@ -606,6 +866,9 @@ final class ExitIPMenuItem: NSObject, NSMenuDelegate {
         case .failed: line(L10n.tr("Can’t reach the lookup service: the proxy or the network is down."))
         case .unknown, .checking: line(L10n.tr("Checking…"))
         case .known: break
+        }
+        if let told = privacy.turnedDown[path ?? ""] {
+            line(L10n.tr("The lookup service gave no answer (HTTP \(told.status)). Cra asks again at \(told.next.formatted(date: .omitted, time: .shortened))."))
         }
         if let info {
             menu.addItem(BlockMenuItem(title: L10n.tr("Copy \(info.ip)")) {

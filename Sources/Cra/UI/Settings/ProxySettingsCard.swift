@@ -52,15 +52,16 @@ struct ProxySettingsCard: View {
                             .keyboardShortcut(.defaultAction)
                             .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
-                } else if case .server(let server) = current, ProxyCredentialStore.shared.hasCredentials(profilePath: profilePath, server: server) {
+                } else if case .server(let server) = current {
                     SettingsCardDivider()
                     SettingsCardRow {
-                        Text(L10n.tr("Password")).font(.system(size: Design.TypeSize.body))
+                        Text(L10n.tr("Address")).font(.system(size: Design.TypeSize.body))
                     } trailing: {
                         Button(L10n.tr("Change…")) { startEditing(current) }
-                        Button(L10n.tr("Remove")) {
-                            _ = privacy.setProxy(current, credentials: nil, profilePath: profilePath)
-                        }
+                    }
+                    if server.scheme.takesCredentials {
+                        SettingsCardDivider()
+                        passwordRow(privacy.passwordState(profilePath: profilePath, server: server))
                     }
                 }
             }
@@ -71,18 +72,62 @@ struct ProxySettingsCard: View {
                     .padding(.top, 6)
             }
         }
+        // Only a loaded profile's Chromium knows and changes its proxy.
+        .onAppear { privacy.load(profilePath: profilePath) }
+        .onChange(of: profilePath) { path in
+            privacy.load(profilePath: path)
+            editing = false
+            error = nil
+        }
     } }
 
+    /// Whether Cra has the user name and password, and signs in by itself. Without them Chrome asked at every launch and in every
+    /// incognito window, and nothing here said why.
+    private func passwordRow(_ state: NetworkPrivacy.PasswordState) -> some View {
+        SettingsCardRow {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L10n.tr("Password")).font(.system(size: Design.TypeSize.body))
+                Text(passwordText(state))
+                    .font(.system(size: Design.TypeSize.caption))
+                    .foregroundStyle(needsAttention(state) ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                    .lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            }
+        } trailing: {
+            if state == .none || state == .wanted {
+                Button(L10n.tr("Add…")) { privacy.typePassword(profilePath: profilePath) }
+            } else {
+                Button(L10n.tr("Change…")) { privacy.typePassword(profilePath: profilePath) }
+                Button(L10n.tr("Remove")) { privacy.removePassword(profilePath: profilePath) }
+            }
+        }
+    }
+
+    private func passwordText(_ state: NetworkPrivacy.PasswordState) -> String {
+        switch state {
+        case .saved(let user): return L10n.tr("Signs in as \(user), in incognito windows too.")
+        case .turnedAway(let user): return L10n.tr("The proxy no longer takes \(user)’s password. Type the new one.")
+        case .onlyUntilQuit(let user): return L10n.tr("Signs in as \(user) until Cra quits: the Keychain didn’t take the password.")
+        case .wanted: return L10n.tr("Not saved, and this proxy asks for one.")
+        case .none: return L10n.tr("None saved. Cra asks for one if the proxy wants it.")
+        }
+    }
+
+    private func needsAttention(_ state: NetworkPrivacy.PasswordState) -> Bool {
+        switch state {
+        case .turnedAway, .onlyUntilQuit, .wanted: return true
+        case .saved, .none: return false
+        }
+    }
+
     private func subtitle(_ current: ProxySetting, loaded: Bool) -> String {
-        guard loaded else { return L10n.tr("Open a space on this profile to set its proxy.") }
+        guard loaded else { return L10n.tr("Loading this profile…") }
         switch current {
         case .system:
             return privacy.systemProxyOn ? L10n.tr("Pages follow macOS’s proxy settings (a proxy is on).") : L10n.tr("Pages follow macOS’s proxy settings (none is set).")
         case .direct:
             return L10n.tr("Pages connect directly, even when macOS has a proxy.")
         case .server(let s):
-            let signIn = ProxyCredentialStore.shared.credentials(profilePath: profilePath, host: s.host, port: s.port)
-            return signIn.map { L10n.tr("\(s.chromiumServer) · signs in as \($0.user)") } ?? s.chromiumServer
+            return s.chromiumServer
         case .other(let s):
             return L10n.tr("\(s), set by an extension or Chromium’s settings.")
         }
@@ -127,7 +172,7 @@ struct ProxySettingsCard: View {
             error = why
         case .server(let server, let typed):
             // An address typed again without its password keeps the saved one.
-            let credentials = typed ?? ProxyCredentialStore.shared.credentials(profilePath: profilePath, host: server.host, port: server.port)
+            let credentials = typed ?? ProxyCredentialStore.shared.recall(profilePath: profilePath, server: server)
             if privacy.setProxy(.server(server), credentials: credentials, profilePath: profilePath) {
                 editing = false
                 error = nil

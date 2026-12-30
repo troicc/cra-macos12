@@ -64,6 +64,87 @@ struct ExitIPTests {
         #expect(ExitIPState.after(.checking, result: nil, failuresInARow: 1) == .failed(last: nil))
     }
 
+    /// "Asked too often" isn't "the proxy is down": the menu bar turned red for hours while every page loaded.
+    @Test func anAnswerWithoutAnAddressIsNotOffline() {
+        let a = ExitIPInfo(ip: "203.0.113.7")
+        #expect(ExitIPState.after(.known(a), result: nil, failuresInARow: 7, answered: true) == .known(a))
+        #expect(ExitIPState.after(.failed(last: a), result: nil, failuresInARow: 7, answered: true) == .known(a))
+        #expect(ExitIPState.after(.checking, result: nil, failuresInARow: 1, answered: true) == .failed(last: nil))
+    }
+
+    // MARK: When the address is asked for
+
+    private let noon = Date(timeIntervalSince1970: 1_798_000_000)
+
+    /// Asks as the app does, once a minute for `hours`, and counts what goes out to the service.
+    private func lookups(_ routes: [ExitRoute], hours: Double, shown: Bool = false, status: (Int) -> Int = { _ in 200 }) -> Int {
+        var schedule = ExitIPSchedule()
+        var count = 0
+        for minute in 0..<Int(hours * 60) {
+            let now = noon.addingTimeInterval(Double(minute) * ExitIPLookup.interval)
+            for route in schedule.due(routes, now: now) {
+                count += 1
+                schedule.asked(route, found: status(count) == 200, status: status(count), shown: shown, now: now)
+            }
+        }
+        return count
+    }
+
+    /// Profiles that leave the same way have one address: asking for each of them brought the same answer three times over.
+    @Test func profilesOnOneRouteAreAskedForOnce() {
+        let server = ProxySetting.server(ProxyServer(scheme: .http, host: "203.0.113.9", port: 7277))
+        let a = ExitRoute(proxy: .system, user: nil, profile: "Profile A"), b = ExitRoute(proxy: .system, user: nil, profile: "Profile B")
+        #expect(a == b)
+        #expect(ExitIPSchedule().due([a, b, ExitRoute(proxy: server, user: "u", profile: "")], now: noon) == [a, .server("http://203.0.113.9:7277", user: "u")])
+        // One gateway, two user names: many providers pick the exit by them.
+        #expect(ExitRoute(proxy: server, user: "u-us", profile: "") != ExitRoute(proxy: server, user: "u-jp", profile: ""))
+        // An extension's or a script's choice is each profile's own.
+        #expect(ExitRoute(proxy: .other("PAC script"), user: nil, profile: "A") != ExitRoute(proxy: .other("PAC script"), user: nil, profile: "B"))
+        #expect(ExitRoute(proxy: .direct, user: nil, profile: "") != .system)
+    }
+
+    /// The services that need no key allow about a thousand a day. Three profiles took 4320.
+    @Test func staysWellInsideAFreeDay() {
+        #expect(lookups([.system, .system, .system], hours: 24) == 96)
+        #expect(lookups([.system], hours: 24, shown: true) == 288)
+    }
+
+    /// Told 429, Cra asked on every minute: 180 times an hour for half a day.
+    @Test func backsOffWhenTurnedDown() {
+        let day = lookups([.system], hours: 24, status: { _ in 429 })
+        #expect(day <= 26)
+        var schedule = ExitIPSchedule()
+        let waits = (0..<4).map { _ in schedule.asked(.system, found: false, status: 429, shown: true, now: noon) }
+        #expect(waits == [900, 1800, 3600, 3600])
+        // One good answer, and it is back to normal.
+        #expect(schedule.asked(.system, found: true, status: 200, shown: true, now: noon) == ExitIPSchedule.shown)
+        #expect(schedule.failuresInARow(.system) == 0)
+    }
+
+    /// A network that blinked is asked again soon, a proxy that stays away less and less often.
+    @Test func triesAgainSoonThenLessOften() {
+        var schedule = ExitIPSchedule()
+        let waits = (0..<9).map { _ in schedule.asked(.direct, found: false, status: 0, shown: false, now: noon) }
+        #expect(waits == [60, 120, 240, 480, 960, 1920, 3600, 3600, 3600])
+        #expect(schedule.due([.direct], now: noon.addingTimeInterval(3599)).isEmpty)
+        #expect(schedule.due([.direct], now: noon.addingTimeInterval(3600)) == [.direct])
+        // Another proxy or network: at once, and from the start.
+        schedule.startOver()
+        #expect(schedule.due([.direct], now: noon) == [.direct])
+        #expect(schedule.asked(.direct, found: false, status: 0, shown: false, now: noon) == 60)
+    }
+
+    @Test func theMenuBarBringsTheNextCheckForward() {
+        var schedule = ExitIPSchedule()
+        schedule.asked(.system, found: true, status: 200, shown: false, now: noon)
+        schedule.asked(.direct, found: false, status: 429, shown: false, now: noon)
+        schedule.shownChanged(true, now: noon)
+        #expect(schedule.due([.system, .direct], now: noon.addingTimeInterval(299)).isEmpty)
+        #expect(schedule.due([.system, .direct], now: noon.addingTimeInterval(300)) == [.system])
+        schedule.shownChanged(false, now: noon)
+        #expect(schedule.due([.system], now: noon.addingTimeInterval(300)) == [.system])
+    }
+
     @Test func tellsWhenTheAddressMoves() {
         let a = ExitIPInfo(ip: "203.0.113.7")
         let b = ExitIPInfo(ip: "198.51.100.4", countryCode: "DE", city: "Frankfurt")
